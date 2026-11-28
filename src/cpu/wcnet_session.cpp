@@ -182,6 +182,19 @@ static void liven_everyone() {
 
 enum { kMissionTreeSize = 8 * 19 };
 
+// WC1: an objective record (0x19 bytes from ds::objectiveTable) holds two near pointers to its names at +4 and +6.
+// They are the sender's own data segment's, which a host that is not WC.EXE (the SDL2 port) cannot give: each
+// machine keeps its own.
+enum { kObjectiveRecordSize = 0x19, kObjectiveNames = 4, kObjectiveNamesEnd = 8 };
+
+static bool is_objective_name_pointer(int i) {
+    if (!ds::known(ds::objectiveTable)) {
+        return false;
+    }
+    int at = (int)ds::navPointState + i - (int)ds::objectiveTable;
+    return at >= 0 && at % kObjectiveRecordSize >= kObjectiveNames && at % kObjectiveRecordSize < kObjectiveNamesEnd;
+}
+
 // (The nav-point progress table is WC.EXE's; WC2's is not mapped yet.)
 static void load_mission_tree_progress(const std::string &data) {
     if (!is_wc1()) {
@@ -192,7 +205,9 @@ static void load_mission_tree_progress(const std::string &data) {
         return;
     }
     for (int i = 0; i < kMissionTreeSize; i++) {
-        wr8((Bit16u)(ds::navPointState + i), (Bit8u)data[i]);
+        if (!is_objective_name_pointer(i)) {
+            wr8((Bit16u)(ds::navPointState + i), (Bit8u)data[i]);
+        }
     }
 }
 
