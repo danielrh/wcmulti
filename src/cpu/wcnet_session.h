@@ -95,6 +95,10 @@ public:
     // Add an event to the frame that will be sent at the end of this frame's
     // exchange (server: to all clients; client: to the server).
     virtual void queue_outgoing_event(const Event &ev) = 0;
+    // The event queue_outgoing_event queued last, by a ticket taken right after: to complete it once the call that
+    // queued it has returned (Damage.result).  NULL once it has gone out.
+    virtual Bit64u last_outgoing_ticket() const { return 0; }
+    virtual Event *outgoing_event(Bit64u ticket) { (void)ticket; return NULL; }
     // Spawn bookkeeping for late joiners (server only).
     virtual void on_spawned(const Spawn &spawn) { (void)spawn; }
     virtual void on_despawned(int net) { (void)net; }
@@ -162,6 +166,11 @@ extern bool has_started_up;
 
 // The pilots the room seats (the lobby room's size, or WCPLAYERS; two by default).
 int room_seats();
+
+// A ship's health on the wire (ShipHealth); parse_health is false for a malformed one.
+struct ShipHealthState;
+void fill_health(ShipHealth *out, const ShipHealthState &h);
+bool parse_health(const ShipHealth &in, ShipHealthState *h);
 
 // Jump into the campaign at a mission (MIS/SERIES environment variables).
 void run_campaign(int missionId, int seriesId);

@@ -19,6 +19,7 @@ namespace wc {
 
 // --- interception ---------------------------------------------------------
 void on_do_damage_entry();        // do_damage(src, dst, quantity, vec*)
+void check_hit_return();         // at a watched place: a hit of the server's returning (Damage.result)
 void on_fire_entry();             // fireGunFromShip(ship, gun)
 void on_spawn_entry();            // outerSpawnShipEntity(missionShip, situation)
 void on_load_nav_types_entry();   // loadNavTypes(nav point record*)

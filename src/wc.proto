@@ -29,6 +29,11 @@ message Damage {
         optional uint32 quantity = 3; // 16 bits
         optional uint32 ship_id = 4;
         optional fixed32 seed = 5;
+        // Wing Commander 1, server -> client: the target's health on the server
+        // right after the hit.  The game's damage draws on random numbers the
+        // seed does not cover; a client with this runs the hit for its effects,
+        // leaves any explosion to the server's despawn, and then takes this.
+        optional ShipHealth result = 6;
 }
 
 message WeaponFire {
@@ -90,6 +95,10 @@ message Despawn {
         optional uint32 ship_id = 1;
         optional uint32 shooter = 2;
         optional uint32 explode = 3;
+        // Wing Commander 1, with explode: the ship was destroyed on the server
+        // (the game rolls before it destroys a named pilot's ship, and an ace
+        // may escape).  A client with this destroys it without a roll of its own.
+        optional bool destroyed = 4;
 }
 
 message ShipUpdate {
@@ -270,6 +279,9 @@ message Frame {
 message Connect {
     optional string callsign = 1;
     optional string lastname = 2;
+    // What this side understands (kProtocol in wcnet_session.cpp): 2, hit
+    // results (Damage.result, Despawn.destroyed).  Absent: an older build.
+    optional uint32 protocol = 3;
 }
 
 message Game {
@@ -287,6 +299,7 @@ message Game {
     // A gunner: the view it starts in (3 the rear turret, 1 and 2 the side
     // turrets: a second gunner takes another turret).
     optional uint32 start_view = 6;
+    optional uint32 protocol = 7;  // as Connect.protocol, the server's
 }
 
 message ClientStartMissionReq {

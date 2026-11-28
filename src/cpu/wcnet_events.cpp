@@ -12,6 +12,7 @@
 #include "wcnet_code.h"
 #include "wcnet_game.h"
 #include "wcnet_log.h"
+#include "wc_net.h"
 #include "cpu.h"
 #include "regs.h"
 
@@ -54,10 +55,24 @@ static bool g_applyingReport = false;
 
 static bool g_cinematic = false;  // the autopilot's fly-by is being replayed (see AutopilotJob)
 
+// Wing Commander 1, a client replaying a hit that carries its result (Damage.result): an explosion inside it is the
+// server's to send (Despawn.destroyed), not this machine's own roll's.
+static bool g_holdExplosions = false;
+
+// Wing Commander 1, the server: the hits whose outcome goes out with them (Damage.result), innermost last.  Each is
+// completed when its do_damage returns, recognized by the return address and stack pointer of its entry.
+struct HitUnderWay {
+    Bit16u retIp, retSp, ss;
+    int slot;
+    Bit64u ticket;  // its event (Session::outgoing_event)
+};
+static std::vector<HitUnderWay> g_hits;
+
 void reset_pending_fires() {
     g_cinematic = false;  // (a mission that ended inside a fly-by)
     g_pendingFires.clear();
     g_predictedMissiles = 0;
+    g_hits.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +341,10 @@ public:
         if (mode_ == REPLAY && dam_.has_seed()) {
             seed_rng(dam_.seed());
         }
+        dstLocal_ = dstLocal;
+        if (mode_ == REPLAY && dam_.has_result() && is_wc1()) {
+            g_holdExplosions = true;
+        }
         if (mode_ == REPORTED) {
             wclog(2, "reported damage to %d qty %d", dstLocal, dam_.quantity());
             g_applyingReport = true;
@@ -341,6 +360,14 @@ public:
         return true;
     }
     virtual void finish() {
+        if (mode_ == REPLAY && g_holdExplosions) {
+            g_holdExplosions = false;
+            ShipHealthState h;
+            if (slot_in_use(dstLocal_) && parse_health(dam_.result(), &h)) {
+                write_health(dstLocal_, h);
+                wclog(3, "hit result written into slot %d", dstLocal_);
+            }
+        }
         if (mode_ != REPORTED || !g_applyingReport) {
             return;
         }
@@ -357,6 +384,9 @@ public:
             Despawn *d = ev.mutable_despawn();
             d->set_ship_id(NetworkShipId::from_local(slot).to_net());
             d->set_explode(1);
+            if (is_wc1()) {
+                d->set_destroyed(true);
+            }
             g_session->queue_outgoing_event(ev);
         }
     }
@@ -365,6 +395,7 @@ public:
 private:
     Mode mode_;
     Damage dam_;
+    int dstLocal_ = kInvalidSlot;
     DoomedSnapshot before_;
 };
 
@@ -480,8 +511,8 @@ private:
 class DespawnJob : public VmJob {
 public:
     enum Mode { BROADCAST, REPLAY, WINGMAN_LOST };
-    DespawnJob(Mode mode, const Despawn &d, int localShip, int localSrc)
-        : mode_(mode), d_(d), localShip_(localShip), localSrc_(localSrc) {}
+    DespawnJob(Mode mode, const Despawn &d, int localShip, int localSrc, int rolls = 0)
+        : mode_(mode), d_(d), localShip_(localShip), localSrc_(localSrc), rolls_(rolls) {}
     virtual bool start() {
         if (localShip_ == kInvalidSlot || !slot_in_use(localShip_)) {
             wclog(2, "despawn: slot %d already free", localShip_);
@@ -491,6 +522,10 @@ public:
             return false;
         }
         bool explode = d_.has_explode() && d_.explode();
+        if (mode_ == REPLAY && explode && d_.has_destroyed() && !d_.destroyed() && is_wc1()) {
+            wclog(2, "slot %d was not destroyed on the server: left as it is", localShip_);
+            return false;
+        }
         wclog(2, "despawn slot %d explode=%d", localShip_, (int)explode);
         if (explode) {
             call_of(code::delayedDespawn).arg((Bit16u)localSrc_).arg((Bit16u)localShip_).invoke();
@@ -506,6 +541,27 @@ public:
             return;  // nothing was there; nobody needs to hear about it
         }
         bool explode = d_.has_explode() && d_.explode();
+        if (explode && is_wc1() && !(reg_eax & 0xffff)) {
+            // delayedDespawn rolls before it destroys a named pilot's ship (half of them survive, and an ace may
+            // escape), and returns 0 when the ship lives on.
+            if (mode_ == BROADCAST) {
+                wclog(2, "slot %d survived", localShip_);
+                return;  // nothing happened that anyone needs to hear of
+            }
+            if (mode_ == REPLAY && d_.has_destroyed() && d_.destroyed() && slot_in_use(localShip_) &&
+                !DoomedSnapshot::is_doomed(localShip_)) {
+                // The server's ship was destroyed: the roll here is not the server's.
+                if (rolls_ < kMostRolls) {
+                    g_trampoline.enqueue_front(new DespawnJob(mode_, d_, localShip_, localSrc_, rolls_ + 1));
+                } else {
+                    wclog(0, "slot %d would not be destroyed", localShip_);
+                }
+                return;
+            }
+        }
+        if (explode && is_wc1() && mode_ == BROADCAST) {
+            d_.set_destroyed(true);
+        }
         if ((mode_ == BROADCAST || mode_ == WINGMAN_LOST) && g_session) {
             Event ev;
             *ev.mutable_despawn() = d_;
@@ -520,9 +576,11 @@ public:
     virtual const char *describe() const { return "despawn"; }
 
 private:
+    enum { kMostRolls = 24 };
     Mode mode_;
     Despawn d_;
     int localShip_, localSrc_;
+    int rolls_;  // a replay's calls so far that left alive a ship the server destroyed
     bool started_ = false;
 };
 
@@ -1348,7 +1406,43 @@ void on_do_damage_entry() {
     dam->mutable_pos()->set_z(v.z);
     dam->set_seed(rd32(ds::randomSeed));
     s->queue_outgoing_event(ev);
+    if (is_wc1()) {
+        // The outcome goes with it once the call returns (check_hit_return).
+        HitUnderWay h;
+        Bit16u sp = (Bit16u)reg_esp;
+        h.retIp = mem_readw(DS_OFF + sp);
+        h.retSp = (Bit16u)(sp + 4);
+        h.ss = (Bit16u)SegValue(ss);
+        h.slot = dst;
+        h.ticket = s->last_outgoing_ticket();
+        while (!g_hits.empty() && (g_hits.back().ss != h.ss || g_hits.back().retSp <= h.retSp)) {
+            g_hits.pop_back();  // (calls that never came back the usual way)
+        }
+        g_hits.push_back(h);
+        wc_net_watch[h.retIp] = true;
+        wc_net_watch_cs[h.retIp] = 0;
+    }
     // ...and let the game apply it here with its original arguments.
+}
+
+void check_hit_return() {
+    if (g_hits.empty() || (Bit16u)SegValue(ss) != g_hits.back().ss) {
+        return;
+    }
+    Bit16u sp = (Bit16u)reg_esp;
+    while (!g_hits.empty() && g_hits.back().retSp < sp) {
+        g_hits.pop_back();  // (returned past them)
+    }
+    if (g_hits.empty() || g_hits.back().retSp != sp || g_hits.back().retIp != (Bit16u)reg_eip) {
+        return;
+    }
+    HitUnderWay h = g_hits.back();
+    g_hits.pop_back();
+    Event *ev = g_session ? g_session->outgoing_event(h.ticket) : NULL;
+    if (ev && ev->has_damage() && slot_in_use(h.slot)) {
+        fill_health(ev->mutable_damage()->mutable_result(), read_health(h.slot));
+        wclog(3, "hit on slot %d: result taken", h.slot);
+    }
 }
 
 void on_fire_entry() {
@@ -1530,6 +1624,11 @@ static void intercept_despawn(bool explode) {
     }
     if (s->is_remote_player_slot(ship)) {
         return_from_call(fn, 0);  // a human's ship only leaves when its owner says so
+        return;
+    }
+    if (explode && g_holdExplosions && ship != kPlayerSlot) {
+        wclog(2, "slot %d's explosion is left to the server", ship);
+        return_from_call(fn, 0);
         return;
     }
     if (replaying() && !g_navSetup) {

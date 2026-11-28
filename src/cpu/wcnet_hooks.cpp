@@ -1865,6 +1865,7 @@ static void steer_keys_held() {
 }
 
 static void check_hooks_slow() {
+    check_hit_return();
     if (at_location(code::cockpitPointer) && pointer_off()) {
         reg_eip += 4;
         return;

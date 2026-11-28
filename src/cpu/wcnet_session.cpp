@@ -67,6 +67,10 @@ static void pause_ms(int ms) {
 #endif
 }
 
+// Wing Commander 1's protocol (Connect.protocol, Game.protocol): 2, hits carry their results (Damage.result,
+// Despawn.destroyed).  Older builds send none.
+enum { kProtocol = 2 };
+
 const char *NetConfig::kDefaultLobbyUrl = "https://pqrstuvw.xyz/lobbylink";
 const char *NetConfig::kDefaultPort = "13255";
 
@@ -388,7 +392,7 @@ static void apply_location(const Location &loc, int slot) {
     }
 }
 
-static void fill_health(ShipHealth *out, const ShipHealthState &h) {
+void fill_health(ShipHealth *out, const ShipHealthState &h) {
     out->Clear();
     for (int i = 0; i < 2; i++) {
         out->add_shield(h.shield[i]);
@@ -406,7 +410,7 @@ static void fill_health(ShipHealth *out, const ShipHealthState &h) {
     out->set_gun_energy(h.gunEnergy);
 }
 
-static bool parse_health(const ShipHealth &in, ShipHealthState *h) {
+bool parse_health(const ShipHealth &in, ShipHealthState *h) {
     if (in.shield_size() != 2 || in.shield_max_size() != 2 || in.armor_size() != 4) {
         return false;
     }
@@ -917,6 +921,16 @@ public:
 
     virtual void queue_outgoing_event(const Event &ev) {
         *pendingFrame_.mutable_frame()->add_event() = ev;
+    }
+    virtual Bit64u last_outgoing_ticket() const {
+        return ((Bit64u)pendingFrames_ << 32) | (Bit32u)pendingFrame_.frame().event_size();
+    }
+    virtual Event *outgoing_event(Bit64u ticket) {
+        int n = (int)(Bit32u)ticket;
+        if ((Bit32u)(ticket >> 32) != pendingFrames_ || n < 1 || n > pendingFrame_.frame().event_size()) {
+            return NULL;
+        }
+        return pendingFrame_.mutable_frame()->mutable_event(n - 1);
     }
     virtual bool turret_manned(int turret) const {
         for (size_t i = 0; i < clients_.size(); i++) {
@@ -1897,6 +1911,9 @@ private:
             return false;
         }
         game->set_assigned_player_id(c->net);
+        if (is_wc1()) {
+            game->set_protocol(kProtocol);
+        }
         c->mannedTurret = -1;
         c->acked = frameNumber_;
         game->set_seat(c->seat);
@@ -2050,6 +2067,7 @@ private:
     }
 
     void reset_pending_frame() {
+        pendingFrames_++;
         pendingFrame_.Clear();
         pendingFrame_.set_epoch(epoch_);
         pendingFrame_.set_frame_number(frameNumber_);
@@ -2651,6 +2669,7 @@ private:
     } seatSpawn_;
     ServerSendBriefingStart lastBriefing_;
     NetworkMessage pendingFrame_;
+    Bit32u pendingFrames_ = 0;  // pendingFrame_ begun anew this many times (outgoing_event)
     SpawnRegistry spawns_;
     HealthPublisher health_;
     bool sendFrameAtIdle_;
@@ -3358,6 +3377,9 @@ private:
     bool send_connect() {
         NetworkMessage msg;
         msg.mutable_connect()->set_callsign(callsign_);
+        if (is_wc1()) {
+            msg.mutable_connect()->set_protocol(kProtocol);
+        }
         if (!conn_.send(msg)) {
             return false;
         }
@@ -3413,6 +3435,9 @@ private:
     void apply_start_state(const NetworkMessage &msg) {
         const Game &game = msg.game();
         shipNet_ = game.assigned_player_id();
+        if (is_wc1() && !game.has_protocol()) {
+            wclog(1, "the host's build predates hit results (protocol %d): its hits are replayed from its seeds", kProtocol);
+        }
         seat_ = !game.has_seat() ? SEAT_WINGMAN : game.seat() == SEAT_DRONE ? SEAT_DRONE
               : game.seat() == SEAT_GUNNER ? SEAT_GUNNER : SEAT_WINGMAN;
         if (seat_ == SEAT_GUNNER) {
