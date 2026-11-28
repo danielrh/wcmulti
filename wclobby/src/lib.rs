@@ -191,6 +191,12 @@ impl State {
     }
 
     fn deliver(&mut self, from: u16, data: Bytes) {
+        if is_lobby_message(&data) {
+            // The page's own (src/wclobby_web.js drops them here too): left in
+            // the inbox, a browser guest's hello made the host accept a peer
+            // whose game had not said a word.
+            return;
+        }
         if data.is_empty() {
             // Hangup marker from the peer.
             if let Some(p) = self.peer(from) {
@@ -230,6 +236,12 @@ impl State {
             self.link_gone(id as u16, "lobby closed");
         }
     }
+}
+
+// Reliable messages starting with "WCL\x01" belong to the browser page's lobby
+// (chat, presence); a protobuf message can never start with 0x57 (wire type 7).
+fn is_lobby_message(data: &[u8]) -> bool {
+    data.len() >= 4 && data[..4] == [0x57, 0x43, 0x4c, 0x01]
 }
 
 struct Shared {

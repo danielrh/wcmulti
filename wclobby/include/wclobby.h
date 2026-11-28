@@ -18,6 +18,9 @@
  *      "incoming connections" the way a TCP listener does, and a client
  *      can reconnect over the same link after a hangup.
  *
+ *  Reliable messages starting with "WCL\x01" (the browser page's lobby) are
+ *  dropped as they arrive: they never reach an inbox.
+ *
  *  Everything blocks on a background thread that owns the WebRTC stack;
  *  timeouts are in milliseconds, <0 = wait forever, 0 = poll.
  */

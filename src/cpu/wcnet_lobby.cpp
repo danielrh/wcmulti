@@ -116,9 +116,9 @@ public:
 
     // The browser page shares the data channel with its lobby (roster, chat,
     // "start"): those reliable messages start with "WCL\x01", which no
-    // protobuf NetworkMessage can (0x57 would be wire type 7).  The browser
-    // build filters them in src/wclobby_web.js; a native player in a room
-    // hosted by a browser sees them here.
+    // protobuf NetworkMessage can (0x57 would be wire type 7).  Both
+    // libraries (wclobby, src/wclobby_web.js) drop them before the inbox;
+    // this is for one that does not.
     static bool is_lobby_message(const uint8_t *data, size_t len) {
         return len >= 4 && data[0] == 0x57 && data[1] == 0x43 && data[2] == 0x4c && data[3] == 0x01;
     }

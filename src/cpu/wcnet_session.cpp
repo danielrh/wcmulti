@@ -924,6 +924,10 @@ public:
         for (size_t i = 0; i < clients_.size(); i++) {
             delete clients_[i];
         }
+        for (size_t i = 0; i < arriving_.size(); i++) {
+            arriving_[i]->close();
+            delete arriving_[i];
+        }
         delete listener_;
     }
 
@@ -1683,6 +1687,7 @@ private:
             blockIfNone = false;
         }
         while (true) {
+            take_introductions(blockIfNone && !any_client_connected());
             bool block = blockIfNone && !any_client_connected();
             if (block) {
                 wclog(1, "waiting for a client to connect (%s)", listener_->describe().c_str());
@@ -1692,35 +1697,65 @@ private:
             if (!s) {
                 return;
             }
-            if (!adopt_client(s)) {
+            if (!arrive(s)) {
                 return;
             }
         }
     }
 
-    // A new connection made a client; false when there was no seat for it.
-    bool adopt_client(Stream *s) {
-        RemoteClient *c = allocate_client();
-        if (!c) {
+    // A new connection waits for its pilot's Connect (take_introductions); false when there is no seat for it.
+    bool arrive(Stream *s) {
+        if (!allocate_client()) {
             wclog(1, "no free player slot; refusing %s", s->describe().c_str());
             s->close();
             delete s;
             return false;
         }
+        arriving_.push_back(s);
+        return true;
+    }
+
+    // The arriving connections whose Connect has come are adopted; one that sent anything else first is closed.
+    // They are read without waiting, so that a link carrying nothing yet holds nobody up, unless `wait` (a host
+    // alone over TCP waits for its first wingman): then the first one is waited for.
+    void take_introductions(bool wait) {
+        for (size_t i = 0; i < arriving_.size();) {
+            Stream *s = arriving_[i];
+            std::string bytes;
+            RecvStatus st = s->recv(bytes, wait && i == 0);
+            if (st.no_data()) {
+                i++;
+                continue;
+            }
+            arriving_.erase(arriving_.begin() + i);
+            NetworkMessage msg;
+            if (!st.ok() || !msg.ParseFromString(bytes) || !msg.has_connect()) {
+                wclog(0, "client did not introduce itself (%s)", s->describe().c_str());
+                s->close();
+                delete s;
+                continue;
+            }
+            adopt_client(s, msg.connect());
+        }
+    }
+
+    void adopt_client(Stream *s, const Connect &connect) {
+        RemoteClient *c = allocate_client();
+        if (!c) {
+            wclog(1, "no free player slot; refusing %s", s->describe().c_str());
+            s->close();
+            delete s;
+            return;
+        }
         c->roomSeat = s->room_seat();
         c->conn.adopt(s);
-        NetworkMessage msg;
-        if (!c->conn.recv(CAT_GAME, msg).ok() || !msg.has_connect()) {
-            wclog(0, "client did not introduce itself");
-            c->disconnect();
-            return true;
-        }
-        c->callsign = msg.connect().callsign();
+        c->callsign = connect.callsign();
         c->leftThisMission = false;
         presencePlace_ = -1;            // (the newcomer told where the host is at the next tick)
         c->missionTreeProgress.clear();
         c->objectiveFlags.clear();
-        wclog(1, "%s connected as player %d (%s)", c->callsign.c_str(), c->net, c->conn.describe().c_str());
+        wclog(1, "%s connected as player %d (%s, protocol %u)", c->callsign.c_str(), c->net, c->conn.describe().c_str(),
+              connect.protocol());
         std::map<int, std::string>::iterator was = flownWith_.find(c->roomSeat);
         if (was != flownWith_.end() && was->second != c->callsign) {
             flownWith_.erase(was);  // (somebody else in that seat now: they have not flown with us)
@@ -1731,7 +1766,6 @@ private:
             // mark here had the host wait for the frames of a guest still in the bar)
             c->needsMissionStartState = true;
         }
-        return true;
     }
 
     // The lockstep (the user, 2026-11-03: "the first mission is freewheeling, but once a player has successfully
@@ -1821,8 +1855,9 @@ private:
             last = who;
             Stream *s = listener_->accept_within(250);
             if (s) {
-                adopt_client(s);
+                arrive(s);
             }
+            take_introductions(false);
             take_briefing_requests();
         }
         wclog(1, "the other player is at the briefing: the mission begins");
@@ -2668,6 +2703,7 @@ private:
     }
 
     Listener *listener_;
+    std::vector<Stream *> arriving_;  // connections whose Connect has not come yet (take_introductions)
     std::vector<RemoteClient *> clients_;
     std::vector<int> allowedIds_;
     Bit32u epoch_;

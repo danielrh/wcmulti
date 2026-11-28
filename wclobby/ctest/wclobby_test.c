@@ -94,6 +94,13 @@ int main(int argc, char **argv) {
     CHECK(wclobby_accept(host, 0, &p, &hgen) == 0, "host accepted before any data");
     CHECK(wclobby_recv(client, 0, cgen, 0, &buf) == 0, "client poll on empty");
 
+    step("the browser page's own messages (WCL\\x01) never make the host accept");
+    {
+        static const uint8_t hello[] = "WCL\x01{\"t\":\"hello\"}";
+        CHECK(wclobby_send(client, 0, cgen, hello, sizeof(hello) - 1) == 0, "send page hello");
+        CHECK(wclobby_accept(host, 2000, &p, &hgen) == 0, "host accepted a page message");
+    }
+
     step("client introduces itself; host accepts");
     CHECK(wclobby_send(client, 0, cgen, (const uint8_t *)"connect", 7) == 0, "send connect");
     r = wclobby_accept(host, 20000, &p, &hgen);
