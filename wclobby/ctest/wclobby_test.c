@@ -99,6 +99,12 @@ int main(int argc, char **argv) {
         static const uint8_t hello[] = "WCL\x01{\"t\":\"hello\"}";
         CHECK(wclobby_send(client, 0, cgen, hello, sizeof(hello) - 1) == 0, "send page hello");
         CHECK(wclobby_accept(host, 2000, &p, &hgen) == 0, "host accepted a page message");
+        uint16_t from = 99;
+        CHECK(wclobby_recv_page(host, 5000, &from, &buf) == 1, "page message not read");
+        CHECK(from == 1 && buf.len == sizeof(hello) - 1 && memcmp(buf.data, hello, buf.len) == 0,
+              "page message garbled");
+        wclobby_buf_free(&buf);
+        CHECK(wclobby_recv_page(host, 0, &from, &buf) == 0, "a second page message");
     }
 
     step("client introduces itself; host accepts");
