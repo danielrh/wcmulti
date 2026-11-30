@@ -19,6 +19,8 @@
 
 #include "dosbox.h"
 
+#include <string>
+
 namespace wc {
 
 enum GameId {
@@ -100,6 +102,8 @@ void game_program_ended(Bit16u psp);
 void hooks_game_changed();
 // A game module's flight under way (its first frame): the key script's "wait" item counts it (wcnet_hooks.cpp).
 void hooks_flight_began();
+// (test aid) the screen as a PPM, as the key script's !shot= writes it (a game's 640x400 picture when it is on).
+bool hooks_screenshot(const std::string &path);
 
 }  // namespace wc
 

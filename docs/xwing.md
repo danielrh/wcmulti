@@ -140,7 +140,10 @@ the demo's (`xw_queue_call`): CPU state only, no byte of the game written.
 
 **Research aids** (key script): `!xwcraft` (every craft: slot, identity, flight group, type, place, hull, shields),
 `!xwpose`, `!xwr=<DS offset>`, `!xww=<DS offset>:<byte>`, `!xwkill=<object>`, `!xwahead=<object>:<units>[:<seconds>]`
-(that craft held ahead of our nose: 8,000 units is gunnery range; 1,200 is inside a freighter). `WCNET_EMS_TRACE=1`
+(that craft held ahead of our nose: 8,000 units is gunnery range; 1,200 is inside a freighter). `!xwrec=<frames>:<prefix>`: the
+picture of each of the next game frames (640x400 when on, else the game's own) to `<prefix><flight frame>.ppm`: two
+runs of one flight (`WCNET_BOOTCLOCK`, the same keys, cycles enough for the frame cap) pair frame by frame, if no other
+craft flies freely in them (the blog's comparisons: blog/makingxwing/tools/capture.sh). `WCNET_EMS_TRACE=1`
 lists the EMS calls.
 
 ## 4. Flown together (src/cpu/wcnet_tiedemo_session.cpp, built for X-Wing as wcnet_xw_session.cpp)

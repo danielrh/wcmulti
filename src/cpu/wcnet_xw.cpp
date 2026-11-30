@@ -105,6 +105,22 @@ bool ours_running() { return g_found && dos.psp() == g_psp; }
 
 // --- the flight's frames -------------------------------------------------------------------------------------------
 
+// (test aid) !xwrec=<frames>:<prefix>: the picture of each of the next game frames, as !shot= writes it (640x400 when
+// it is on, else the game's 320x200), to WCNET_DUMP_DIR/<prefix><flight frame>.ppm: clips with no frame dropped or
+// repeated, and two runs of a flight paired by the game's own frame number
+int g_recLeft = 0;
+std::string g_recPrefix;
+
+void record_frame() {
+    if (g_recLeft <= 0) return;
+    g_recLeft--;
+    const char *dir = getenv("WCNET_DUMP_DIR");
+    char n[16];
+    snprintf(n, sizeof n, "%05u", (unsigned)g_frame);
+    hooks_screenshot(std::string(dir && dir[0] ? dir : ".") + "/" + g_recPrefix + n + ".ppm");
+    if (g_recLeft == 0) wclog(1, "X-Wing: !xwrec done at flight frame %u", (unsigned)g_frame);
+}
+
 void frame_top() {
     const double now = PIC_FullIndex();
     if (now - g_lastFrameMs > 1000 && mem_readb(dsa(kSceneFlag)) == 0) {
@@ -120,6 +136,7 @@ void frame_top() {
     if (mem_readb(dsa(kSceneFlag)) != 0) return;       // (the jump's scene: no flight yet)
     g_lastFrameMs = now;
     g_frame++;
+    record_frame();         // (the picture of the frame before: finished)
     if (++g_rateFrames >= 20) {
         g_frameMs = (now - g_rateSince) / g_rateFrames;
         g_rateSince = now;
@@ -486,6 +503,16 @@ bool xw_key(int key, bool pressed) {
 bool xw_script_item(const std::string &item, double t) {
     if (xw640_script_item(item, t)) return true;
     if (item == "!wallfps") { xw640_wall_frame(true); return true; }
+    if (item.compare(0, 7, "!xwrec=") == 0) {
+        char prefix[64] = "";
+        int n = 0;
+        if (sscanf(item.c_str() + 7, "%d:%63s", &n, prefix) == 2) {
+            g_recLeft = n;
+            g_recPrefix = prefix;
+            wclog(1, "key script %.1fs: X-Wing: recording %d frames from flight frame %u", t, n, (unsigned)g_frame + 1);
+        }
+        return true;
+    }
     if (item.compare(0, 8, "!xwkill=") == 0) {
         // (test aid) !xwkill=<object>: collide_damagecraft(object, -1, -1, 0) forty times: it blows up
         const int o = atoi(item.c_str() + 8);

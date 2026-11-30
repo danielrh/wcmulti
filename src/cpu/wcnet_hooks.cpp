@@ -347,6 +347,8 @@ static bool write_screenshot(const std::string &path) {
     return true;
 }
 
+bool hooks_screenshot(const std::string &path) { return write_screenshot(path); }
+
 // Test aid: with WCNET_AUTOKEYS=1 press Enter every 1.5 s so a headless
 // instance advances through the briefing on its own (scripts/wcnet-smoke.sh).
 static void auto_keys() {

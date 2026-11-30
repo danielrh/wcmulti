@@ -864,7 +864,44 @@ bool tie640_shot(const std::string &path) {
     return true;
 }
 
+// (test aid) !t640layers=<name>: the picture's layers, as PPMs in WCNET_DUMP_DIR, for a figure of how it is made:
+// <name>-low (L, the game's own 320x200: the cockpit, the window left at the background's colour; each pixel four),
+// -window (W, the game's mask: the scene's window white), -scene (H, the scene at twice the window), -out (the picture)
+static void layer_ppm(const std::string &path, int w, int h, int scale, const Bit8u *px, bool mask) {
+    FILE *f = fopen(path.c_str(), "wb");
+    if (!f) return;
+    fprintf(f, "P6\n%d %d\n255\n", w * scale, h * scale);
+    for (int Y = 0; Y < h * scale; Y++) {
+        for (int X = 0; X < w * scale; X++) {
+            const Bit8u c = px[(Y / scale) * w + X / scale];
+            if (mask) {
+                const Bit8u v = c ? 255 : 0;
+                fputc(v, f); fputc(v, f); fputc(v, f);
+            } else {
+                const RGBEntry &e = vga.dac.rgb[c];
+                fputc((e.red << 2) | (e.red >> 4), f);
+                fputc((e.green << 2) | (e.green >> 4), f);
+                fputc((e.blue << 2) | (e.blue >> 4), f);
+            }
+        }
+    }
+    fclose(f);
+}
+
+static void write_layers(const std::string &name) {
+    if (!g_on) return;
+    compose();
+    const char *dir = getenv("WCNET_DUMP_DIR");
+    const std::string base = std::string(dir && dir[0] ? dir : ".") + "/" + name;
+    layer_ppm(base + "-low.ppm", LW, LH, 2, low(), false);
+    layer_ppm(base + "-window.ppm", LW, LH, 2, g_window, true);
+    layer_ppm(base + "-scene.ppm", HW, HH, 1, g_hi, false);
+    layer_ppm(base + "-out.ppm", HW, HH, 1, g_out, false);
+    wclog(1, T640_GAME ": the picture's layers written to %s-*.ppm", base.c_str());
+}
+
 bool tie640_script_item(const std::string &item, double t) {
+    if (item.compare(0, 12, "!t640layers=") == 0) { write_layers(item.substr(12)); return true; }
     if (tie640_fast_script_item(item, t)) return true;      // FAST
     if (item == "!t640trace") { tie640_trace_check_say(); return true; }     // TRACE
     if (item == "!t640native") { tie640_native_say(); if (tie640_onepass_on()) tie640_onepass_say(); return true; }    // NATIVE: its counts, and the next frame's decisions logged
