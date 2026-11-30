@@ -82,6 +82,11 @@ unsigned g_frames = 0, g_damageSent = 0, g_damageTaken = 0, g_remoteKills = 0;
 bool g_god = false;             // (the aid !rapgod=1: our energy kept full)
 // (the aid !rapshot=<frame>:<name>: the game's last frame at that frame of the wave, WCNET_DUMP_DIR/<name>.ppm)
 std::vector<std::pair<Bit32u, std::string> > g_shotsAt;
+// (the aid !raplayers=<first>:<last>:<prefix>: in each wave frame of that range, the game's frame just before the others'
+// ships and shots are drawn into it, and just after, WCNET_DUMP_DIR/<prefix><frame>-game.ppm and -ours.ppm: the
+// compositing, layer by layer)
+struct LayerShots { Bit32u first, last; std::string prefix; };
+std::vector<LayerShots> g_layersAt;
 
 // --- memory -------------------------------------------------------------------------------------------------------
 
@@ -738,6 +743,15 @@ bool rap_script_item(const std::string &item, double t) {
         if (c != std::string::npos) g_shotsAt.push_back(std::make_pair((Bit32u)atoi(item.c_str() + 9), item.substr(c + 1)));
         return true;
     }
+    if (item.compare(0, 11, "!raplayers=") == 0) {
+        LayerShots l;
+        char prefix[64] = "";
+        if (sscanf(item.c_str() + 11, "%u:%u:%63s", &l.first, &l.last, prefix) == 3) {
+            l.prefix = prefix;
+            g_layersAt.push_back(l);
+        }
+        return true;
+    }
     if (item.compare(0, 8, "!rapgod=") == 0) {
         g_god = atoi(item.c_str() + 8) != 0;
         wclog(1, "key script %.1fs: Raptor: our energy kept full: %s", t, g_god ? "on" : "off");
@@ -822,7 +836,17 @@ void rap_check_hooks(Bit32u eip) {
             if (rap_session_run()) reg_eip = eip + 6;       // (the others' kill: no money here)
         }
     } else if (eip == g_places[P_DRAW]) {
+        std::string layers;
+        for (size_t i = 0; i < g_layersAt.size(); i++) {
+            if (g_inWave && g_frame >= g_layersAt[i].first && g_frame <= g_layersAt[i].last) {
+                char n[16];
+                snprintf(n, sizeof n, "%04u", g_frame);
+                layers = g_layersAt[i].prefix + n;
+            }
+        }
+        if (!layers.empty()) write_frame(layers + "-game");
         if (rap_session_run()) rap_session_draw();
+        if (!layers.empty()) write_frame(layers + "-ours");
     } else if (eip == g_places[P_ADD]) {
         const Bit32u cur = reg_eax, base = r32(D(D_CSPRITE));
         g_pendingAdd = cur >= base && (cur - base) % kCspriteSize == 0 ? (int)((cur - base) / kCspriteSize) : -1;

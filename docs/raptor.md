@@ -166,6 +166,8 @@ keyboard, the control the page's SETUP.INI gives it.
   * `!rapgod=1` (kept full);
   * `!rapshot=<frame>:<name>` (the game's frame at that frame of the wave, as a PPM: two machines' pictures compared
     frame for frame);
+  * `!raplayers=<first>:<last>:<prefix>` (in each wave frame of that range, the game's frame just before the others' ships
+    and shots are drawn into it and just after: `<prefix><frame>-game.ppm` and `-ours.ppm`, the compositing layer by layer);
   * the key script's `+ctrl` (fire) and `shift`.
 * Each second the log has: frames, the wave, the ship, energy, money, damage told and taken, kills by the other, the
   run, tiles destroyed, the other's ships drawn.
