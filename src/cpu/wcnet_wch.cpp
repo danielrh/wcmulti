@@ -111,9 +111,14 @@ Bit8u g_hi[HW * HH];                // H, being drawn (the buffer's coordinates,
 Bit8u g_drawn[LW * LH];             // a game pixel of the buffer H drew in this frame
 Bit8u g_ours[LW * LH];              // a game pixel last written in this frame by a shape H draws itself (never filled in)
 Bit8u g_text[LW * LH];              // ... by a letter (always filled in: the game's text is over all, as the game has it)
-Bit8u g_shownHi[HW * HH];           // at the last span copy: the screen's spans from H
-Bit8u g_shownLow[LW * LH];          // ... what the game put there
-Bit8u g_window[LW * LH];            // ... where they are
+// At the last span copy: the screen's spans from H, what the game put there, where they are; and the same of the copy
+// before it (g_prev*), for a VGA frame that comes while the game is still copying: the rows it has not reached hold the
+// frame before, shown as H was then -- not as the game's own pixels beside the new H's, a ship drawn twice for a
+// seventieth of a second (the user, 2026-11-30, of Privateer: "I thought I caught it for a fraction of a sec").
+Bit8u g_hiA[HW * HH], g_hiB[HW * HH], g_lowA[LW * LH], g_lowB[LW * LH], g_winA[LW * LH], g_winB[LW * LH];
+Bit8u *g_shownHi = g_hiA, *g_shownLow = g_lowA, *g_window = g_winA;
+Bit8u *g_prevHi = g_hiB, *g_prevLow = g_lowB, *g_prevWindow = g_winB;
+bool g_prevValid = false;
 Bit8u g_out[HW * HH];
 bool g_fresh = true;                // a span copy since H was last drawn in: H is made anew at the next drawing
 bool g_haveFrame = false;
@@ -853,7 +858,10 @@ struct Pending {
 Pending g_pend = { false, OP_TURN, Target(), 0, 0, 0, 0, std::vector<Bit8u>(), Canvas() };
 std::vector<int> g_changed;         // (resolve's: the pixels changed, y * LW + x, and their colours now)
 std::vector<Bit8u> g_changedColour;
-enum { kMatchClimb = 6, kMatchSamples = 200, kMatchMin = 4 };
+// (kMatchKeep: the middles nearer than this, in fine pixels, keep the place drawn -- a turned ship's own drawing is
+//  within half a game pixel of the game's, and matching its colours there only chose among nearly equal places, a
+//  ship's place then trembling from frame to frame; the routines that put a shape off put it a pixel or more off)
+enum { kMatchClimb = 6, kMatchSamples = 200, kMatchMin = 4, kMatchKeep = 2 };
 
 // A row of the game's buffer, x0 .. x1 (bounds checked by the caller), at once where it can be.
 void buffer_row(const Target &t, int y, int x0, int x1, Bit8u *out) {
@@ -974,6 +982,7 @@ void pend_resolve() {
             sx = nx;
             sy = ny;
         }
+        if (abs(sx) < kMatchKeep && abs(sy) < kMatchKeep) sx = sy = 0;
         // then the colours: of the game's pixels (a sample), how many have theirs in H's block about them -- climbed to
         // from where it was drawn and from the middles' answer (the middles mislead when the clip cuts much of a shape,
         // the launch bay's walls, and the colours then say so), a fine pixel at a time; ties to the place drawn
@@ -992,7 +1001,7 @@ void pend_resolve() {
         agree0 = agree(0, 0);
         int best = -1, bx = 0, by = 0;
         const int starts[2][2] = { { 0, 0 }, { sx, sy } };
-        for (int c = 0; c < 2; c++) {
+        for (int c = 0; c < 2 && (sx || sy); c++) {
             if (c == 1 && sx == 0 && sy == 0) break;
             int cx = starts[c][0], cy = starts[c][1], here = c ? agree(cx, cy) : agree0;
             for (int climb = 0; climb < kMatchClimb; climb++) {
@@ -1015,7 +1024,7 @@ void pend_resolve() {
         }
         sx = bx;
         sy = by;
-        agree1 = best;
+        agree1 = best < 0 ? agree0 : best;
     }
     canvas_put(t, cv, sx, sy);
     if (place_logging()) g_placeMs += perf_now_ms() - t0;
@@ -1090,7 +1099,11 @@ void present_begin(const Target &src) {
         if (!g_haveFrame) make_fresh();
     }
     fill_in(src);
-    memset(g_window, 0, sizeof(g_window));
+    std::swap(g_shownHi, g_prevHi);
+    std::swap(g_shownLow, g_prevLow);
+    std::swap(g_window, g_prevWindow);
+    g_prevValid = g_haveFrame;
+    memset(g_window, 0, LW * LH);
 }
 
 // Test aid (WCHIRESCHECK=1): at each span copy, how often a buffer pixel H drew in has its colour in H's block
@@ -2051,8 +2064,10 @@ void compose() {
     madeArts = g_artsSerial;
     madeLevel = g_level;
     memcpy(madeFrom, low, LW * LH);
+    const bool prev = flight && g_prevValid;
     for (int y = 0; y < LH; y++) {
         const Bit8u *now = low + y * LW, *in = g_window + y * LW, *then = g_shownLow + y * LW;
+        const Bit8u *pin = g_prevWindow + y * LW, *pthen = g_prevLow + y * LW;
         const Bit8u *h0 = g_shownHi + 2 * y * HW, *h1 = h0 + HW;
         Bit8u *o0 = g_out + 2 * y * HW, *o1 = o0 + HW;
         for (int x = 0; x < LW; x++) {
@@ -2062,6 +2077,12 @@ void compose() {
                 o0[2 * x + 1] = h0[2 * x + 1];
                 o1[2 * x] = h1[2 * x];
                 o1[2 * x + 1] = h1[2 * x + 1];
+            } else if (prev && pin[x] && c == pthen[x]) {           // (the copy not here yet: the frame before's H)
+                const Bit8u *p0 = g_prevHi + 2 * y * HW + 2 * x, *p1 = p0 + HW;
+                o0[2 * x] = p0[0];
+                o0[2 * x + 1] = p0[1];
+                o1[2 * x] = p1[0];
+                o1[2 * x + 1] = p1[1];
             } else {
                 o0[2 * x] = o0[2 * x + 1] = o1[2 * x] = o1[2 * x + 1] = c;
             }
@@ -2087,6 +2108,7 @@ void set_override(bool want) {
         wclog(1, "Wing Commander: the picture is 640 x 400 (each game pixel 2 x 2)");
     } else {
         g_haveFrame = false;
+        g_prevValid = false;
         g_fresh = true;
         g_pend.on = false;
         // (the letters and the VDUs' pictures kept: each is checked against the screen before it is shown, and the

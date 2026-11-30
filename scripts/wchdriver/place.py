@@ -26,6 +26,7 @@ DEGS = [0, 1, 10, 30, 45, 60, 80, 89, 90, 91, 100, 135, 170, 179, 180, 181, 200,
 FLAGS = [0, 0x10, 0x20, 0x30]
 SCALES = [37, 64, 100, 128, 160, 200, 230, 255, 256, 257, 300, 400, 512, 700, 1024, 1300]
 WIN = (96, 36, 128, 128)                          # harness.asm's window of the buffer (x0, y0, w, h)
+KEEP = 2                                          # pend_resolve's kMatchKeep: middles nearer (fine pixels) keep the place drawn
 
 
 def unpack_driver(path):
@@ -156,6 +157,8 @@ def placed(m, fine):
         if (nx, ny) == (sx, sy):
             break
         sx, sy = nx, ny
+    if max(abs(sx), abs(sy)) < KEEP:
+        return 0, 0
     samp = ch[::n // 200 if n > 200 else 1]
 
     def agree(ox, oy):
@@ -190,12 +193,15 @@ def kind(d, f, s):
 
 
 def main():
+    global KEEP
     ap = argparse.ArgumentParser()
     ap.add_argument('--game', default=os.path.join(ROOT, 'wc'))
     ap.add_argument('--dosbox', default=os.path.join(ROOT, 'build-native', 'src', 'dosbox'))
     ap.add_argument('--out', default='/tmp/wchdriver')
     ap.add_argument('--raw', action='store_true')
+    ap.add_argument('--keep', type=int, default=2)
     a = ap.parse_args()
+    KEEP = a.keep
     cases, data = run_driver(a.game, a.dosbox, a.out)
     agg = collections.defaultdict(lambda: [0, 0, 0, 0])
     for i, (x, y, idx, d, s, f) in enumerate(cases):

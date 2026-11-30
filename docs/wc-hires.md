@@ -59,10 +59,19 @@ hulls.  Now each TURNSCALE is drawn into a canvas and kept until the game has dr
 drivers); the buffer over a box about it is read before and after, and what changed is where the shape came out.  The
 canvas is moved there (the middles of the two, then the colours of 200 of the game's pixels compared, climbing a fine
 pixel at a time from both the middles' answer and the place drawn), and put into H; the changed pixels are `g_ours`.
+It is moved only when the middles are a game pixel or more apart (`kMatchKeep`): nearer, the colours only chose among
+nearly equal places and a turned ship's place trembled from frame to frame; the routines that put a shape off put it
+a pixel or more off (place.py with that rule: every kind 66-100%, the shrunk turned ones lowest, kept where drawn).
 The letters drawn into the buffer are watched the same way (`g_text`).  place.py's scores, the share of the driver's
 pixels with their colour in H's block there: 0-61% by kind before, 81-100% after (the shrunk turned ones lowest: their
 sampling differs, not their place); a game pixel with none of H's within a pixel, 0-63% before, at most 2.6% after
 (edges of 5x magnified ones), and those are never filled in.  Native cost about 0.1 ms a shape.
+
+A VGA frame that comes while the game is still copying its spans (2-4 in 100 of a flight's, measured) finds the rows
+not reached yet holding the frame before: they were shown as the game's own pixels beside the new picture (the old
+ship blocky next to the new one for a seventieth of a second).  The picture of the copy before is kept (`g_prev*`, the
+two swapped at each copy) and shown where the screen still holds that copy.  Privateer had the same, and the same
+driver quirk: docs/privateer.md section 20.
 
 ## The cockpit's letters (level 2)
 
