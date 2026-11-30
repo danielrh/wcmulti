@@ -6,6 +6,8 @@ make their figures:
 - `wcmulti/` -- the making of Wing Commander multiplayer (fireflyk64.github.io/wcmulti/)
 - `makingtf/` -- TIE Fighter co-op (fireflyk64.github.io/makingtf/)
 - `makingraptor/` -- Raptor co-op (fireflyk64.github.io/makingraptor/), with `tools/`: the captures and figures
+- `makingxwing/` -- X-Wing at 640x400 (fireflyk64.github.io/makingxwing/), with `tools/`: the captures and figures
+- `tools/` -- shared: `makegif.py` (comparison GIFs from per-frame pictures), `idlegate.sh` (wait for an idle machine)
 
 Only the pages and scripts are kept here. The pictures (game frames, GIFs, renders) live only on the site, in the
 Pages repository: `.gitignore` keeps them out. Put them next to a page locally to preview it.

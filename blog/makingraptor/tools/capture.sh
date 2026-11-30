@@ -13,7 +13,7 @@ set -e
 OUT=$(realpath -m "${1:?usage: capture.sh OUT [duo|four|both]}"); WHAT=${2:-both}
 ROOT=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
 DOSBOX=${DOSBOX:-$ROOT/build-native/src/dosbox}
-GATE="$(dirname "$(realpath "$0")")/idlegate.sh"
+GATE="$(dirname "$(realpath "$0")")/../../tools/idlegate.sh"
 shots() { local out=""; for f in $(seq $3 $4); do out="$out,$2:!rapshot=$f:$1$(printf %04d $f)"; done; echo "${out#,}"; }
 
 if [ "$WHAT" != four ]; then
