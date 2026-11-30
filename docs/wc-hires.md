@@ -30,13 +30,39 @@ frame a screen pixel that still holds what was copied shows H, every other the g
 | place | routine | drawn as |
 |---|---|---|
 | TM 0EBB | SHAPE | the art's pixels 2 x 2; the gunsight and lock cross (`cockpitMarkers` 0, 1) Privateer's line art |
-| ST 161E | TURNSCALE | sampled at each fine pixel (magnified: the game's corner placement; 180 degrees and over = both axes mirrored and the rest, as the driver) |
+| ST 161E | TURNSCALE | sampled at each fine pixel (magnified: the game's corner placement; 180 degrees and over = both axes mirrored and the rest, as the driver), into a canvas put where the game's came out (below) |
 | TM 3A12 / 3896 | LINE / RECT | one fine pixel wide: the target's brackets and box |
 | TM 37F2 / 192F / 198F | FILLRECT / CLEAR / COPY | blocks |
 | ST 7454 | SPANCOPY | the present |
 | TM 4925 | GLYPH (registers) | the cockpit's letters (below) |
 
-Unhooked drawing in the buffer (the comm text) is filled in at the span copy as the game's own pixels.
+Unhooked drawing in the buffer is filled in at the span copy as the game's own pixels: the comm text's letters always
+(over the ships, as the game shows them), anything else where H drew nothing within a game pixel, and never a pixel
+that a SHAPE or TURNSCALE wrote last in that frame (`g_ours`: H has its own drawing of it).
+
+## Where the game puts a turned shape
+
+The user, 2026-11-30: "I got this weird "double hull" effect where ships were drawn twice ... it didn't look high rez
+at all ... it did seem a bit offset at some angles".  TURNSCALE's 32 routines (SUPERTM.DRV cs:04AC: no turn, 1-89
+degrees, a right angle, 91-179, each with no mirror, x, y or both, shrunk or magnified) turn, mirror and scale exactly
+as shape_scaled does -- but do not all put the shape where its anchor says.  Measured against the driver itself
+(`scripts/wchdriver/place.py`: the VGA entry called by a DOS program on test shapes with a colour per pixel):
+
+* the mirrored ones work out their box from the anchor, then draw from its far edge, which is two pixels past where
+  the unmirrored stop: the shape lands 2 game pixels further along each mirrored axis (and 180-359 degrees are the
+  routines of 0-179 with both axes mirrored, so every ship seen upside down too);
+* the right-angle ones put it off by up to two fifths of its size, the magnified turned ones by a fraction of a source
+  pixel that grows with the scale (3-7 game pixels at 4-5x).
+
+H drew each where the anchor says, and the game's own pixels beside it were then filled in as unhooked drawing: two
+hulls.  Now each TURNSCALE is drawn into a canvas and kept until the game has drawn it (the next call into the
+drivers); the buffer over a box about it is read before and after, and what changed is where the shape came out.  The
+canvas is moved there (the middles of the two, then the colours of 200 of the game's pixels compared, climbing a fine
+pixel at a time from both the middles' answer and the place drawn), and put into H; the changed pixels are `g_ours`.
+The letters drawn into the buffer are watched the same way (`g_text`).  place.py's scores, the share of the driver's
+pixels with their colour in H's block there: 0-61% by kind before, 81-100% after (the shrunk turned ones lowest: their
+sampling differs, not their place); a game pixel with none of H's within a pixel, 0-63% before, at most 2.6% after
+(edges of 5x magnified ones), and those are never filled in.  Native cost about 0.1 ms a shape.
 
 ## The cockpit's letters (level 2)
 
@@ -112,7 +138,9 @@ second (`wc_web_perf(6)`), the drawing's wall time (`wc_web_perf(7)`).
 
 ## Test aids
 
-`WCHIRESCHECK=1` (agreement with the game's buffer, logged), `WCHIRESDUMP=<per cent>` / `WCHIRESDUMPFROM=<frame>`
-(frames below it written with the frame's calls), `WCHIRESFONTS=1` (the fonts used, dumped), `WCHIRESOPS=1` (calls on
+`WCHIRESCHECK=1` (agreement with the game's buffer, logged), `WCHIRESDUMP=<per cent>` / `WCHIRESDUMPFROM=<frame>` /
+`WCHIRESDUMPEVERY=<n>` / `WCHIRESDUMPMAX=<n>` (frames below it written with the frame's calls: the game's buffer, H,
+and H with what was filled in marked, magenta, the letters cyan; 101 writes every n-th frame), `WCHIRESPLACE=1` (each
+turned shape's move logged, and the time spent placing), `WCHIRESFONTS=1` (the fonts used, dumped), `WCHIRESOPS=1` (calls on
 the cockpit's screens, each kind once with its caller).  Page test: `web-smoke.sh wc1hires` (it asks
 `wc_web_wc_hires(-2 / -3 / -4)`: the gunsight's line-art draws, the letters and the VDU pictures drawn finer).

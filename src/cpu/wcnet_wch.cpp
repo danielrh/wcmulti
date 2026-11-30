@@ -15,7 +15,9 @@
  *  The game erases its buffer only where it drew (each object's box, the target box redrawn in the space's colour,
  *  the comm text), after the span copy: H is made anew instead -- the space's colour at the frame's first drawing,
  *  then that frame's calls.  What the game draws there by anything not hooked here (the comm text's letters, the
- *  simulator's clock) is put into H at the span copy as the game's own pixels, where H drew nothing near.
+ *  simulator's clock) is put into H at the span copy as the game's own pixels, where H drew nothing near.  A turned
+ *  shape is put into H where the game's own came out (pend_resolve), not where its anchor says: the driver's mirrored
+ *  and right-angle routines put it pixels off ("double hull", 2026-11-30).
  *
  *  Nothing of the game's is changed, its memory or its drawing: one pilot's display.  The game's memory is read only by
  *  rd8/rd16, which never fault.  Every list has its cap, every argument is bounded before it is used.
@@ -107,6 +109,8 @@ struct Shape {
 
 Bit8u g_hi[HW * HH];                // H, being drawn (the buffer's coordinates, twice)
 Bit8u g_drawn[LW * LH];             // a game pixel of the buffer H drew in this frame
+Bit8u g_ours[LW * LH];              // a game pixel last written in this frame by a shape H draws itself (never filled in)
+Bit8u g_text[LW * LH];              // ... by a letter (always filled in: the game's text is over all, as the game has it)
 Bit8u g_shownHi[HW * HH];           // at the last span copy: the screen's spans from H
 Bit8u g_shownLow[LW * LH];          // ... what the game put there
 Bit8u g_window[LW * LH];            // ... where they are
@@ -193,6 +197,8 @@ void make_fresh() {
     g_fresh = false;
     memset(g_hi, rd8p(PhysMake(DS, ds::spaceColour)), sizeof(g_hi));
     memset(g_drawn, 0, sizeof(g_drawn));
+    memset(g_ours, 0, sizeof(g_ours));
+    memset(g_text, 0, sizeof(g_text));
 }
 
 inline void block(int x, int y, Bit8u c) {
@@ -331,6 +337,22 @@ void shape_blocks(const Target &t, const Shape &s, int x, int y) {
         for (int u = 0; u < s.w; u++) {
             const int px = left + u;
             if (row[u] >= 0 && px >= t.x0 && px <= t.x1) block(px, py, (Bit8u)row[u]);
+        }
+    }
+}
+
+// The game pixels a SHAPE writes (the game's own placement, exactly: anchor less its extents): H's, never filled in.
+void shape_ours(const Target &t, const Shape &s, int x, int y) {
+    const int left = x - s.left, top = y - s.top;
+    for (int v = 0; v < s.h; v++) {
+        const int py = top + v;
+        if (py < t.y0 || py > t.y1) continue;
+        for (int u = 0; u < s.w; u++) {
+            const int px = left + u;
+            if (s.px[v * s.w + u] >= 0 && px >= t.x0 && px <= t.x1) {
+                g_ours[py * LW + px] = 1;
+                g_text[py * LW + px] = 0;
+            }
         }
     }
 }
@@ -693,10 +715,19 @@ void shape_lines(const Target &t, const Shape &s, int x, int y) {
     capture_show(t, s, left, top, key);
 }
 
+// A drawing made apart from H, to be put into it later (a fine picture of its own: the buffer's coordinates, twice;
+// -1 where nothing is drawn).
+struct Canvas { int X0, Y0, W, H; std::vector<Bit16s> px; };
+enum { kMaxCanvas = 4 * HW * HH, kSmallMargin = 8 };
+
 // Scaled and turned as the game's blitters do (mirrored first, then turned clockwise, in the game's pixels), sampled
-// at each fine pixel's middle (Privateer's shape_scaled).
-void shape_scaled(const Target &t, const Shape &s, int x, int y, double sc, int degrees, bool fx, bool fy, bool corner,
-                  bool coarse = false) {
+// at each fine pixel's middle (Privateer's shape_scaled), into a canvas covering the record's clip and `margin` game
+// pixels about it (the room to move it to where the game's own came out: pend_resolve; less when that would make the
+// canvas too big, a capital ship close up).
+void shape_scaled(const Target &t, int margin, const Shape &s, int x, int y, double sc, int degrees, bool fx, bool fy,
+                  bool corner, bool coarse, Canvas &cv) {
+    cv.W = cv.H = 0;
+    cv.px.clear();
     if (sc <= 0 || sc > 64) return;
     const double w = degrees * 3.141592653589793 / 180.0, c = cos(w), n = sin(w);
     const double mx = fx ? -1 : 1, my = fy ? -1 : 1;
@@ -709,16 +740,32 @@ void shape_scaled(const Target &t, const Shape &s, int x, int y, double sc, int 
         if (py < loy) loy = py;
         if (py > hiy) hiy = py;
     }
-    if (lox < t.x0) lox = t.x0;
-    if (hix > t.x1 + 1) hix = t.x1 + 1;
-    if (loy < t.y0) loy = t.y0;
-    if (hiy > t.y1 + 1) hiy = t.y1 + 1;
+    for (;;) {
+        const double w2 = std::min(hix, (double)t.x1 + 1 + margin) - std::max(lox, (double)t.x0 - margin);
+        const double h2 = std::min(hiy, (double)t.y1 + 1 + margin) - std::max(loy, (double)t.y0 - margin);
+        if (margin <= kSmallMargin || 4 * (w2 + 1) * (h2 + 1) <= kMaxCanvas) break;
+        margin = margin / 2 > kSmallMargin ? margin / 2 : kSmallMargin;
+    }
+    const int cx0 = t.x0 - margin, cy0 = t.y0 - margin, cx1 = t.x1 + margin, cy1 = t.y1 + margin;
+    if (lox < cx0) lox = cx0;
+    if (hix > cx1 + 1) hix = cx1 + 1;
+    if (loy < cy0) loy = cy0;
+    if (hiy > cy1 + 1) hiy = cy1 + 1;
     if (lox >= hix || loy >= hiy) return;
-    int X0 = (int)(lox * 2), X1 = (int)ceil(hix * 2), Y0 = (int)(loy * 2), Y1 = (int)ceil(hiy * 2);
-    if (X0 < 2 * t.x0) X0 = 2 * t.x0;
-    if (X1 > 2 * (t.x1 + 1)) X1 = 2 * (t.x1 + 1);
-    if (Y0 < 2 * t.y0) Y0 = 2 * t.y0;
-    if (Y1 > 2 * (t.y1 + 1)) Y1 = 2 * (t.y1 + 1);
+    int X0 = (int)floor(lox * 2), X1 = (int)ceil(hix * 2), Y0 = (int)floor(loy * 2), Y1 = (int)ceil(hiy * 2);
+    if (X0 < 2 * cx0) X0 = 2 * cx0;
+    if (X1 > 2 * (cx1 + 1)) X1 = 2 * (cx1 + 1);
+    if (Y0 < 2 * cy0) Y0 = 2 * cy0;
+    if (Y1 > 2 * (cy1 + 1)) Y1 = 2 * (cy1 + 1);
+    if (coarse) {                       // (whole game pixels)
+        X0 &= ~1; Y0 &= ~1; X1 = (X1 + 1) & ~1; Y1 = (Y1 + 1) & ~1;
+    }
+    if (X0 >= X1 || Y0 >= Y1 || (X1 - X0) * (Y1 - Y0) > kMaxCanvas) return;
+    cv.X0 = X0;
+    cv.Y0 = Y0;
+    cv.W = X1 - X0;
+    cv.H = Y1 - Y0;
+    cv.px.assign((size_t)cv.W * cv.H, (Bit16s)-1);
     const Bit32s du = (Bit32s)floor(c * 0.5 * mx / sc * 65536 + 0.5), dv = (Bit32s)floor(-n * 0.5 * my / sc * 65536 + 0.5);
     const Bit16s *src = &s.px[0];
     if (coarse) {
@@ -726,17 +773,19 @@ void shape_scaled(const Target &t, const Shape &s, int x, int y, double sc, int 
         //  backgrounds, the user: "the nebulas and planets ... should be their ordinary 320x200 selves")
         const double h = corner ? 0 : 0.5;
         const Bit32s du1 = 2 * du, dv1 = 2 * dv;
-        for (int yy = Y0 / 2; yy < (Y1 + 1) / 2 && yy <= t.y1; yy++) {
+        for (int yy = Y0 / 2; yy < Y1 / 2; yy++) {
             const double gx = (X0 / 2) + 0.5 - x - h, gy = yy + 0.5 - y - h;
             const double fu = corner && fx ? 1 - 1.0 / 65536 : h, fv = corner && fy ? 1 - 1.0 / 65536 : h;
             const double u0 = (gx * c + gy * n) * mx / sc + fu + s.left, v0 = (-gx * n + gy * c) * my / sc + fv + s.top;
             if (fabs(u0) > 16000 || fabs(v0) > 16000) continue;
             Bit32s u = (Bit32s)floor(u0 * 65536), v = (Bit32s)floor(v0 * 65536);
-            for (int xx = X0 / 2; xx < (X1 + 1) / 2 && xx <= t.x1; xx++, u += du1, v += dv1) {
+            for (int xx = X0 / 2; xx < X1 / 2; xx++, u += du1, v += dv1) {
                 const int iu = u >> 16, iv = v >> 16;
                 if ((unsigned)iu >= (unsigned)s.w || (unsigned)iv >= (unsigned)s.h) continue;
                 const int colour = src[iv * s.w + iu];
-                if (colour >= 0 && xx >= t.x0 && yy >= t.y0) block(xx, yy, (Bit8u)colour);
+                if (colour < 0) continue;
+                Bit16s *o = &cv.px[(size_t)(2 * yy - Y0) * cv.W + 2 * xx - X0];
+                o[0] = o[1] = o[cv.W] = o[cv.W + 1] = (Bit16s)colour;
             }
         }
         return;
@@ -752,29 +801,253 @@ void shape_scaled(const Target &t, const Shape &s, int x, int y, double sc, int 
         const double u0 = (gx * c + gy * n) * mx / sc + fu + s.left, v0 = (-gx * n + gy * c) * my / sc + fv + s.top;
         if (fabs(u0) > 16000 || fabs(v0) > 16000) continue;
         Bit32s u = (Bit32s)floor(u0 * 65536), v = (Bit32s)floor(v0 * 65536);
-        Bit8u *out = g_hi + Y * HW;
+        Bit16s *out = &cv.px[(size_t)(Y - Y0) * cv.W];
         for (int X = X0; X < X1; X++, u += du, v += dv) {
             const int iu = u >> 16, iv = v >> 16;
             if ((unsigned)iu >= (unsigned)s.w || (unsigned)iv >= (unsigned)s.h) continue;
             const int colour = src[iv * s.w + iu];
-            if (colour < 0) continue;
-            out[X] = (Bit8u)colour;
+            if (colour >= 0) out[X - X0] = (Bit16s)colour;
+        }
+    }
+}
+
+// The canvas into H, moved by (sx, sy) fine pixels, within the record's clip.
+void canvas_put(const Target &t, const Canvas &cv, int sx, int sy) {
+    for (int y = 0; y < cv.H; y++) {
+        const int Y = cv.Y0 + y + sy;
+        if (Y < 2 * t.y0 || Y >= 2 * (t.y1 + 1)) continue;
+        const Bit16s *in = &cv.px[(size_t)y * cv.W];
+        Bit8u *out = g_hi + Y * HW;
+        for (int x = 0; x < cv.W; x++) {
+            const int X = cv.X0 + x + sx;
+            if (in[x] < 0 || X < 2 * t.x0 || X >= 2 * (t.x1 + 1)) continue;
+            out[X] = (Bit8u)in[x];
             g_drawn[(Y >> 1) * LW + (X >> 1)] = 1;
         }
     }
 }
 
+// ---- each turned shape put where the game drew it ---------------------------------------------------------------------
+//
+// TURNSCALE's 32 routines (four kinds of turn -- none, 1 to 89 degrees, a right angle, 91 to 179 -- by four of mirror,
+// shrunk or magnified; SUPERTM.DRV cs:04AC) turn, mirror and scale a shape exactly as shape_scaled does, but do not
+// all put it where its anchor says: the mirrored ones draw from the far side of their box, two pixels past where the
+// unmirrored stop; the right-angle ones from another corner, as far off as half the shape; the magnified turned ones
+// a fraction of a source pixel off, which grows with the scale (measured against the driver itself, called on test
+// shapes of a colour per pixel, 2026-11-30).  That was the user's "double hull": the ship drawn here a pixel or a few
+// from the game's, and the game's own then filled in beside it as unhooked drawing ("it did seem a bit offset at some
+// angles").  So a call's drawing waits in a canvas until the game has drawn it (its next call into the drivers): what
+// the game changed in its buffer over the call (a box about the canvas, before and after) is where the shape came out;
+// the canvas is moved there -- the middles of the two, then the colours matched a fine pixel or two about that -- and
+// put into H.  Those game pixels are H's (g_ours) and never filled in as the game's, whatever came of the matching.
+// The letters drawn into the buffer (the comm text) are watched the same way, so that they are filled in over all, as
+// the game shows them over the ships.
+struct Pending {
+    bool on;
+    Op op;                          // OP_TURN or OP_GLYPH
+    Target t;
+    int x0, y0, x1, y1;             // the game pixels watched (inclusive), within t
+    std::vector<Bit8u> before;
+    Canvas cv;
+};
+Pending g_pend = { false, OP_TURN, Target(), 0, 0, 0, 0, std::vector<Bit8u>(), Canvas() };
+std::vector<int> g_changed;         // (resolve's: the pixels changed, y * LW + x, and their colours now)
+std::vector<Bit8u> g_changedColour;
+enum { kMatchClimb = 6, kMatchSamples = 200, kMatchMin = 4 };
+
+// A row of the game's buffer, x0 .. x1 (bounds checked by the caller), at once where it can be.
+void buffer_row(const Target &t, int y, int x0, int x1, Bit8u *out) {
+    const Bit16u row = dsw((Bit16u)(t.rowTable + 2 * y));
+    const PhysPt at = PhysMake(t.seg, (Bit16u)(row + x0));
+    if ((Bit32u)(Bit16u)(row + x0) + (x1 - x0) <= 0xFFFF && at + (x1 - x0) < (PhysPt)kReach &&
+        at + (x1 - x0) < (PhysPt)MEM_TotalPages() * 4096) {
+        memcpy(out, GetMemBase() + at, x1 - x0 + 1);
+        return;
+    }
+    for (int x = x0; x <= x1; x++) out[x - x0] = rd8p(pixel_at(t, x, y));
+}
+
+void pend_watch(Op op, const Target &t, int x0, int y0, int x1, int y1) {
+    Pending &q = g_pend;
+    q.on = false;
+    if (x0 < t.x0) x0 = t.x0;
+    if (y0 < t.y0) y0 = t.y0;
+    if (x1 > t.x1) x1 = t.x1;
+    if (y1 > t.y1) y1 = t.y1;
+    if (x0 > x1 || y0 > y1) return;
+    q.on = true;
+    q.op = op;
+    q.t = t;
+    q.x0 = x0; q.y0 = y0; q.x1 = x1; q.y1 = y1;
+    const int w = x1 - x0 + 1;
+    q.before.resize((size_t)w * (y1 - y0 + 1));
+    for (int y = y0; y <= y1; y++) buffer_row(t, y, x0, x1, &q.before[(size_t)(y - y0) * w]);
+}
+
+// Test aid (WCHIRESPLACE=1): each turned shape's placing logged (its call, the game's pixels, the move chosen, how many
+// of the game's pixels have their colour in H's block before and after the move), the worst first 400, and a count each
+// 2000 calls.
+bool place_logging() {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("WCHIRESPLACE"); on = e && e[0] == '1'; }
+    return on > 0;
+}
+
+char g_placeWhat[160];
+
+double g_placeMs = 0;
+void place_log(const char *what, int n, int sx, int sy, int agree0, int agree1, int samples) {
+    static int logged = 0, calls = 0, moved = 0;
+    if (!place_logging()) return;
+    calls++;
+    moved += sx || sy;
+    if (logged < 400 && (sx || sy) && n >= 12) {
+        logged++;
+        wclog(1, "Wing Commander 640 x 400 placing: %s: %d pixels, moved %+d,%+d fine, colours %d%% -> %d%%", what, n, sx, sy,
+              samples ? 100 * agree0 / samples : 0, samples ? 100 * agree1 / samples : 0);
+    }
+    if (calls % 2000 == 0) {
+        wclog(1, "Wing Commander 640 x 400 placing: %d shapes, %d moved, %.1f ms placing the last 2000", calls, moved, g_placeMs);
+        g_placeMs = 0;
+    }
+}
+
+// The game has drawn the watched call: what it changed.
+void pend_resolve() {
+    Pending &q = g_pend;
+    if (!q.on) return;
+    q.on = false;
+    const double t0 = place_logging() ? perf_now_ms() : 0;
+    const Target &t = q.t;
+    const int w = q.x1 - q.x0 + 1;
+    std::vector<Bit8u> row(w);
+    g_changed.clear();
+    g_changedColour.clear();
+    for (int y = q.y0; y <= q.y1; y++) {
+        buffer_row(t, y, q.x0, q.x1, &row[0]);
+        const Bit8u *was = &q.before[(size_t)(y - q.y0) * w];
+        for (int x = 0; x < w; x++) {
+            if (row[x] == was[x]) continue;
+            const int i = y * LW + q.x0 + x;
+            g_changed.push_back(i);
+            g_changedColour.push_back(row[x]);
+            if (q.op == OP_GLYPH) {
+                g_text[i] = 1;
+                g_ours[i] = 0;
+            } else {
+                g_ours[i] = 1;
+                g_text[i] = 0;
+            }
+        }
+    }
+    if (q.op != OP_TURN || !q.cv.W) return;
+    const Canvas &cv = q.cv;
+    const int n = (int)g_changed.size();
+    int sx = 0, sy = 0, agree0 = 0, agree1 = 0, samples = 0;
+    if (n >= kMatchMin) {
+        // the middles: the game's pixels', the canvas's within the clip where it would be put (again once moved, when
+        // the clip cuts the shape: it is cut the same way only once it is where the game's is)
+        double gx = 0, gy = 0;
+        for (int k = 0; k < n; k++) { gx += g_changed[k] % LW + 0.5; gy += g_changed[k] / LW + 0.5; }
+        gx /= n;
+        gy /= n;
+        for (int round = 0; round < 2; round++) {
+            double cx = 0, cy = 0;
+            int m = 0, out = 0;
+            for (int y = 0; y < cv.H; y++) {
+                const int Y = cv.Y0 + y + sy;
+                const bool rowIn = Y >= 2 * q.y0 && Y < 2 * (q.y1 + 1);
+                const Bit16s *in = &cv.px[(size_t)y * cv.W];
+                for (int x = 0; x < cv.W; x++) {
+                    if (in[x] < 0) continue;
+                    const int X = cv.X0 + x + sx;
+                    if (!rowIn || X < 2 * q.x0 || X >= 2 * (q.x1 + 1)) { out++; continue; }
+                    cx += X + 0.5;
+                    cy += Y + 0.5;
+                    m++;
+                }
+            }
+            if (!m) break;
+            if (round && !out) break;
+            const int nx = sx + (int)floor(2 * gx - cx / m + 0.5), ny = sy + (int)floor(2 * gy - cy / m + 0.5);
+            if (nx == sx && ny == sy) break;
+            sx = nx;
+            sy = ny;
+        }
+        // then the colours: of the game's pixels (a sample), how many have theirs in H's block about them -- climbed to
+        // from where it was drawn and from the middles' answer (the middles mislead when the clip cuts much of a shape,
+        // the launch bay's walls, and the colours then say so), a fine pixel at a time; ties to the place drawn
+        const int step = n > kMatchSamples ? n / kMatchSamples : 1;
+        auto agree = [&](int ox, int oy) {
+            int a = 0;
+            for (int k = 0; k < n; k += step) {
+                const int i = g_changed[k], X = 2 * (i % LW) - ox - cv.X0, Y = 2 * (i / LW) - oy - cv.Y0;
+                if (X < 0 || Y < 0 || X + 1 >= cv.W || Y + 1 >= cv.H) continue;
+                const Bit16s want = g_changedColour[k], *c = &cv.px[(size_t)Y * cv.W + X];
+                a += c[0] == want || c[1] == want || c[cv.W] == want || c[cv.W + 1] == want;
+            }
+            return a;
+        };
+        for (int k = 0; k < n; k += step) samples++;
+        agree0 = agree(0, 0);
+        int best = -1, bx = 0, by = 0;
+        const int starts[2][2] = { { 0, 0 }, { sx, sy } };
+        for (int c = 0; c < 2; c++) {
+            if (c == 1 && sx == 0 && sy == 0) break;
+            int cx = starts[c][0], cy = starts[c][1], here = c ? agree(cx, cy) : agree0;
+            for (int climb = 0; climb < kMatchClimb; climb++) {
+                int nx = cx, ny = cy, top = here;
+                for (int d = 0; d < 8; d++) {
+                    static const int kDx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, kDy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+                    const int a = agree(cx + kDx[d], cy + kDy[d]);
+                    if (a > top) { top = a; nx = cx + kDx[d]; ny = cy + kDy[d]; }
+                }
+                if (nx == cx && ny == cy) break;
+                cx = nx;
+                cy = ny;
+                here = top;
+            }
+            if (here > best || (here == best && abs(cx) + abs(cy) < abs(bx) + abs(by))) {
+                best = here;
+                bx = cx;
+                by = cy;
+            }
+        }
+        sx = bx;
+        sy = by;
+        agree1 = best;
+    }
+    canvas_put(t, cv, sx, sy);
+    if (place_logging()) g_placeMs += perf_now_ms() - t0;
+    place_log(g_placeWhat, n, sx, sy, agree0, agree1, samples);
+}
+
 // ---- the span copy: H frozen with what the game shows ------------------------------------------------------------------
 
-// What the game drew in its buffer by anything not hooked here (the comm text's letters, the simulator's clock): its
-// own pixels, 2 x 2, where H drew nothing in the 3 x 3 game pixels about them.
+// What the game drew in its buffer by anything not drawn here (the comm text's letters, the simulator's clock): its
+// own pixels, 2 x 2 -- the letters always (over the ships, as the game shows them), anything else where H drew
+// nothing in the 3 x 3 game pixels about it; never a pixel a shape H draws itself wrote last (g_ours: wherever H's
+// drawing of it came out, the game's is not shown beside it).
+Bit8u g_filled[LW * LH];            // (test aid: the pixels fill_in put in at the last span copy)
+int g_filledCount = 0;
 void fill_in(const Target &src) {
     const Bit8u space = rd8p(PhysMake(DS, ds::spaceColour));
+    memset(g_filled, 0, sizeof(g_filled));
+    g_filledCount = 0;
     for (int y = src.y0; y <= src.y1; y++) {
         const PhysPt row = pixel_at(src, 0, y);
         for (int x = src.x0; x <= src.x1; x++) {
             const Bit8u c = rd8p(row + x);
             if (c == space) continue;
+            const int i = y * LW + x;
+            if (g_text[i]) {
+                Bit8u *p = g_hi + 2 * y * HW + 2 * x;
+                p[0] = p[1] = p[HW] = p[HW + 1] = c;
+                g_filled[i] = 2;
+                g_filledCount++;
+                continue;
+            }
+            if (g_ours[i]) continue;
             bool near = false;
             for (int dy = -1; dy <= 1 && !near; dy++) {
                 const int yy = y + dy;
@@ -787,6 +1060,8 @@ void fill_in(const Target &src) {
             if (!near) {
                 Bit8u *p = g_hi + 2 * y * HW + 2 * x;
                 p[0] = p[1] = p[HW] = p[HW + 1] = c;
+                g_filled[i] = 1;
+                g_filledCount++;
             }
         }
     }
@@ -820,7 +1095,8 @@ void present_begin(const Target &src) {
 
 // Test aid (WCHIRESCHECK=1): at each span copy, how often a buffer pixel H drew in has its colour in H's block
 // there; logged each 100 frames.  A turn or a mirror the other way shows as a fall in it.  WCHIRESDUMP=<per cent>: a
-// frame below it is written (the game's buffer above H's), four at most.
+// frame below it is written (the game's buffer above H's, then H's again with what fill_in put in marked: magenta
+// for anything, cyan for the letters), WCHIRESDUMPMAX of them (4), one in WCHIRESDUMPEVERY frames.
 void check(const Target &src) {
     static int on = -1, below = -2, dumped = 0;
     if (on < 0) { const char *e = getenv("WCHIRESCHECK"); on = e && e[0] == '1'; }
@@ -843,24 +1119,35 @@ void check(const Target &src) {
     frames++;
     static int from = -1;
     if (from < 0) { const char *e = getenv("WCHIRESDUMPFROM"); from = e ? atoi(e) : 0; }
-    if (below > 0 && dumped < 4 && (int)frames >= from && d > 300 && a * 100 < d * (Bit64u)below) {
+    static int most = -1, every = 1;
+    if (most < 0) {
+        const char *e = getenv("WCHIRESDUMPMAX"), *v = getenv("WCHIRESDUMPEVERY");
+        most = e ? atoi(e) : 4;
+        every = v && atoi(v) > 0 ? atoi(v) : 1;
+    }
+    if (below > 0 && dumped < most && (int)frames >= from && (frames - from) % every == 0 && d > 300 &&
+        a * 100 < d * (Bit64u)below) {
         const char *dir = getenv("WCNET_DUMP_DIR");
         char path[512];
         snprintf(path, sizeof(path), "%s/wch-%d.ppm", dir && dir[0] ? dir : ".", dumped++);
         FILE *f = fopen(path, "wb");
         if (f) {
             const int w = src.x1 + 1, h = src.y1 + 1;
-            fprintf(f, "P6\n%d %d\n255\n", 2 * w, 4 * h);
-            for (int Y = 0; Y < 4 * h; Y++) {
+            fprintf(f, "P6\n%d %d\n255\n", 2 * w, 6 * h);
+            for (int Y = 0; Y < 6 * h; Y++) {
                 for (int X = 0; X < 2 * w; X++) {
-                    const Bit8u c = Y < 2 * h ? rd8p(pixel_at(src, X / 2, Y / 2)) : g_hi[(Y - 2 * h) * HW + X];
-                    const Bit8u rgb[3] = { (Bit8u)(vga.dac.rgb[c].red << 2), (Bit8u)(vga.dac.rgb[c].green << 2),
-                                           (Bit8u)(vga.dac.rgb[c].blue << 2) };
+                    const int band = Y / (2 * h), YY = Y % (2 * h);
+                    const Bit8u c = band == 0 ? rd8p(pixel_at(src, X / 2, YY / 2)) : g_hi[YY * HW + X];
+                    Bit8u rgb[3] = { (Bit8u)(vga.dac.rgb[c].red << 2), (Bit8u)(vga.dac.rgb[c].green << 2),
+                                     (Bit8u)(vga.dac.rgb[c].blue << 2) };
+                    const int filled = band == 2 ? g_filled[(YY / 2) * LW + X / 2] : 0;
+                    if (filled) { rgb[0] = filled == 1 ? 255 : 0; rgb[1] = filled == 1 ? 0 : 255; rgb[2] = 255; }
                     fwrite(rgb, 1, 3, f);
                 }
             }
             fclose(f);
-            wclog(1, "Wing Commander 640 x 400 check: frame %llu at %.1f%%: %s", (unsigned long long)frames, 100.0 * a / d, path);
+            wclog(1, "Wing Commander 640 x 400 check: frame %llu at %.1f%%, %d filled in: %s", (unsigned long long)frames,
+                  100.0 * a / d, g_filledCount, path);
             for (size_t i = 0; i < g_frameOps.size(); i++) wclog(1, "  its call %d: %s", (int)i, g_frameOps[i].c_str());
         }
     }
@@ -1502,6 +1789,8 @@ void glyph_call() {
     if (!read_glyph(g)) return;
     font_dump(g);
     letter_add(g);
+    // (a letter in the flight's buffer, the comm text: its pixels watched, to be the game's over all -- fill_in)
+    if (flights_buffer(g.t)) pend_watch(OP_GLYPH, g.t, g.x, g.y, g.x + g.w - 1, g.y + g.h - 1);
 }
 
 // A table of shapes the game keeps a far pointer to (the cockpit's markers, the shield arcs), as the driver has it at the hook: the game keeps a shapes pointer
@@ -1534,6 +1823,7 @@ bool background_now() {
 
 void call(const Place &p) {
     g_framed = p.framed;
+    pend_resolve();                         // (the call before this one is drawn by now)
     if (g_gather.pending && p.op != OP_SHAPE) art_flush();
     if (p.op == OP_GLYPH) {
         glyph_call();
@@ -1665,6 +1955,7 @@ void call(const Place &p) {
         // (WC2's: 0 the gunsight, 4 the same a pixel right, 1 the lock cross; 5 is the pointer, seg005:331D)
         const int index = arg16(5);
         const bool marker = markers((Bit16u)arg16(3), (Bit16u)arg16(4)) && (index == 0 || index == 1 || (is_wc2() && index == 4));
+        shape_ours(t, *s, arg16(1), arg16(2));
         if (marker) {
             shape_lines(t, *s, arg16(1), arg16(2));
         } else if (g_level == 2 && s->w <= kStarSide && s->h <= kStarSide) {
@@ -1712,12 +2003,27 @@ void call(const Place &p) {
         }
         if (scale == 0x100 && degrees == 0 && !(turn & 0x30)) {      // (the driver's own copy of SHAPE: as it is)
             shape_blocks(t, *s, arg16(1), arg16(2));
+            shape_ours(t, *s, arg16(1), arg16(2));
         } else {
-            // (magnified: placed as the game's magnifier does, a source pixel from the anchor's corner -- measured against the
-            // game's own, 2026-11-27, a close Dralthi at 3x and 5x off by up to 5 game pixels otherwise; shrunk: sampled
-            // about the pixels' middles, Privateer's way, which matched the game's better than the corner did)
-            shape_scaled(t, *s, arg16(1), arg16(2), scale / 256.0, degrees, (turn & 0x10) != 0, (turn & 0x20) != 0, scale > 0x100,
-                         background_now());
+            // (magnified: sampled as the game's magnifier does, a source pixel from the anchor's corner -- measured against
+            // the game's own, 2026-11-27; shrunk: about the pixels' middles, Privateer's way.  Drawn into a canvas, put
+            // into H where the game's came out once it has drawn it: pend_resolve.  The room to move it: half the
+            // shape's size and four pixels -- the right-angle routines put a shape off by up to two fifths of it)
+            const double sc = scale / 256.0;
+            const int size = (int)(std::max(s->w, s->h) * sc * 1.42) + 1;
+            const int margin = std::min(4 + size / 2, 400);
+            shape_scaled(t, margin, *s, arg16(1), arg16(2), sc, degrees, (turn & 0x10) != 0, (turn & 0x20) != 0,
+                         scale > 0x100, background_now(), g_pend.cv);
+            if (g_pend.cv.W) {
+                if (place_logging()) {
+                    snprintf(g_placeWhat, sizeof(g_placeWhat), "at %d,%d #%d deg %d scale %d flags %02X (%dx%d anchor %d,%d)",
+                             arg16(1), arg16(2), arg16(5), arg16(6), scale, flags & 0xFF, s->w, s->h, s->left, s->top);
+                }
+                const Canvas &cv = g_pend.cv;
+                pend_watch(OP_TURN, t, cv.X0 / 2 - margin, cv.Y0 / 2 - margin, (cv.X0 + cv.W - 1) / 2 + margin,
+                           (cv.Y0 + cv.H - 1) / 2 + margin);
+                if (!g_pend.on) canvas_put(t, g_pend.cv, 0, 0);
+            }
         }
         break;
     }
@@ -1782,6 +2088,7 @@ void set_override(bool want) {
     } else {
         g_haveFrame = false;
         g_fresh = true;
+        g_pend.on = false;
         // (the letters and the VDUs' pictures kept: each is checked against the screen before it is shown, and the
         //  game does not draw a VDU again for nothing -- forgotten here, they stayed the game's blocks after ` came
         //  back round to the top level)
