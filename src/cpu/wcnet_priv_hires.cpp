@@ -34,6 +34,7 @@
 #include "wcnet_priv_font.h"
 #include "wcnet_priv_talon.h"
 #include "wcnet_priv.h"
+#include "wcnet_perf.h"
 #include "wcnet_game.h"
 #include "wcnet_log.h"
 #include "wc_net.h"
@@ -122,8 +123,13 @@ struct Snow { int x0, y0, x1, y1; };
 Snow g_snow[8];
 int g_snowCount = 0;
 Bit8u g_hi[HW * HH];                // H, being drawn
-Bit8u g_shownHi[HW * HH];           // H as it was at the last span copy
-Bit8u g_shownLow[LW * LH];          // ... and what that copy put on the screen
+// H as it was at the last span copy, and what that copy put on the screen; and the same of the copy before it
+// (g_prev*), for a VGA frame that comes while the game is still copying: the rows it has not reached hold the frame
+// before, shown as H was then -- not as the game's own pixels beside the new H's, a ship drawn twice for a seventieth
+// of a second (the user, 2026-11-30: "I thought I caught it for a fraction of a sec")
+Bit8u g_hiA[HW * HH], g_hiB[HW * HH], g_lowA[LW * LH], g_lowB[LW * LH];
+Bit8u *g_shownHi = g_hiA, *g_shownLow = g_lowA, *g_prevHi = g_hiB, *g_prevLow = g_lowB;
+bool g_prevValid = false;
 Bit8u g_window[LW * LH];            // the spans
 Bit16u g_from[HW * HH];             // the edge at the fine grid: see smooth_edge
 Bit8u g_fineWindow[HW * HH];
@@ -2058,9 +2064,16 @@ void overlay_base(const Bit8u *low) {
 struct Haze { PhysPt table; int first, count; };
 
 // A shape scaled and turned as the game's blitters do (mirrored first, then turned clockwise, in the game's pixels:
-// no correction for their shape), sampled at each fine pixel's middle.
-void shape_scaled(const Target &t, const Shape &s, int x, int y, double sx, double sy, int degrees, bool fx, bool fy,
-                  const Haze *haze) {
+// no correction for their shape), sampled at each fine pixel's middle, into a canvas of its own (H's coordinates) that
+// covers the record's clip and `margin` game pixels about it: the room to move it to where the game's own came out
+// (place_resolve).  Less room when that would make the canvas too big.
+struct Canvas { int X0, Y0, W, H; std::vector<Bit16s> px; };
+enum { kMaxCanvas = 4 * HW * HH, kSmallMargin = 8 };
+
+void shape_scaled(const Target &t, int margin, const Shape &s, int x, int y, double sx, double sy, int degrees, bool fx,
+                  bool fy, Canvas &cv) {
+    cv.W = cv.H = 0;
+    cv.px.clear();
     if (sx <= 0 || sy <= 0 || sx > 64 || sy > 64) return;
     const double w = degrees * 3.141592653589793 / 180.0, c = cos(w), n = sin(w);
     const double mx = fx ? -1 : 1, my = fy ? -1 : 1;
@@ -2074,16 +2087,29 @@ void shape_scaled(const Target &t, const Shape &s, int x, int y, double sx, doub
         if (py < loy) loy = py;
         if (py > hiy) hiy = py;
     }
-    if (lox < t.x0) lox = t.x0;
-    if (hix > t.x1 + 1) hix = t.x1 + 1;
-    if (loy < t.y0) loy = t.y0;
-    if (hiy > t.y1 + 1) hiy = t.y1 + 1;
+    for (;;) {
+        const double w2 = std::min(hix, (double)t.x1 + 1 + margin) - std::max(lox, (double)t.x0 - margin);
+        const double h2 = std::min(hiy, (double)t.y1 + 1 + margin) - std::max(loy, (double)t.y0 - margin);
+        if (margin <= kSmallMargin || 4 * (w2 + 1) * (h2 + 1) <= kMaxCanvas) break;
+        margin = margin / 2 > kSmallMargin ? margin / 2 : kSmallMargin;
+    }
+    const int cx0 = t.x0 - margin, cy0 = t.y0 - margin, cx1 = t.x1 + margin, cy1 = t.y1 + margin;
+    if (lox < cx0) lox = cx0;
+    if (hix > cx1 + 1) hix = cx1 + 1;
+    if (loy < cy0) loy = cy0;
+    if (hiy > cy1 + 1) hiy = cy1 + 1;
     if (lox >= hix || loy >= hiy) return;
-    int X0 = (int)(lox * 2), X1 = (int)ceil(hix * 2), Y0 = (int)(loy * kSy), Y1 = (int)ceil(hiy * kSy);
-    if (X0 < 2 * t.x0) X0 = 2 * t.x0;
-    if (X1 > 2 * (t.x1 + 1)) X1 = 2 * (t.x1 + 1);
-    if (Y0 < g_rowFrom[t.y0]) Y0 = g_rowFrom[t.y0];
-    if (Y1 > g_rowFrom[t.y1 + 1]) Y1 = g_rowFrom[t.y1 + 1];
+    int X0 = (int)floor(lox * 2), X1 = (int)ceil(hix * 2), Y0 = (int)floor(loy * kSy), Y1 = (int)ceil(hiy * kSy);
+    if (X0 < 2 * cx0) X0 = 2 * cx0;
+    if (X1 > 2 * (cx1 + 1)) X1 = 2 * (cx1 + 1);
+    if (Y0 < 2 * cy0) Y0 = 2 * cy0;
+    if (Y1 > 2 * (cy1 + 1)) Y1 = 2 * (cy1 + 1);
+    if (X0 >= X1 || Y0 >= Y1 || (X1 - X0) * (Y1 - Y0) > kMaxCanvas) return;
+    cv.X0 = X0;
+    cv.Y0 = Y0;
+    cv.W = X1 - X0;
+    cv.H = Y1 - Y0;
+    cv.px.assign((size_t)cv.W * cv.H, (Bit16s)-1);
     // the source's place, 16.16, stepped along a row
     const Bit32s du = (Bit32s)floor(c * 0.5 * mx / sx * 65536 + 0.5), dv = (Bit32s)floor(-n * 0.5 * my / sy * 65536 + 0.5);
     const Bit16s *src = &s.px[0];
@@ -2092,18 +2118,223 @@ void shape_scaled(const Target &t, const Shape &s, int x, int y, double sx, doub
         const double u0 = (gx * c + gy * n) * mx / sx + 0.5 + s.left, v0 = (-gx * n + gy * c) * my / sy + 0.5 + s.top;
         if (fabs(u0) > 16000 || fabs(v0) > 16000) continue;
         Bit32s u = (Bit32s)floor(u0 * 65536), v = (Bit32s)floor(v0 * 65536);
-        Bit8u *out = g_hi + Y * HW;
+        Bit16s *out = &cv.px[(size_t)(Y - Y0) * cv.W];
         for (int X = X0; X < X1; X++, u += du, v += dv) {
             const int iu = u >> 16, iv = v >> 16;
             if ((unsigned)iu >= (unsigned)s.w || (unsigned)iv >= (unsigned)s.h) continue;
             const int colour = src[iv * s.w + iu];
-            if (colour < 0) continue;
+            if (colour >= 0) out[X - X0] = (Bit16s)colour;
+        }
+    }
+}
+
+// The canvas into H, moved by (dx, dy) fine pixels, within the record's clip; the haze's colours (the engines' glow)
+// through its table over what H has there.
+void canvas_put(const Target &t, const Canvas &cv, int dx, int dy, const Haze *haze) {
+    const int YL = g_rowFrom[t.y0], YH = g_rowFrom[t.y1 + 1];
+    for (int y = 0; y < cv.H; y++) {
+        const int Y = cv.Y0 + y + dy;
+        if (Y < YL || Y >= YH) continue;
+        const Bit16s *in = &cv.px[(size_t)y * cv.W];
+        Bit8u *out = g_hi + Y * HW;
+        for (int x = 0; x < cv.W; x++) {
+            const int X = cv.X0 + x + dx, colour = in[x];
+            if (colour < 0 || X < 2 * t.x0 || X >= 2 * (t.x1 + 1)) continue;
             if (haze && colour >= haze->first && colour < haze->first + haze->count) {
                 out[X] = rd8(haze->table + 256 * (colour - haze->first) + out[X]);
             } else {
                 out[X] = (Bit8u)colour;
             }
         }
+    }
+}
+
+// ---- each turned or scaled shape put where the game drew it -----------------------------------------------------------
+//
+// The library's turned and scaled routines (seg202, seg193, seg189) turn, mirror and scale a shape as shape_scaled
+// does, but do not all put it where its anchor says: unturned and mirrored, two pixels further along each mirrored
+// axis; at a right angle, two and a half (measured in flight, 2026-11-30, the buffer's change over each call against
+// H's drawing of it -- WC1's driver, the library's older build, does the same: docs/wc-hires.md).  H alone is shown
+// here, never the game's pixels beside it, but a ship whose view flipped between a mirrored one and not hopped two
+// pixels, and was off its target box by as much.  So a call's drawing waits in a canvas until the game has drawn it
+// (its next call into the library, once it has returned: not one it makes itself), and is put into H where the
+// game's pixels changed: the middles of the two, then the colours matched a fine pixel at a time.  (WC1's
+// pend_resolve, the same steps.)
+struct Placing {
+    bool on;
+    Target t;
+    Bit16u ss, sp;                  // the call's stack at its entry: a call it makes itself comes in below it
+    int x0, y0, x1, y1;             // the game pixels watched (inclusive), within t
+    std::vector<Bit8u> before;
+    Canvas cv;
+    bool hazy;
+    Haze haze;
+};
+Placing g_place = { false, Target(), 0, 0, 0, 0, 0, 0, std::vector<Bit8u>(), Canvas(), false, Haze() };
+std::vector<int> g_changed;         // (place_resolve's: the pixels changed, y * LW + x, and their colours now)
+std::vector<Bit8u> g_changedColour;
+// (kMatchKeep: the middles nearer than this, in fine pixels, keep the place drawn -- a turned ship's own drawing is
+//  within half a game pixel of the game's, and matching its colours there only chose among nearly equal places, a
+//  ship's place then trembling from frame to frame; the routines that put a shape off put it a pixel or more off)
+enum { kMatchClimb = 6, kMatchSamples = 200, kMatchMin = 4, kMatchKeep = 2 };
+
+// A row of the flight's buffer, x0 .. x1 (within the record's clip), at once where its pages allow (the buffer is in
+// the game's own paged memory), else a byte at a time.
+void buffer_row(const Target &t, int y, int x0, int x1, Bit8u *out) {
+    const PhysPt lin = PhysMake(t.seg, 0) + (Bit16u)(row_of(t, y) + x0);
+    const int n = x1 - x0 + 1;
+    int done = 0;
+    while (done < n) {
+        const PhysPt l = lin + done;
+        const int inPage = std::min(n - done, (int)(4096 - (l & 4095)));
+        const PhysPt phys = PAGING_GetPhysicalAddress(l);
+        if ((Bit16u)(row_of(t, y) + x0) + (Bit32u)n > 0x10000 || phys + inPage > (PhysPt)MEM_TotalPages() * 4096 ||
+            (phys + inPage > 0xA0000 && phys < 0xC0000)) {
+            for (int k = 0; k < n; k++) out[k] = rd8(PhysMake(t.seg, 0) + (Bit16u)(row_of(t, y) + x0 + k));
+            return;
+        }
+        memcpy(out + done, GetMemBase() + phys, inPage);
+        done += inPage;
+    }
+}
+
+void place_watch(const Target &t, int x0, int y0, int x1, int y1) {
+    Placing &q = g_place;
+    q.on = false;
+    if (x0 < t.x0) x0 = t.x0;
+    if (y0 < t.y0) y0 = t.y0;
+    if (x1 > t.x1) x1 = t.x1;
+    if (y1 > t.y1) y1 = t.y1;
+    if (x0 > x1 || y0 > y1) return;
+    q.on = true;
+    q.t = t;
+    q.ss = SegValue(ss);
+    q.sp = reg_sp;
+    q.x0 = x0; q.y0 = y0; q.x1 = x1; q.y1 = y1;
+    const int w = x1 - x0 + 1;
+    q.before.resize((size_t)w * (y1 - y0 + 1));
+    for (int y = y0; y <= y1; y++) buffer_row(t, y, x0, x1, &q.before[(size_t)(y - y0) * w]);
+}
+
+// Test aid (WCPRIVPLACE=1): each shape's placing logged (its call, the game's pixels, the move, how many of the
+// game's pixels have their colour in H's block before and after the move), 400 at most, and a count each 2000 shapes
+// with the time spent.
+bool place_logging() {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("WCPRIVPLACE"); on = e && e[0] == '1'; }
+    return on > 0;
+}
+char g_placeWhat[160];
+double g_placeMs = 0;
+
+void place_resolve() {
+    Placing &q = g_place;
+    if (!q.on) return;
+    // (a call the shape's own routine makes, below its entry's stack: not drawn yet)
+    if (SegValue(ss) == q.ss && reg_sp + 64 < q.sp) return;
+    q.on = false;
+    const double t0 = place_logging() ? perf_now_ms() : 0;
+    const Target &t = q.t;
+    const int w = q.x1 - q.x0 + 1;
+    std::vector<Bit8u> row(w);
+    g_changed.clear();
+    g_changedColour.clear();
+    for (int y = q.y0; y <= q.y1; y++) {
+        buffer_row(t, y, q.x0, q.x1, &row[0]);
+        const Bit8u *was = &q.before[(size_t)(y - q.y0) * w];
+        for (int x = 0; x < w; x++) {
+            if (row[x] == was[x]) continue;
+            g_changed.push_back(y * LW + q.x0 + x);
+            g_changedColour.push_back(row[x]);
+        }
+    }
+    const Canvas &cv = q.cv;
+    const int n = (int)g_changed.size();
+    int sx = 0, sy = 0, agree0 = 0, agree1 = 0, samples = 0;
+    if (n >= kMatchMin) {
+        double gx = 0, gy = 0;
+        for (int k = 0; k < n; k++) { gx += g_changed[k] % LW + 0.5; gy += g_changed[k] / LW + 0.5; }
+        gx /= n;
+        gy /= n;
+        for (int round = 0; round < 2; round++) {
+            double cx = 0, cy = 0;
+            int m = 0, out = 0;
+            for (int y = 0; y < cv.H; y++) {
+                const int Y = cv.Y0 + y + sy;
+                const bool rowIn = Y >= 2 * q.y0 && Y < 2 * (q.y1 + 1);
+                const Bit16s *in = &cv.px[(size_t)y * cv.W];
+                for (int x = 0; x < cv.W; x++) {
+                    if (in[x] < 0) continue;
+                    const int X = cv.X0 + x + sx;
+                    if (!rowIn || X < 2 * q.x0 || X >= 2 * (q.x1 + 1)) { out++; continue; }
+                    cx += X + 0.5;
+                    cy += Y + 0.5;
+                    m++;
+                }
+            }
+            if (!m) break;
+            if (round && !out) break;
+            const int nx = sx + (int)floor(2 * gx - cx / m + 0.5), ny = sy + (int)floor(2 * gy - cy / m + 0.5);
+            if (nx == sx && ny == sy) break;
+            sx = nx;
+            sy = ny;
+        }
+        if (abs(sx) < kMatchKeep && abs(sy) < kMatchKeep) sx = sy = 0;
+        // (then the colours -- not a haze's: its pixels are what was under it, changed)
+        const int step = n > kMatchSamples ? n / kMatchSamples : 1;
+        auto agree = [&](int ox, int oy) {
+            int a = 0;
+            for (int k = 0; k < n; k += step) {
+                const int i = g_changed[k], X = 2 * (i % LW) - ox - cv.X0, Y = 2 * (i / LW) - oy - cv.Y0;
+                if (X < 0 || Y < 0 || X + 1 >= cv.W || Y + 1 >= cv.H) continue;
+                const Bit16s want = g_changedColour[k], *c = &cv.px[(size_t)Y * cv.W + X];
+                a += c[0] == want || c[1] == want || c[cv.W] == want || c[cv.W + 1] == want;
+            }
+            return a;
+        };
+        for (int k = 0; k < n && !q.hazy; k += step) samples++;
+        agree0 = agree(0, 0);
+        int best = -1, bx = sx, by = sy;
+        const int starts[2][2] = { { 0, 0 }, { sx, sy } };
+        for (int c = 0; c < 2 && !q.hazy && (sx || sy); c++) {
+            if (c == 1 && sx == 0 && sy == 0) break;
+            int cx = starts[c][0], cy = starts[c][1], here = c ? agree(cx, cy) : agree0;
+            for (int climb = 0; climb < kMatchClimb; climb++) {
+                int nx = cx, ny = cy, top = here;
+                for (int d = 0; d < 8; d++) {
+                    static const int kDx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, kDy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+                    const int a = agree(cx + kDx[d], cy + kDy[d]);
+                    if (a > top) { top = a; nx = cx + kDx[d]; ny = cy + kDy[d]; }
+                }
+                if (nx == cx && ny == cy) break;
+                cx = nx;
+                cy = ny;
+                here = top;
+            }
+            if (here > best || (here == best && abs(cx) + abs(cy) < abs(bx) + abs(by))) {
+                best = here;
+                bx = cx;
+                by = cy;
+            }
+        }
+        sx = bx;
+        sy = by;
+        agree1 = best < 0 ? agree0 : best;
+    }
+    canvas_put(t, cv, sx, sy, q.hazy ? &q.haze : NULL);
+    if (!place_logging()) return;
+    g_placeMs += perf_now_ms() - t0;
+    static int logged = 0, calls = 0, moved = 0;
+    calls++;
+    moved += sx || sy;
+    if (logged < 400 && (sx || sy) && n >= 12) {
+        logged++;
+        wclog(1, "Privateer 640 x 400 placing: %s: %d pixels, moved %+d,%+d fine, colours %d%% -> %d%%", g_placeWhat, n, sx, sy,
+              samples ? 100 * agree0 / samples : 0, samples ? 100 * agree1 / samples : 0);
+    }
+    if (calls % 2000 == 0) {
+        wclog(1, "Privateer 640 x 400 placing: %d shapes, %d moved, %.1f ms placing the last 2000", calls, moved, g_placeMs);
+        g_placeMs = 0;
     }
 }
 
@@ -2204,6 +2435,7 @@ void present() {
     g_drewThis = hires_wanted();        // (drawn from here to the next copy only while it is shown)
     if (!known || !drew || !g_drewThis) {   // (a buffer just learnt or a flip: the picture is ours from the next frame)
         g_haveFrame = false;
+        g_prevValid = false;
         g_snowCount = 0;
         return;
     }
@@ -2231,6 +2463,10 @@ void present() {
         list[3 * spans + 2] = n;
         stamp = (((stamp ^ x) * 16777619u ^ y) * 16777619u ^ n) * 16777619u;
     }
+    // (the frame shown so far is the one before now; the spans changed, there is none)
+    std::swap(g_shownHi, g_prevHi);
+    std::swap(g_shownLow, g_prevLow);
+    g_prevValid = g_haveFrame && stamp == g_spanStamp;
     if (stamp != g_spanStamp) {
         g_spanStamp = stamp;
         memset(g_window, 0, sizeof(g_window));
@@ -2256,6 +2492,7 @@ void present() {
 }
 
 void call(const Place &p) {
+    place_resolve();                    // (the shape before is drawn by now)
     if (g_wirePending && !(p.op == OP_SHAPE && target_art_call())) wire_flush();     // (the target display's ship, whole)
     if (p.op == OP_CORNER_X || p.op == OP_CORNER_Y) {
         corner(p.op == OP_CORNER_Y);
@@ -2373,15 +2610,29 @@ void call(const Place &p) {
             }
             else if (caller == kRadarCaller && hires_cockpit()) shape_radar(t, *s, x, y);
             else shape_blocks(t, *s, x, y, -1);
-        } else if (p.op == OP_SCALE_HAZE) {
-            Haze h;
-            h.table = PhysMake((Bit16u)arg16(9), (Bit16u)arg16(8));
-            h.first = arg16(10);
-            h.count = arg16(11);
-            if (h.first < 0 || h.count < 0 || h.count > 256) return;
-            shape_scaled(t, *s, x, y, sx / 256.0, sy / 256.0, 0, (flags & 0x10) != 0, (flags & 0x20) != 0, &h);
         } else {
-            shape_scaled(t, *s, x, y, sx / 256.0, sy / 256.0, degrees, (flags & 0x10) != 0, (flags & 0x20) != 0, NULL);
+            Placing &q = g_place;
+            q.hazy = p.op == OP_SCALE_HAZE;
+            if (q.hazy) {
+                q.haze.table = PhysMake((Bit16u)arg16(9), (Bit16u)arg16(8));
+                q.haze.first = arg16(10);
+                q.haze.count = arg16(11);
+                if (q.haze.first < 0 || q.haze.count < 0 || q.haze.count > 256) return;
+                degrees = 0;
+            }
+            // (drawn into a canvas, put into H where the game's came out once it has drawn it: place_resolve; the room
+            //  to move it, half the shape's size and four pixels)
+            const int size = (int)(std::max(s->w * sx, s->h * sy) / 256.0 * 1.42) + 1;
+            const int margin = std::min(4 + size / 2, 400);
+            shape_scaled(t, margin, *s, x, y, sx / 256.0, sy / 256.0, degrees, (flags & 0x10) != 0, (flags & 0x20) != 0, q.cv);
+            if (!q.cv.W) break;
+            if (place_logging()) {
+                snprintf(g_placeWhat, sizeof(g_placeWhat), "op %d at %d,%d #%d deg %d scale %d,%d flags %02X (%dx%d anchor %d,%d)",
+                         (int)p.op, x, y, arg16(5), degrees, sx, sy, flags & 0xFF, s->w, s->h, s->left, s->top);
+            }
+            const Canvas &cv = q.cv;
+            place_watch(t, cv.X0 / 2 - margin, cv.Y0 / 2 - margin, (cv.X0 + cv.W - 1) / 2 + margin, (cv.Y0 + cv.H - 1) / 2 + margin);
+            if (!q.on) canvas_put(t, q.cv, 0, 0, q.hazy ? &q.haze : NULL);
         }
         break;
     }
@@ -2495,7 +2746,7 @@ void smooth_edge() {
 typedef char two_by_two[HW == 2 * LW && HH == 2 * LH ? 1 : -1];
 void compose_blocks(const Bit8u *low) {
     for (int y = 0; y < LH; y++) {
-        const Bit8u *in = g_window + y * LW, *now = low + y * LW, *then = g_shownLow + y * LW;
+        const Bit8u *in = g_window + y * LW, *now = low + y * LW, *then = g_shownLow + y * LW, *pthen = g_prevLow + y * LW;
         const Bit8u *h0 = g_shownHi + 2 * y * HW, *h1 = h0 + HW;
         Bit8u *o0 = g_out + 2 * y * HW, *o1 = o0 + HW;
         for (int x = 0; x < LW; x++) {
@@ -2505,6 +2756,12 @@ void compose_blocks(const Bit8u *low) {
                 o0[2 * x + 1] = h0[2 * x + 1];
                 o1[2 * x] = h1[2 * x];
                 o1[2 * x + 1] = h1[2 * x + 1];
+            } else if (g_prevValid && in[x] && c == pthen[x]) {     // (the copy not here yet: the frame before's H)
+                const Bit8u *p0 = g_prevHi + 2 * y * HW + 2 * x, *p1 = p0 + HW;
+                o0[2 * x] = p0[0];
+                o0[2 * x + 1] = p0[1];
+                o1[2 * x] = p1[0];
+                o1[2 * x + 1] = p1[1];
             } else {
                 o0[2 * x] = o0[2 * x + 1] = o1[2 * x] = o1[2 * x + 1] = c;
             }
@@ -2546,7 +2803,8 @@ void compose() {
     compose_blocks(low);
     for (size_t k = 0; k < g_edge.size(); k++) {
         const int i = g_edge[k], from = g_from[i];
-        g_out[i] = g_fineWindow[i] && low[from] == g_shownLow[from] ? g_shownHi[i] : low[from];
+        g_out[i] = !g_fineWindow[i] ? low[from] : low[from] == g_shownLow[from] ? g_shownHi[i]
+                 : g_prevValid && low[from] == g_prevLow[from] ? g_prevHi[i] : low[from];
     }
 }
 
@@ -2599,6 +2857,7 @@ void priv_hires_tick() {
         wclog(1, "Privateer: the picture is 640 x 400 (each game pixel 2 x 2)");
     } else {
         g_haveFrame = false;
+        g_prevValid = false;
         g_bufSeg = 0;
         VGA_SetOverride(false);
         wclog(1, "Privateer: the picture is the game's own");

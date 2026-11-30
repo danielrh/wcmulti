@@ -1018,6 +1018,25 @@ hooks run inside the CPU's core (wc_net_hook_exit in the browser): they read onl
 
 `WCPRIVHIRES=1` at the launch, `wc_web_priv_hires` while flying (the page's "High resolution (2x)"), the ` key flips.
 
+**Where the game puts a turned or scaled shape (2026-11-30).**  The user, after WC1's "double hull": "Does priv suffer
+from the double hull problem. I thought I caught it for a fraction of a sec".  Measured in flight (the buffer's change
+over each call against H's drawing of it): the library turns, mirrors and scales as the picture does, but an unturned
+mirrored shape comes out two game pixels further along each mirrored axis, and one at a right angle two and a half --
+the same as WC1's SUPERTM.DRV, the library's older build (docs/wc-hires.md).  The picture never shows the game's
+pixels beside its own, so no ship was drawn twice in a frame; but a ship whose view flipped between a mirrored one and
+not hopped two pixels, off its target box by as much.  Now each turned or scaled shape is drawn into a canvas and put
+into H once the game has drawn the call (its next call into the library, once returned: not one the routine makes
+itself, found by the stack), where the game's pixels changed, when that is a game pixel or more from where it was
+drawn (the middles, then the colours matched a fine pixel at a time; a haze's by the middles alone).  Nearer, it stays
+where it was drawn: matching then only trembled a ship's place from frame to frame.  `WCPRIVPLACE=1` logs each move
+and the time spent (natively 10-90 ms in 2,000 shapes).
+
+**A VGA frame in the middle of the game's copy (2026-11-30).**  The "fraction of a sec": the picture is frozen at the
+copy's start; a VGA frame that comes while the game is still copying (measured in WC1: 2-4 in 100 of a flight's) found
+the rows not reached yet holding the frame before, and showed them as the game's own pixels next to the new picture's
+-- the old ship blocky beside the new one, for a seventieth of a second.  The picture of the copy before is kept too
+(the two swapped at each copy): a pixel still holding that copy's shows that copy's picture.
+
 Still to do before it is the default: the landing and takeoff scenes' bases from the flight's larger art
 (LTOBASES.PAK's small copies have it 1.6-2.5 times as large in APPEARNC for six of ten), the radar's rings as lines,
 the other cockpits and views gone through by eye.
