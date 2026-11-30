@@ -1,0 +1,10 @@
+# The posts' pictures (game frames, renders, GIFs) live only on the site (fireflyk64.github.io/<post>/), never here.
+*.png
+*.gif
+*.jpg
+*.jpeg
+*.webp
+*.svg
+*.mp4
+*.ppm
+__pycache__/

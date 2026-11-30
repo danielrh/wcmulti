@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Two Raptors, One Sky: Raptor Co-op</title>
+<meta name="description" content="How 1994's Raptor: Call of the Shadows became a co-op game for up to four pilots in the browser: each pilot runs their own game, and only ships, shots, damage and deaths cross the wire.">
+<meta name="author" content="danielrh">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://fireflyk64.github.io/makingraptor/">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://fireflyk64.github.io/makingraptor/">
+<meta property="og:title" content="Two Raptors, One Sky: Raptor Co-op">
+<meta property="og:description" content="How 1994's Raptor: Call of the Shadows became a co-op game for up to four pilots in the browser: each pilot runs their own game, and only ships, shots, damage and deaths cross the wire.">
+<meta property="og:image" content="https://fireflyk64.github.io/makingraptor/img-share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="og:image:alt" content="Four Raptor fighters flying the same wave, with red, green, blue and purple stripes">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Two Raptors, One Sky: Raptor Co-op">
+<meta name="twitter:description" content="How 1994's Raptor: Call of the Shadows became a co-op game for up to four pilots in the browser: each pilot runs their own game, and only ships, shots, damage and deaths cross the wire.">
+<meta name="twitter:image" content="https://fireflyk64.github.io/makingraptor/img-share.jpg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* The TIE Fighter and Wing Commander posts' tokens and faces; one 76ch column of bullets, pictures wider. */
+:root {
+  --bg: #f5f3ec; --fg: #1c221e; --muted: #5d6862; --panel: #ebe8de; --line: #cdc8b9;
+  --accent: #1e7a4c; --amber: #b07d0a; --blue: #3b55a8; --red: #b2432f;
+  --mono-bg: #0f1612; --mono-fg: #c9e6d2; --mono-dim: #7fa58d; --mono-hot: #f0c04a;
+  --display: "Chakra Petch", "Trebuchet MS", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #0f1411; --fg: #dde5df; --muted: #93a098; --panel: #161c18; --line: #2b352f;
+  --accent: #5fd38d; --amber: #f0c04a; --blue: #8fa3ff; --red: #ef8a76;
+  --mono-bg: #090d0b; --mono-fg: #bfe3c9; --mono-dim: #6f9a7f; color-scheme: dark } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 16px; line-height: 1.55; -webkit-text-size-adjust: 100%; }
+.wrap { max-width: 1100px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 80px; }
+header.top { border-bottom: 1px solid var(--line); padding-bottom: 20px; margin-bottom: 28px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(32px, 6vw, 54px); line-height: 1.02; margin: 6px 0 14px; text-wrap: balance; }
+h2 { font-family: var(--display); font-weight: 600; font-size: 27px; line-height: 1.15; margin: 56px 0 10px; text-wrap: balance; scroll-margin-top: 20px; }
+h2 .n { color: var(--accent); font-family: var(--mono); font-size: 15px; font-weight: 500; margin-right: 10px; vertical-align: 4px; }
+ul.facts { padding-left: 22px; margin: 10px 0 18px; }
+ul.facts li { margin: 6px 0; max-width: 76ch; }
+ul.facts ul { padding-left: 20px; margin: 4px 0; }
+ul.lede li { font-size: 17.5px; color: var(--muted); }
+ul.lede li b { color: var(--fg); font-weight: 600; }
+nav.toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 20px; font-size: 14px; margin-top: 18px; }
+nav.toc a { color: var(--fg); text-decoration: none; border-bottom: 1px dotted var(--line); }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font-family: var(--mono); font-size: .9em; background: var(--panel); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+p.playnow { font-family: var(--display); font-weight: 600; font-size: 18px; margin: 18px 0 8px; }
+figure { margin: 22px 0 30px; max-width: 980px; }
+figure.narrow { max-width: 660px; }
+#fig-hero { max-width: 760px; }
+#fig-wait { max-width: 480px; }
+figcaption { font-size: 13.5px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #000; }
+/* game pictures are 320 x 200 pixels: crisp, not blurred, when the page draws them larger */
+img.px { image-rendering: pixelated; image-rendering: crisp-edges; }
+.note { border-left: 3px solid var(--amber); background: var(--panel); padding: 10px 16px 10px 14px; margin: 18px 0; max-width: 80ch; font-size: 14.5px; }
+.note > b { font-family: var(--display); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 12.5px; color: var(--amber); }
+.note ul { margin: 6px 0 0; padding-left: 20px; } .note li { margin: 4px 0; }
+pre.data { background: var(--mono-bg); color: var(--mono-fg); font-family: var(--mono); font-size: 12.5px; line-height: 1.6; padding: 14px 16px; border-radius: 4px; overflow-x: auto; margin: 14px 0; max-width: 820px; }
+pre.data .c { color: var(--mono-dim); }
+pre.data .h { color: var(--mono-hot); }
+.tablewrap { overflow-x: auto; margin: 14px 0 22px; max-width: 900px; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; font-size: 14px; min-width: 520px; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--display); font-weight: 600; font-size: 13px; letter-spacing: .02em; color: var(--muted); border-bottom: 2px solid var(--line); }
+td.m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 980px; }
+.two figure { margin: 0; }
+.two.steps { margin: 22px 0 8px; row-gap: 16px; }
+@media (max-width: 640px) { .two { grid-template-columns: 1fr; } }
+a.related { display: flex; gap: 14px; align-items: center; margin: 12px 0 0; padding: 10px 14px 10px 10px; max-width: 76ch; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--fg); text-decoration: none; }
+a.related:hover, a.related:focus-visible { border-color: var(--accent); }
+a.related img { flex: none; width: 128px; height: 80px; border-radius: 3px; object-fit: cover; border: 0; }
+.related-kicker { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.related-title { display: block; font-weight: 600; line-height: 1.3; margin: 2px 0; }
+a.related:hover .related-title { color: var(--accent); }
+.related-dek { display: block; font-size: 14px; line-height: 1.4; color: var(--muted); }
+footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px; font-size: 13.5px; color: var(--muted); }
+@media (max-width: 520px) { h2 { font-size: 23px; } ul.lede li { font-size: 16px; } a.related img { width: 96px; height: 60px; } .related-dek { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+<div class="eyebrow">dosbox3d · the multiplayer layer · November 2026</div>
+<h1>Two Raptors, One Sky: Raptor Co-op</h1>
+<a class="related" href="https://fireflyk64.github.io/makingtf/">
+  <img src="tf-coop-thumb.webp" width="128" height="80" alt="">
+  <span>
+    <span class="related-kicker">Related: TIE Fighter co-op</span>
+    <span class="related-title">TIE Us Together: TIE Fighter Co-op</span>
+    <span class="related-dek">The same layer at TIE Fighter's scale: ownership by distance, near and far sync.</span>
+  </span>
+</a>
+<a class="related" href="https://fireflyk64.github.io/wcmulti/">
+  <img src="wcmulti-thumb.webp" width="128" height="80" alt="">
+  <span>
+    <span class="related-kicker">Related: the making of Wing Commander Multiplayer</span>
+    <span class="related-title">An 11 year journey to play DOS Wing Commander together</span>
+    <span class="related-dek">From memory dumps in 2015 to a browser and a room code in 2026.</span>
+  </span>
+</a>
+<p class="playnow"><a href="https://fireflyk64.github.io/raptor/">Play it in your browser (the shareware is free)</a></p>
+</header>
+
+<main>
+<figure id="fig-hero">
+<img class="px" src="four.gif" width="304" height="200" alt="One pilot's screen in a four-pilot wave of Raptor: four Raptor fighters with red, green, blue and purple stripes fire up the screen over the scrolling ground">
+<figcaption>Four pilots, one wave: the host's screen. Every machine runs its own copy of the game.</figcaption>
+</figure>
+
+<ul class="facts lede">
+  <li><b>Raptor: Call of the Shadows</b> (Cygnus Studios, published by Apogee, 1994): a vertical scrolling shooter. One mercenary pilot, waves of enemies, money for kills, a shop between waves.</li>
+  <li>The third game the Wing Commander multiplayer layer learned, after <a href="https://fireflyk64.github.io/wcmulti/">Wing Commander</a> (11 years) and <a href="https://fireflyk64.github.io/makingtf/">TIE Fighter</a> (11 days).</li>
+  <li>Raptor took two days: two ships flying together on the evening of November 14, four pilots in four colours the next evening.</li>
+  <li>Far simpler and far more loosely coupled than either: every pilot runs their whole own game, and only four small kinds of message cross the wire.</li>
+</ul>
+
+<h2>Requirements</h2>
+<ul class="facts lede">
+  <li>The game's code must not be altered</li>
+  <li>Each pilot keeps their own ship, weapons, money, shop and power-ups</li>
+  <li>If either pilot dies, it's GG for both</li>
+  <li>Nothing may change for the games already supported</li>
+  <li>The free shareware and the full game (sold on Steam) both work, even in the same room</li>
+</ul>
+
+<h2>Sections</h2>
+<nav class="toc" aria-label="Sections">
+  <a href="#scroll">01 · The wave is a script</a>
+  <a href="#map">02 · The source code as a map</a>
+  <a href="#launch">03 · Taking off together, staying together</a>
+  <a href="#damage">04 · Sharing damage, not enemies</a>
+  <a href="#draw">05 · Drawing the other Raptor</a>
+  <a href="#colors">06 · Four pilots, four colours</a>
+  <a href="#gg">07 · GG for both</a>
+  <a href="#steam">08 · The full game, the free demo, a gamepad</a>
+  <a href="#end">09 · Conclusion</a>
+</nav>
+
+<h2 id="scroll"><span class="n">01</span>The wave is a script</h2>
+<ul class="facts">
+  <li>A Raptor wave is a list of enemies pinned to the map. Each one comes on when the scroll reaches its row, so two machines on the same frame see the same enemies.</li>
+  <li>Even the randomness matches. The wave's first line is <code>srand(1024 * game_wave[cur_game])</code>, so every machine draws the same "random" numbers.</li>
+  <li>So nothing about the enemies is ever sent: no positions, no owners, no near/mid/far tiers (TIE Fighter needed all three).</li>
+  <li>What does cross the wire: where my ship is, my shots, the damage I did, and whether I died.</li>
+  <li>A quirk that's still there: enemy guns aim at the pilot on their own machine. On my screen they shoot at me, on yours at you.</li>
+</ul>
+<figure id="fig-sync">
+<picture>
+  <source media="(max-width: 640px)" srcset="sync-tall.gif">
+  <img class="px" src="sync-wide.gif" width="616" height="218" alt="The host's screen and the guest's screen side by side at the same frames of the wave: the same enemies in the same places, both ships on both screens" loading="lazy">
+</picture>
+<figcaption>The host's screen and the guest's, paired by the game's own frame number: same enemies, same ground, both ships on both.</figcaption>
+</figure>
+
+<div class="tablewrap">
+<table>
+<thead><tr><th>Message</th><th>When</th><th>What it carries</th></tr></thead>
+<tbody>
+<tr><td class="m">RapHello</td><td>joining</td><td>the seat</td></tr>
+<tr><td class="m">RapState</td><td>every frame of a wave (else 10 a second)</td><td>the wave and its frame, my ship's place and picture, my shots</td></tr>
+<tr><td class="m">RapHits</td><td>when I did damage</td><td>(enemy's index in the wave's script, or a ground tile, damage) pairs</td></tr>
+<tr><td class="m">RapDead</td><td>once</td><td>I was shot down</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="map"><span class="n">02</span>The source code as a map</h2>
+<ul class="facts">
+  <li>Raptor 1.2's source was released under the GPL (<a href="https://github.com/skynettx/dosraptor">skynettx/dosraptor</a>). We still run the original <code>RAP.EXE</code>, untouched; the source just tells us where to look.</li>
+  <li><code>RAP.EXE</code> is 32-bit (DOS/4GW Professional), built with Watcom C <i>without optimisation</i> (<code>-od</code>), so the machine code follows the source line by line.</li>
+  <li><code>scripts/rapsig.py</code> cuts 25 windows of code bytes out of the program. Bytes the loader moves and call offsets are masked, and each window must match exactly once in the emulated memory.</li>
+  <li>The masked bytes are the payoff: they hold the addresses of the game's variables, read straight from the instructions.</li>
+  <li>The same 25 windows find the full game's <code>RAP.EXE</code>, another build of 1.2 whose functions sit up to 0x24 bytes lower. 23 matched at once; the other two started in the middle of an instruction, and the generator now refuses such windows.</li>
+</ul>
+<pre class="data"><span class="c">// RAP.C, Do_Game's frame loop (the GPL source)</span>
+RAP_DisplayStats();
+while ( FRAME_COUNT - local_cnt &lt; 3 );
+local_cnt = FRAME_COUNT;
+
+<span class="c">// the window "wait": RAP.EXE's bytes for those lines (·· = masked)</span>
+E8 <span class="h">·· ·· ·· ··</span>     call RAP_DisplayStats
+A1 <span class="h">·· ·· ·· ··</span>     mov  eax, [FRAME_COUNT]      <span class="c">; masked bytes = EC 1B 06 00: FRAME_COUNT's address</span>
+2B 45 FC           sub  eax, [ebp-4]            <span class="c">; local_cnt</span>
+83 F8 03           cmp  eax, 3
+7C F3              jl   (back to the mov)
+A1 <span class="h">·· ·· ·· ··</span>     mov  eax, [FRAME_COUNT]      <span class="c">; &lt;- the hook: hold here while ahead</span>
+89 45 FC           mov  [ebp-4], eax</pre>
+
+<h2 id="launch"><span class="n">03</span>Taking off together, staying together</h2>
+<ul class="facts">
+  <li>Pilots meet at the ship computer. Whoever picks a sector first waits there until everyone in the room has picked one too.</li>
+  <li>Where to park a waiting CPU? Watcom puts a few bytes at the very start of the code that never run: <code>CC EB FD</code> (int 3; jump back one byte) and 13 <code>nop</code>s.</li>
+  <li>We write a two-byte loop there (<code>EB FE</code>, "jump to yourself"), then a jump to the launch, and send the waiting game into it. The emulator skips the loop's time, so a waiting pilot costs nothing.</li>
+  <li>The guests take the host's sector, wave and difficulty just before the map loads. Esc while waiting flies the wave alone.</li>
+  <li>Staying in step is one hook: the frame loop waits for 3 ticks of a 70 Hz timer (23.3 frames a second), and a machine more than two frames ahead of the slowest pilot waits a little longer. The scroll is the clock.</li>
+</ul>
+<pre class="data"><span class="c">// the code's first 16 bytes, as Watcom left them (never run)</span>
+CC EB FD 90 90 90 90 90 90 90 90 90 90 90 90 90
+<span class="c">// while a pilot waits for the others</span>
+CC <span class="h">EB FE</span> <span class="h">E9 xx xx xx xx</span> 90 90 90 90 90 90 90 90 90
+   <span class="c">jmp $ ; jmp &lt;the launch&gt;</span></pre>
+<figure id="fig-wait" class="narrow">
+<img class="px" src="wait.png" width="320" height="200" alt="Raptor's ship computer: Bravo Sector, Tango Sector, Outer Regions, Auto-Pilot" loading="lazy">
+<figcaption>The ship computer, where the pilots meet. After a sector is picked the game fades to black and sits in the two-byte loop until everyone is there.</figcaption>
+</figure>
+
+<h2 id="damage"><span class="n">04</span>Sharing damage, not enemies</h2>
+<ul class="facts">
+  <li>Every enemy has a name both machines agree on: its index in the wave's script (<code>cur_enemy - csprite</code>).</li>
+  <li>Every frame, each enemy's hit points are compared with last frame's. Whatever my shots took off goes out as (index, damage); the other pilot's damage is taken off at the top of my frame. If that enemy hasn't appeared here yet (a frame or two behind), the damage waits up to 4 seconds for it.</li>
+  <li>Ground targets are measured only across the shots' update (<code>SHOTS_Think</code>). An exploding building also damages its neighbours, and every machine does that part on its own; sending it too would count it twice.</li>
+  <li>Each game then kills the enemy itself: its own explosion, its own bonus for its own pilot. Power-ups are never shared.</li>
+  <li>The money is only the killer's. The game's <code>plr.score += curlib-&gt;money</code> is jumped over when the other pilot's damage made the kill. In a test with only the host firing, 25 enemies died on the guest's screen too, and the host ended with 18,300 against the guest's 10,800.</li>
+</ul>
+<figure id="fig-tiles">
+<picture>
+  <source media="(max-width: 640px)" srcset="tiles-tall.gif">
+  <img class="px" src="tiles-wide.gif" width="616" height="218" alt="Both screens side by side as a fortress on the water is shot apart: the same pieces explode on both screens" loading="lazy">
+</picture>
+<figcaption>Both pilots shoot up a fortress. Each machine applies the other's damage, and the same pieces go up on both screens. Note the money: each pilot is paid only for their own kills.</figcaption>
+</figure>
+
+<h2 id="draw"><span class="n">05</span>Drawing the other Raptor</h2>
+<ul class="facts">
+  <li>As far as the game knows, the other ship doesn't exist. We draw it into the game's frame buffer just before the game draws its top layer, using the sprites the game already holds in its archive cache.</li>
+  <li>Its shots too: bullets, the turret's lines, the laser beams.</li>
+  <li>Its shadow goes into the game's own shadow list (<code>shads[num_shadows]</code>), so the game draws it in its own perspective, under the enemies in the air, like any other.</li>
+  <li>The engine flames needed to look different (the brief: "slightly different shape or color"). The game's flames lighten the pixels under them; ours tint them toward pale blue, strong at the engine and fading out, and the last third is 2 pixels wide instead of 4.</li>
+  <li>The blue shade tables are built from the game's palette the same way the game builds its own light tables.</li>
+  <li>So before our drawing, the game's own frame already has two phantoms in it: the other ship's shadow, flying with no ship above it, and enemies taking hits from bullets nobody can see.</li>
+</ul>
+<div class="two steps">
+<figure><img class="px" src="layers-1.png" width="304" height="200" alt="Step 1: the game's own frame, with the other ship's shadow on the water but no ship above it" loading="lazy"><figcaption>1 · The game's own frame. The other ship's shadow is already there, with no ship.</figcaption></figure>
+<figure><img class="px" src="layers-2.png" width="304" height="200" alt="Step 2: only the pixels the layer draws, the other ship, its pale-blue flames and its bullets, over a darkened frame" loading="lazy"><figcaption>2 · Only what the layer draws: the ship, its flames, its bullets.</figcaption></figure>
+<figure><img class="px" src="layers-3.png" width="304" height="200" alt="Step 3: the layer's pixels at half strength over the game's frame" loading="lazy"><figcaption>3 · Drawn into the game's frame (at 50% here, to show the seams).</figcaption></figure>
+<figure><img class="px" src="layers-4.png" width="304" height="200" alt="Step 4: the finished frame with the other ship, its flames and bullets, and the game's top layer and status bars" loading="lazy"><figcaption>4 · The finished frame: the game draws its top layer and status bars over it.</figcaption></figure>
+</div>
+<figure id="fig-phantom">
+<picture>
+  <source media="(max-width: 640px)" srcset="phantom-tall.gif">
+  <img class="px" src="phantom-wide.gif" width="616" height="218" alt="The same frames twice: on the left the game's own frames, with a shadow and bullet hits but no second ship; on the right the finished frames with the other pilot's ship drawn in" loading="lazy">
+</picture>
+<figcaption>The same frames on the host's machine: left, the game's own frames (a shadow with no ship, enemies hit by nothing); right, the finished frames with the other pilot drawn in.</figcaption>
+</figure>
+<figure id="fig-flames" class="narrow">
+<img class="px" src="flames.gif" width="424" height="250" alt="Close-up of two Raptors on one screen: on the left our own ship with the game's long, light flames, on the right the other pilot's ship with short pale-blue flames and its shadow" loading="lazy">
+<figcaption>One screen, 4x: our ship with the game's own flames (they flicker between 8 and 12 rows), and the other pilot's, drawn by the layer, with the short pale-blue flames and its shadow to its left.</figcaption>
+</figure>
+
+<h2 id="colors"><span class="n">06</span>Four pilots, four colours</h2>
+<ul class="facts">
+  <li>The room code was written for four seats from the start; going from 2 to 4 pilots on the page was one number.</li>
+  <li>The Raptor's stripes are exactly the palette's red ramp, colours 32 to 47; nothing else on the ship uses them. Seat 2 gets the green ramp (96 on), seat 3 the blue (128 on), each two shades lighter.</li>
+  <li>Seat 4 asked for purple, and the palette has none: not one of its 256 colours is violet. So seat 4 is a checkerboard of the red and the blue, and at 320 x 200 the eye mixes it into purple.</li>
+  <li>The checker follows the sprite's own pixels, not the screen's, so it doesn't crawl as the ship moves.</li>
+  <li>The game draws your own ship itself, so its 14 frames are recoloured in place in the archive's memory during a co-op wave and put back afterwards.</li>
+</ul>
+<figure id="fig-palette" class="narrow">
+<img class="px" src="palette.png" width="353" height="353" alt="Raptor's 256-colour palette as a 16 by 16 grid, with the red ramp (32 to 47), the green ramp (96) and the blue ramp (128) outlined" loading="lazy">
+<figcaption>Raptor's palette, outlined: the red ramp (32-47) that paints the stripes, the green (96) and the blue (128). No purple.</figcaption>
+</figure>
+<figure id="fig-ships">
+<img class="px" src="ships-8x.png" width="1008" height="280" alt="The Raptor sprite four times at 8x: red stripes, green, blue, and a red and blue checkerboard" loading="lazy">
+<figcaption>The same sprite in the four seats' colours (8x). Seat 4's "purple" is a red and blue checkerboard.</figcaption>
+</figure>
+<figure id="fig-four">
+<img class="px" src="four-screens.png" width="616" height="444" alt="Four screens in a grid, one per pilot, at the same frame of the wave: the same four ships in the same places on each" loading="lazy">
+<figcaption>All four machines at the same frame of the wave: the same four ships, the same colours, on every screen.</figcaption>
+</figure>
+
+<h2 id="gg"><span class="n">07</span>GG for both</h2>
+<ul class="facts">
+  <li>The brief: "If either dies then it's GG for both."</li>
+  <li>When a pilot's ship is destroyed, a <code>RapDead</code> goes out, and every other machine sets its own pilot's energy to zero.</li>
+  <li>From there it's the game's own death: the explosion, the death screen, no new code.</li>
+</ul>
+<figure id="fig-gg">
+<picture>
+  <source media="(max-width: 640px)" srcset="gg-tall.gif">
+  <img class="px" src="gg-wide.gif" width="616" height="218" alt="Both screens side by side as the host's ship is destroyed and the guest's ship explodes with it" loading="lazy">
+</picture>
+<figcaption>The host is shot down at the bottom of their screen; at the same frame the guest's ship blows up on theirs.</figcaption>
+</figure>
+
+<h2 id="steam"><span class="n">08</span>The full game, the free demo, a gamepad</h2>
+<ul class="facts">
+  <li>Raptor isn't on GOG. Steam's "1994 Classic Edition" ships the DOS original: Manage &rarr; Browse local files, zip the folder, drop it on the page.</li>
+  <li>Steam's own "Backup game files" is no use: compressed chunks named by their hashes, without a single file name.</li>
+  <li><code>RAP.EXE</code> won't start without <code>FILE_ID.DIZ</code> ("Critical file FILE_ID.DIZ missing or modified"), and Steam's <code>SETUP.INI</code> asks for General MIDI, which the page swaps for the Sound Blaster.</li>
+  <li>The page hunts for the game's files anywhere in the zip: a folder deeper, lower case, scattered, a zip inside a zip.</li>
+  <li>A shareware pilot and a full-game pilot can share a room: Bravo sector together. For the full game's sectors, the shareware pilot gets "the shareware has Bravo only (Esc: fly alone)".</li>
+  <li>The shareware zip is on the site byte for byte, as Apogee's <code>VENDOR.DOC</code> allows (unchanged, free, and "Apogee" in the description). It's one click from the page.</li>
+  <li>A gamepad plays through the keyboard: Raptor's own joystick mode is just its arrow keys, and it would cost the mouse in the menus and a calibration at every start.</li>
+</ul>
+<div class="tablewrap">
+<table>
+<thead><tr><th>Pad</th><th>Raptor</th></tr></thead>
+<tbody>
+<tr><td>Stick (in a wave) / D-pad</td><td>arrows: fly</td></tr>
+<tr><td>A</td><td>Ctrl: fire</td></tr>
+<tr><td>B</td><td>Alt: special weapon</td></tr>
+<tr><td>X</td><td>Space: next special weapon</td></tr>
+<tr><td>Y</td><td>right Shift: mega bomb</td></tr>
+<tr><td>Start</td><td>Enter in the menus, P (pause) in a wave</td></tr>
+<tr><td>Back</td><td>Esc</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="end"><span class="n">09</span>Conclusion</h2>
+<ul class="facts">
+  <li>About 1,700 lines of C++ (<code>wcnet_rap.cpp</code>, <code>wcnet_rap_session.cpp</code> and the generated signatures), against roughly 7,500 for TIE Fighter's co-op.</li>
+  <li>The less a game simulates and the more it scripts, the less there is to sync. Raptor's scroll does most of the work.</li>
+  <li>The layer's pieces carried over: the lobby, the room codes, the code signatures from Terminal Velocity, the browser page and the controller menu.</li>
+  <li>Still open: enemies aiming at both pilots, and joining a wave already under way.</li>
+</ul>
+</main>
+<footer>Addresses are those of the shareware <code>RAP.EXE</code> 1.2; names are from the GPL source. The pictures are frames from native multiplayer runs, each saved by the game's own frame number on every machine.</footer>
+</div>
+</body>
+</html>

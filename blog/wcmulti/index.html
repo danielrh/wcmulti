@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wing Commander Together</title>
+<meta name="description" content="How two brothers reverse-engineered DOS Wing Commander for two-player co-op starting in 2015, then in 2026 brought it to the browser with WebRTC and voice chat.">
+<meta name="author" content="danielrh">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://fireflyk64.github.io/wcmulti/">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://fireflyk64.github.io/wcmulti/">
+<meta property="og:title" content="An 11 year journey to play DOS Wing Commander together">
+<meta property="og:description" content="How two brothers reverse-engineered DOS Wing Commander for two-player co-op starting in 2015, then in 2026 brought it to the browser with WebRTC and voice chat.">
+<meta property="og:image"
+      content="https://fireflyk64.github.io/wcmulti/img-share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="og:image:alt" content="Wing Commander: 11 years for co-op. Two fighters labelled P1 and P2 linked by a signal, beside the x86 bytes 55 8B EC 90 5D CB (push bp, mov bp,sp, nop, pop bp, retf)">
+<meta property="og:locale" content="en_US">
+<meta property="article:published_time" content="2026-10-14T01:01:44-07:00">
+<meta property="article:modified_time" content="2026-11-04T00:00:00-08:00">
+<meta property="article:author" content="https://graphics.stanford.edu/~danielh">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="An 11 year journey to play DOS Wing Commander together">
+<meta name="twitter:description" content="How two brothers reverse-engineered DOS Wing Commander for two-player co-op starting in 2015, then in 2026 brought it to the browser with WebRTC and voice chat.">
+<meta name="twitter:image" content="https://fireflyk64.github.io/wcmulti/img-share.jpg">
+<meta name="twitter:image:alt" content="Wing Commander: 11 years for co-op. Two fighters labelled P1 and P2 linked by a signal, beside the x86 bytes 55 8B EC 90 5D CB (push bp, mov bp,sp, nop, pop bp, retf)">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "An 11 year journey to play DOS Wing Commander together",
+  "description": "How two brothers reverse-engineered DOS Wing Commander for two-player co-op starting in 2015, then in 2026 brought it to the browser with WebRTC and voice chat.",
+  "image": {
+    "@type": "ImageObject",
+    "url": "https://fireflyk64.github.io/wcmulti/img-share.jpg",
+    "width": 1280,
+    "height": 720
+  },
+  "url": "https://fireflyk64.github.io/wcmulti/",
+  "mainEntityOfPage": "https://fireflyk64.github.io/wcmulti/",
+  "datePublished": "2026-10-14T01:01:44-07:00",
+  "dateModified": "2026-11-04T00:00:00-08:00",
+  "inLanguage": "en",
+  "author": {
+    "@type": "Person",
+    "name": "danielrh",
+    "url": "https://graphics.stanford.edu/~danielh"
+  },
+  "about": ["Wing Commander", "Reverse engineering", "DOSBox", "WebRTC", "Multiplayer"],
+  "keywords": "Wing Commander, DOS, reverse engineering, DOSBox, multiplayer, co-op, WebRTC, Emscripten, browser game"
+}
+</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+
+/* Layout: one reading column (~70ch) with figures allowed to run wider; data in a phosphor-green monospace panel. */
+:root {
+  --bg: #f5f3ec; --fg: #1c221e; --muted: #5d6862; --panel: #ebe8de; --line: #cdc8b9;
+  --accent: #1e7a4c; --amber: #b07d0a; --blue: #3b55a8; --red: #b2432f;
+  --mono-bg: #0f1612; --mono-fg: #c9e6d2; --mono-dim: #7fa58d;
+  --display: "Chakra Petch", "Trebuchet MS", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1411; --fg: #dde5df; --muted: #93a098; --panel: #161c18; --line: #2b352f;
+  --accent: #5fd38d; --amber: #f0c04a; --blue: #8fa3ff; --red: #ef8a76;
+  --mono-bg: #090d0b; --mono-fg: #bfe3c9; --mono-dim: #6f9a7f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f1411; --fg: #dde5df; --muted: #93a098; --panel: #161c18; --line: #2b352f;
+  --accent: #5fd38d; --amber: #f0c04a; --blue: #8fa3ff; --red: #ef8a76;
+  --mono-bg: #090d0b; --mono-fg: #bfe3c9; --mono-dim: #6f9a7f; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 16px; line-height: 1.55; }
+.wrap { max-width: 960px; margin: 0 auto; padding-inline: 20px; padding-block: 28px 80px; }
+header.top { border-bottom: 1px solid var(--line); padding-bottom: 20px; margin-bottom: 28px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(34px, 6vw, 54px); line-height: 1.02; margin: 6px 0 10px; text-wrap: balance; }
+h2 { font-family: var(--display); font-weight: 600; font-size: 27px; line-height: 1.15; margin: 56px 0 10px; text-wrap: balance; scroll-margin-top: 20px; }
+h3 { font-family: var(--display); font-weight: 600; font-size: 19px; margin: 30px 0 8px; }
+p, li { max-width: 72ch; }
+.lede { font-size: 18px; color: var(--muted); max-width: 72ch; }
+nav.toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 20px; font-size: 14px; margin-top: 18px; }
+nav.toc a { color: var(--fg); text-decoration: none; border-bottom: 1px dotted var(--line); }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); }
+a { color: var(--accent); }
+figure { margin: 22px 0 26px; }
+figure.wide { max-width: 100%; }
+figure svg { width: 100%; max-width: 100%; height: auto; display: block; font-family: var(--body); font-size: 12px; }
+figcaption { font-size: 13.5px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+figure img { max-width: 100%; height: auto; display: block; border: 1px solid var(--line); image-rendering: pixelated; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.shots figure { margin: 0; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.pair figure { margin: 0; }
+pre.data { background: var(--mono-bg); color: var(--mono-fg); font-family: var(--mono); font-size: 12.5px; line-height: 1.5; padding: 14px 16px; border-radius: 4px; overflow-x: auto; margin: 14px 0; }
+pre.data .c { color: var(--mono-dim); }
+pre.data .hi { color: #f0c04a; }
+pre.data .ok { color: #7ee2a1; }
+code { font-family: var(--mono); font-size: .92em; background: var(--panel); padding: 1px 5px; border-radius: 3px; }
+pre.data code { background: none; padding: 0; }
+.tablewrap { overflow-x: auto; margin: 14px 0 22px; }
+table { border-collapse: collapse; font-size: 14px; min-width: 520px; width: 100%; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--display); font-weight: 600; font-size: 13px; letter-spacing: .02em; color: var(--muted); border-bottom: 2px solid var(--line); }
+td.m, th.m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+tr.hl td { background: var(--panel); }
+ul.facts { padding-left: 22px; margin: 10px 0 18px; } ul.facts li { margin: 5px 0; max-width: 76ch; }
+.note { border-left: 3px solid var(--accent); background: var(--panel); padding: 10px 14px; margin: 18px 0; font-size: 14.5px; max-width: 76ch; }
+.note b { font-family: var(--display); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--line); }
+.legend .y::before { background: #ffe678; } .legend .b::before { background: #465aa0; } .legend .k::before { background: #000; }
+/* SVG parts */
+.box { fill: var(--panel); stroke: currentColor; stroke-width: 1.1; }
+.box2 { fill: var(--bg); stroke: currentColor; stroke-width: 1.1; }
+.hot { fill: var(--amber); stroke: currentColor; stroke-width: 1.1; }
+.hotf { fill: var(--amber); }
+.acc { fill: var(--accent); }
+.accs { stroke: var(--accent); stroke-width: 1.6; fill: none; }
+.blu { fill: var(--blue); }
+.redf { fill: var(--red); }
+.ln { stroke: currentColor; stroke-width: 1.1; fill: none; }
+.lnd { stroke: currentColor; stroke-width: 1.1; fill: none; stroke-dasharray: 4 3; }
+.mut { fill: var(--muted); }
+.mono { font-family: var(--mono); font-size: 11.5px; }
+.monob { font-family: var(--mono); font-size: 11.5px; font-weight: 500; }
+.lbl { font-size: 12px; }
+.t { font-family: var(--display); font-weight: 600; font-size: 13px; }
+.tiny { font-size: 10.5px; }
+.cell { stroke: currentColor; stroke-width: .6; fill: var(--bg); }
+.cellp { stroke: currentColor; stroke-width: .6; fill: var(--accent); }
+.cellw { stroke: currentColor; stroke-width: .6; fill: var(--blue); }
+.cellc { stroke: currentColor; stroke-width: .6; fill: var(--amber); }
+.celld { stroke: currentColor; stroke-width: .6; fill: var(--panel); }
+.ok { fill: var(--accent); } .fail { fill: var(--red); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+@media (max-width: 520px) { h2 { font-size: 23px; } .wrap { padding-inline: 16px; } }
+
+/* the post: a 72ch text column, figures allowed to run wider at full resolution */
+.wrap { max-width: 1340px; }
+figure { margin: 22px 0 26px; max-width: 1300px; }
+figure svg { width: 100%; max-width: 980px; height: auto; }
+figure img { max-width: 100%; width: auto; height: auto; image-rendering: auto; }
+figure.wide img { max-width: 100%; }
+figcaption { font-size: 13.5px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(600px, 100%), 1fr)); gap: 14px; max-width: 1300px; }
+.shots figure { margin: 0; }
+.trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; max-width: 1300px; }
+.trio figure { margin: 0; }
+.trio figure img { width: 100%; }
+.yt { position: relative; aspect-ratio: 16 / 9; max-width: 1100px; background: #000; border: 1px solid var(--line); }
+.yt iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.yts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; max-width: 1340px; }
+.yts .yt { max-width: none; }
+.yts .ytcap { font-size: 13.5px; color: var(--muted); margin: 6px 0 0; }
+.ytnav { display: none; font-size: 13.5px; color: var(--muted); margin: 8px 0 0; }
+.ytnav a { display: inline-block; min-width: 28px; padding: 2px 8px; margin-left: 4px; text-align: center; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; }
+/* phones: one video at a time, the next peeking in, swiped across (or the 1 / 2 under them) */
+@media (max-width: 700px) {
+  .yts { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: 2px; }
+  .yts::-webkit-scrollbar { display: none; }
+  .yts > div { flex: 0 0 86%; scroll-snap-align: start; scroll-margin-top: 16px; }
+  .ytnav { display: block; }
+}
+p.formula { font-family: var(--mono); font-size: 15px; text-align: center; margin: 18px 0; max-width: 72ch; }
+article p { margin: 0 0 14px; }
+.halo { paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+details.gates { max-width: 72ch; margin: -6px 0 18px; font-size: 13px; color: var(--muted); }
+details.gates summary { cursor: pointer; width: fit-content; }
+details.gates[open] p { font-size: 16px; color: var(--fg); margin: 8px 0 0; padding-left: 14px; border-left: 3px solid var(--accent); }
+/* drawing text follows the page's text colour; amber boxes darken in dark mode so that text stays readable */
+figure svg text { fill: currentColor; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .hot, :root:not([data-theme="light"]) .cellc { fill: #765610; } }
+:root[data-theme="dark"] .hot, :root[data-theme="dark"] .cellc { fill: #765610; }
+p.playnow { font-family: var(--display); font-weight: 600; font-size: 18px; margin: -16px 0 28px; }
+/* the related-article plug, as on the fsub post */
+a.related { display: flex; gap: 14px; align-items: center; margin: 18px 0 0; padding: 10px 14px 10px 10px; max-width: 76ch; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--fg); text-decoration: none; }
+a.related:hover, a.related:focus-visible { border-color: var(--accent); }
+a.related img { flex: none; width: 128px; height: 80px; border-radius: 3px; object-fit: cover; border: 0; }
+.related-kicker { display: block; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.related-title { display: block; font-weight: 600; line-height: 1.3; margin: 2px 0; }
+a.related:hover .related-title { color: var(--accent); }
+.related-dek { display: block; font-size: 14px; line-height: 1.4; color: var(--muted); }
+@media (max-width: 480px) { a.related img { width: 96px; height: 60px; } .related-dek { display: none; } }
+</style>
+</head>
+<body>
+<article class="wrap">
+
+<header class="top">
+<h1>An 11 year journey to play DOS Wing Commander together</h1>
+</header>
+<p>By <a href="https://graphics.stanford.edu/~danielh">danielrh</a></p>
+<a class="related" href="https://fireflyk64.github.io/makingtf/">
+  <img src="tie-thumb.webp" width="128" height="80" alt="">
+  <span>
+    <span class="related-kicker">Related: bringing the same co-op to TIE Fighter</span>
+    <span class="related-title">TIE Us Together: TIE Fighter Co-op</span>
+    <span class="related-dek">Craft ownership by distance, near and far sync, and lasers that land where they were aimed.</span>
+  </span>
+</a>
+
+<figure id="fig-video" class="wide video">
+<div class="yts">
+<div id="vid-1"><div class="yt"><iframe src="https://www.youtube.com/embed/XOnk7eNtB04" title="Reverse engineering Wing Commander for two players" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+<p class="ytcap"><a href="https://www.youtube.com/watch?v=XOnk7eNtB04">Watch on YouTube</a>: Wing Commander Co-Op, reverse engineering x86 assembly and memory to add multiplayer</p></div>
+<div id="vid-2"><div class="yt"><iframe src="https://www.youtube.com/embed/KIk3FHeE8H8" title="Wing Commander II Together: New Ships and Brief History" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+<p class="ytcap"><a href="https://www.youtube.com/watch?v=KIk3FHeE8H8">Watch on YouTube</a>: Wing Commander II Together, new ships and a brief history</p></div>
+</div>
+<p class="ytnav">Two videos: swipe across, or tap <a href="#vid-1">1</a><a href="#vid-2">2</a></p>
+</figure>
+
+<p class="playnow"><a href="https://fireflyk64.github.io/dosbox/">Play it in your browser</a></p>
+
+<p>When we were kids, my brother <a href="https://github.com/pathorn">Patrick</a> and I would steer our space fighter with one of us on controls and the other on the lasers and afterburner boost. We always dreamed of playing the Wing Commander series cooperatively as wingmates rather than as a two headed hydra in a single craft.</p>
+
+<h2>In the beginning we were searching for where we were</h2>
+<p>On October 4, 2015 as I was playing the classic Wing Commander in Dosbox I realized the whole memory probably fit in that 640K Bill Gates apocryphally said “ought to be enough for anybody”. If I could dump the memory and identify the locations that held the X,Y,Z coords for the player &amp; wingman we could let the network packets control the wingman.</p>
+
+<details class="gates">
+<summary>The actual quote</summary>
+<p>“I have to say that in 1981, making those decisions, I felt like I was providing enough freedom for 10 years. That is, a move from 64 K to 640 K felt like something that would last a great deal of time. Well, it didn't.” <a href="https://csclub.uwaterloo.ca/resources/tech-talks/1989-bill-gates-talk-on-microsoft/">Source</a></p>
+</details>
+
+<figure id="fig-memory-map" class="wide">
+<svg viewBox="0 0 940 290" role="img" aria-label="The first megabyte of DOS memory with the 640K line, the WC.EXE root image at 01A2 and its 64K data segment at 13D3; below it the data segment with the addresses the post uses">
+  <defs><marker id="arL0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="arLa0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="acc"/></marker><marker id="arLs0" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" class="acc"/></marker></defs>
+  <text x="40" y="22" class="t">1 MB</text>
+  <rect x="40" y="34" width="860" height="30" class="box2"/>
+  <rect x="45.5" y="34" width="61.1" height="30" class="box"/>
+  <rect x="106.6" y="34" width="53.8" height="30" class="hot"/>
+  <rect x="577.5" y="34" width="107.5" height="30" class="box"/>
+  <rect x="792.5" y="34" width="53.8" height="30" class="box"/>
+  <path d="M577.5,26 L577.5,72" class="lnd"/>
+  <g class="mono tiny">
+    <text x="40" y="80">0000</text>
+    <text x="45.5" y="94">01A2 WC.EXE root image</text>
+    <text x="133.6" y="56" text-anchor="middle" class="t">DS</text>
+    <text x="106.6" y="108">13D3 data segment, 64K</text>
+    <text x="577.5" y="22" text-anchor="middle">640K</text>
+    <text x="631.2" y="80" text-anchor="middle">A000 VGA</text>
+    <text x="792.5" y="94">E000 EMS page frame</text>
+    <text x="900" y="80" text-anchor="end">FFFF:F</text>
+  </g>
+  <path d="M106.6,64 L40,166" class="lnd"/><path d="M160.3,64 L900,166" class="lnd"/>
+  <text x="40" y="152" class="t">the data segment, dseg:0000 to FFFF</text>
+  <rect x="40" y="166" width="860" height="30" class="box2"/>
+  <rect x="626.9" y="166" width="30.2" height="30" class="blu"/>
+  <rect x="610.3" y="166" width="10.1" height="30" class="blu"/>
+  <rect x="721.6" y="166" width="10.1" height="30" class="blu"/>
+  <rect x="45.1" y="166" width="3" height="30" class="hotf"/>
+  <rect x="746.4" y="166" width="3" height="30" class="redf"/>
+  <rect x="440.3" y="166" width="2" height="30" class="acc"/>
+  <rect x="516.9" y="166" width="2" height="30" class="acc"/>
+  <rect x="693.4" y="166" width="2" height="30" class="acc"/>
+  <g class="mono tiny">
+    <path d="M46.1,196 L46.1,214" class="ln"/><text x="45.1" y="226">0187 dead string</text>
+    <path d="M441.3,196 L441.3,214" class="ln"/><text x="440.3" y="226" text-anchor="middle">7728 random seed</text>
+    <path d="M612.3,196 L612.3,214" class="ln"/><text x="612.3" y="226" text-anchor="end">A9C2 position</text>
+    <path d="M747.4,196 L747.4,214" class="ln"/><text x="751.4" y="226">D248 mission tree</text>
+    <path d="M517.9,196 L517.9,240" class="ln"/><text x="516.9" y="252" text-anchor="middle">8DF8 comm text</text>
+    <path d="M723.6,196 L723.6,240" class="ln"/><text x="727.6" y="252">CAE2 velocity</text>
+    <text x="900" y="252" text-anchor="end">FFxx stack</text>
+    <path d="M641.0,196 L641.0,266" class="ln"/><text x="659.2" y="278" text-anchor="end">AEB6 · B1B6 · B4B6 right, up, forward</text>
+    <path d="M694.4,196 L694.4,266" class="ln"/><text x="699.4" y="278">C280 victory points</text>
+  </g>
+</svg>
+<figcaption>Here is a breakdown of the megabyte of addressable DOS memory and the 64K data segment where Wing Commander puts its game state.</figcaption>
+</figure>
+
+<p>This presented a clear problem to attack: out of fewer than a million bytes how would we identify that location? I decided to simplify the problem by trying to empty the game of other entities. A stopped player shouldn’t change coordinates. We could snapshot the memory twice when stopped to identify “background” memory churn. Then burst forward and measure again. If we didn’t turn (mouse was disabled) we might only change one axis. The next problem was to find an empty region of space. We had to start without our wingman Paladin, since he would move with us. After a miserable mission, letting the nefarious space cats overwhelm Paladin and running back to the spacecraft carrier, the Claw, the next mission was primed for a flight through empty space. I launched and flew directly ahead until everything despawned and took the memory snapshots using the DOSBox MEMDUMPBIN debug-command.</p>
+
+<figure id="fig-cockpit"><img loading="lazy" src="img-target.png" width="640" height="400" alt="Hornet cockpit on launch, the right VDU showing Auto Targetting, Target: None"><figcaption>The Hornet cockpit on launch, where the VDU confirms an empty patch of space with nothing to target.</figcaption>
+</figure>
+
+<p>Now I had to discover anything that had not changed between the memory snapshots where my star fighter was in the original position but things that had changed when my star fighter moved.</p>
+
+<p class="formula">(snapshot<sub>origin</sub> ⊙ snapshot<sub>later</sub>) ∧ (snapshot<sub>origin</sub> ⊕ snapshot<sub>moved</sub>)</p>
+
+<figure id="fig-filter-2015" class="wide">
+<svg viewBox="0 0 940 250" role="img" aria-label="Flow of the snapshot filter: dump A and dump B taken while stopped feed an XNOR that keeps bytes identical in both; dump A and dump C taken after moving feed an XOR that keeps bytes that changed; their AND yields the candidates, 413 bytes from a megabyte, or 132 with the chase view">
+  <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <g>
+    <rect x="20" y="30" width="150" height="54" class="box"/><text x="95" y="52" text-anchor="middle" class="t">A  stopped</text><text x="95" y="72" text-anchor="middle" class="mono">stopped5</text>
+    <rect x="20" y="100" width="150" height="54" class="box"/><text x="95" y="122" text-anchor="middle" class="t">B  stopped again</text><text x="95" y="142" text-anchor="middle" class="mono">stopped6</text>
+    <rect x="20" y="170" width="150" height="54" class="box"/><text x="95" y="192" text-anchor="middle" class="t">C  after moving</text><text x="95" y="212" text-anchor="middle" class="mono">straight4</text>
+  </g>
+  <rect x="300" y="55" width="190" height="64" class="box2"/>
+  <text x="395" y="80" text-anchor="middle" class="t">origin ⊙ later</text>
+  <text x="395" y="100" text-anchor="middle" class="lbl mut">same in origin and later</text>
+  <rect x="300" y="150" width="190" height="64" class="box2"/>
+  <text x="395" y="175" text-anchor="middle" class="t">origin ⊕ moved</text>
+  <text x="395" y="195" text-anchor="middle" class="lbl mut">different in origin and moved</text>
+  <rect x="580" y="100" width="110" height="64" class="box2"/>
+  <text x="635" y="137" text-anchor="middle" class="t" style="font-size:20px">∧</text>
+  <rect x="760" y="92" width="160" height="80" class="hot"/>
+  <text x="840" y="118" text-anchor="middle" class="t">candidates</text>
+  <text x="840" y="138" text-anchor="middle" class="monob">413 bytes</text>
+  <text x="840" y="156" text-anchor="middle" class="mono tiny">132 with chase view</text>
+  <path d="M170,57 L300,78" class="ln" marker-end="url(#ar2)"/>
+  <path d="M170,127 L300,96" class="ln" marker-end="url(#ar2)"/>
+  <path d="M170,140 L300,172" class="ln" marker-end="url(#ar2)"/>
+  <path d="M170,197 L300,190" class="ln" marker-end="url(#ar2)"/>
+  <path d="M490,87 L580,120" class="ln" marker-end="url(#ar2)"/>
+  <path d="M490,182 L580,146" class="ln" marker-end="url(#ar2)"/>
+  <path d="M690,132 L760,132" class="ln" marker-end="url(#ar2)"/>
+  <text x="604" y="70" class="mono tiny mut" text-anchor="middle">1,048,323 bytes still</text>
+  <text x="556" y="210" class="mono tiny mut" text-anchor="middle">650 bytes moved</text>
+  <text x="122" y="244" class="tiny mut" text-anchor="middle">253 bytes churn even while stopped</text>
+</svg>
+<figcaption>253 bytes churn when stopped, and 650 change during a move. 413 do both. By cross referencing with the chase cam, the total is only 132 bytes.</figcaption>
+</figure>
+
+<p>There were 35 distinct clusters of bytes that changed in the data segment. By inspecting these visually and looking for floats or small integer changes when I moved, I narrowed it down to a dozen locations it could be.  I went to the chase camera view as well, and this helped to narrow it down to <code>13D3:A9C2</code>. I had the DOSBox debugger add integers at that address with its SM command and that caused the ship to jolt forward to a new location.</p> This technique identified velocity as well at <code>CAE2</code>, since thre were three 32 bit ints that zeroed out when the craft was stopped. 
+
+<figure id="fig-filter2015-annot" class=wide><img src="img-filter2015-annot.png" width="1168" height="816" alt="The 64K data segment of the October 2015 dumps, one byte per pixel, with the candidate rows labelled: position at A9C2 and its camera copy at AC9E, set speed at B9F6, velocity at CAE2 and CDBE, the stack" loading="lazy"><figcaption>Craft position, camera position, set speed and velocity changes lit up in yellow</figcaption>
+</figure>
+
+<p>I had fun driving my ship around with the memory editor and reproduced it around the Claw and other NPC ships.</p>
+
+<h2>Then we searched for what we faced</h2>
+
+<p>I set it down for nearly a year but in September 2016 I decided to write a small tool to automatically compare DOSBox snapshots instead of using the vbindiff GUI only.  Directionality turned out to be more difficult so I set down the problem for a few more months and picked it back up in November.</p>
+
+<figure id="fig-orig2016-strip" class="wide"><img src="img-orig2016_strip.png" width="1310" height="128" alt="The original 2016 diff image of a megabyte, rotated to a strip: a single bright band near the data segment and a noisy block near the EMS page frame"><figcaption>Diff of two DOSBox memory dumps from turning. The bright band is the data segment.</figcaption>
+</figure>
+
+<figure id="fig-slot-tables" class="wide">
+<svg viewBox="0 0 1000 330" role="img" aria-label="Five arrays of 64 slots of 12 bytes each: position at A9C2, right at AEB6, up at B1B6, forward at B4B6, velocity at CAE2; slot 0 is the player, slot 1 the wingman, slot 2 the Tiger's Claw, slot 0x3D the camera; right, up and forward are contiguous 0x300 bytes apart">
+  <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <g class="mono">
+    <text x="20" y="46">A9C2</text><text x="20" y="60" class="tiny mut">position</text>
+    <text x="20" y="106">AEB6</text><text x="20" y="120" class="tiny mut">right</text>
+    <text x="20" y="150">B1B6</text><text x="20" y="164" class="tiny mut">up</text>
+    <text x="20" y="194">B4B6</text><text x="20" y="208" class="tiny mut">forward</text>
+    <text x="20" y="262">CAE2</text><text x="20" y="276" class="tiny mut">velocity</text>
+  </g>
+  <g>
+    <rect x="90" y="32" width="768" height="24" class="cell"/>
+    <rect x="90" y="32" width="12" height="24" class="cellp"/><rect x="102" y="32" width="12" height="24" class="cellw"/><rect x="114" y="32" width="12" height="24" class="celld"/>
+    <rect x="90" y="32" width="768" height="24" fill="none" stroke="currentColor" stroke-width=".6"/>
+    <rect x="822" y="32" width="12" height="24" class="cellc"/>
+    <rect x="90" y="92" width="768" height="24" class="cell"/><rect x="90" y="92" width="12" height="24" class="cellp"/><rect x="102" y="92" width="12" height="24" class="cellw"/><rect x="114" y="92" width="12" height="24" class="celld"/><rect x="822" y="92" width="12" height="24" class="cellc"/>
+    <rect x="90" y="136" width="768" height="24" class="cell"/><rect x="90" y="136" width="12" height="24" class="cellp"/><rect x="102" y="136" width="12" height="24" class="cellw"/><rect x="114" y="136" width="12" height="24" class="celld"/><rect x="822" y="136" width="12" height="24" class="cellc"/>
+    <rect x="90" y="180" width="768" height="24" class="cell"/><rect x="90" y="180" width="12" height="24" class="cellp"/><rect x="102" y="180" width="12" height="24" class="cellw"/><rect x="114" y="180" width="12" height="24" class="celld"/><rect x="822" y="180" width="12" height="24" class="cellc"/>
+    <rect x="90" y="248" width="768" height="24" class="cell"/><rect x="90" y="248" width="12" height="24" class="cellp"/><rect x="102" y="248" width="12" height="24" class="cellw"/><rect x="114" y="248" width="12" height="24" class="celld"/><rect x="822" y="248" width="12" height="24" class="cellc"/>
+  </g>
+  <g class="ln" opacity=".5">
+    <line x1="186" y1="32" x2="186" y2="56"/><line x1="282" y1="32" x2="282" y2="56"/><line x1="378" y1="32" x2="378" y2="56"/><line x1="474" y1="32" x2="474" y2="56"/><line x1="570" y1="32" x2="570" y2="56"/><line x1="666" y1="32" x2="666" y2="56"/><line x1="762" y1="32" x2="762" y2="56"/>
+  </g>
+  <g class="mono tiny">
+    <text x="96" y="26" text-anchor="middle">0</text><text x="108" y="26" text-anchor="middle">1</text><text x="120" y="26" text-anchor="middle">2</text>
+    <text x="186" y="26" text-anchor="middle">8</text><text x="282" y="26" text-anchor="middle">10</text><text x="378" y="26" text-anchor="middle">18</text><text x="474" y="26" text-anchor="middle">20</text><text x="570" y="26" text-anchor="middle">28</text><text x="666" y="26" text-anchor="middle">30</text><text x="762" y="26" text-anchor="middle">38</text><text x="828" y="26" text-anchor="middle">3D</text><text x="852" y="26" text-anchor="middle">3F</text>
+  </g>
+  <text x="90" y="12" class="tiny">slot 0 player · 1 wingman · 2 Tiger's Claw · 3D camera · 3F temporary</text>
+  <text x="828" y="74" class="tiny" text-anchor="middle">camera</text>
+  <path d="M828,60 L828,66" class="ln"/>
+  <path d="M90,30 L90,22 L822,22 L822,30" class="ln" style="display:none"/>
+  <path d="M870,92 L882,92 L882,204 L870,204" class="ln"/>
+  <text x="890" y="136" class="mono tiny">0x300 apart</text><text x="890" y="149" class="mono tiny">64 × 12 bytes</text><text x="890" y="162" class="mono tiny">contiguous</text>
+  <path d="M102,224 L822,224" class="accs" marker-end="url(#ar3)"/>
+  <text x="460" y="238" class="mono tiny" text-anchor="middle">slot 0 → slot 0x3D: 0x2DC bytes (A9C2 → AC9E, CAE2 → CDBE)</text>
+  <rect x="90" y="292" width="288" height="26" class="box2"/>
+  <line x1="186" y1="292" x2="186" y2="318" class="ln"/><line x1="282" y1="292" x2="282" y2="318" class="ln"/>
+  <text x="138" y="309" text-anchor="middle" class="mono">int32 x</text><text x="234" y="309" text-anchor="middle" class="mono">int32 y</text><text x="330" y="309" text-anchor="middle" class="mono">int32 z</text>
+  <text x="390" y="309" class="tiny mut">one slot = 12 bytes</text>
+  <path d="M90,272 L90,292" class="lnd"/><path d="M102,272 L378,292" class="lnd"/>
+</svg>
+<figcaption>In the 64 slot arrays, each slot is 12 bytes. Slot 0 is the player, 0x3D is the camera and 0x3F is a temporary slot. The camera copy caused each value to appear twice 0x2DC bytes apart.</figcaption>
+</figure>
+
+<p>To find the memory location of the rotation, I needed to look harder. As it happened the vectors were made of 4 byte scalars with 256 as 1.0 and valid positive vector positions between 0 and 255. This meant that most small rotations only changed a single byte. However, fortune was smiling on me that day because of what appeared to be a programmer joke at the time. Wing Commander reserved 64 slots for entity properties. In hex this would span numbers from <code>0x00</code> to <code>0x3F</code>. However the programmers decided to use <code>0x3F</code> for temporary usages and place the camera in <code>0x3D</code>. Since 3D graphics were still nascent, the programmers may have thought it a good laugh to write <code>0x3D</code> every time they needed to manipulate the 3D camera. That put a temporary variable two slots from the camera variable. And up and forward were also next to one another. This gave a nice wide region where I could locate those single byte changes. The first byte I understood was the y of the right vector; the print window I put around it happened to cover the camera's copy of up, which is where the overwrite experiment started. Furthermore, I rolled the ship over, and tripped sign extension, which caused all 3 adjacent bytes to switch from <code>0x00</code> to <code>0xff</code>. Between these two facts, I noticed the temporary and camera bytes in the hex dumps.  Writing to them did not help, since they were overwritten every frame, but luckily I wrote some extra bytes to the next vector as well, which was forward[0]. This caused a noticeable shift in the starfield and meant that I could now start investigating the code.</p>
+
+<figure id="fig-up-forward" class="wide">
+<svg viewBox="0 0 940 290" role="img" aria-label="The end of the up table runs straight into forward[0]: up[0x3D] at B492 is the camera copy, copied from up[0] every frame; up[0x3E] at B49E is empty; up[0x3F] at B4AA is the temporary; forward[0] at B4B6 is the ship. A write across them is overwritten every frame, except the part that reaches forward[0], which shifts the starfield. Below, up[0] as three 4-byte scalars with 256 as 1.0: level 00 00 00 00, 00 01 00 00, 00 00 00 00 is (0, 256, 0); rolled 82 FF FF FF, 34 FF FF FF, A5 FF FF FF is (-126, -204, -91).">
+  <defs><marker id="arUF" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="arUFa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="acc"/></marker></defs>
+  <path d="M260,30 L260,24 L738,24 L738,30" class="ln"/><text x="499" y="17" text-anchor="middle" class="lbl">end of the up table</text>
+  <path d="M742,30 L742,24 L900,24 L900,30" class="ln"/><text x="821" y="17" text-anchor="middle" class="lbl">start of the forward table</text>
+  <rect x="20" y="40" width="160" height="64" class="box"/><text x="100" y="62" text-anchor="middle" class="monob">up[0]</text><text x="100" y="80" text-anchor="middle" class="mono">B1B6</text><text x="100" y="97" text-anchor="middle" class="lbl">the ship</text>
+  <path d="M180,72 L258,72" class="ln" marker-end="url(#arUF)"/><text x="219" y="64" text-anchor="middle" class="tiny mut">copied</text><text x="219" y="88" text-anchor="middle" class="tiny mut">every frame</text>
+  <rect x="260" y="40" width="160" height="64" class="box"/><text x="340" y="62" text-anchor="middle" class="monob">up[0x3D]</text><text x="340" y="80" text-anchor="middle" class="mono">B492</text><text x="340" y="97" text-anchor="middle" class="lbl">camera copy</text>
+  <rect x="420" y="40" width="160" height="64" class="box"/><text x="500" y="62" text-anchor="middle" class="monob">up[0x3E]</text><text x="500" y="80" text-anchor="middle" class="mono">B49E</text><text x="500" y="97" text-anchor="middle" class="lbl">empty</text>
+  <rect x="580" y="40" width="160" height="64" class="box"/><text x="660" y="62" text-anchor="middle" class="monob">up[0x3F]</text><text x="660" y="80" text-anchor="middle" class="mono">B4AA</text><text x="660" y="97" text-anchor="middle" class="lbl">temporary</text>
+  <rect x="740" y="40" width="160" height="64" class="hot"/><text x="820" y="62" text-anchor="middle" class="monob">forward[0]</text><text x="820" y="80" text-anchor="middle" class="mono">B4B6</text><text x="820" y="97" text-anchor="middle" class="lbl">the ship</text>
+  <path d="M262,124 L812,124" class="accs" marker-end="url(#arUFa)"/><text x="499" y="118" text-anchor="middle" class="lbl">my write</text>
+  <text x="499" y="146" text-anchor="middle" class="tiny mut">overwritten every frame</text>
+  <text x="821" y="146" text-anchor="middle" class="t">starfield shifts</text>
+  <path d="M20,104 L20,184" class="lnd"/><path d="M180,104 L356,184" class="lnd"/>
+  <rect x="20" y="190" width="28" height="26" class="cell"/><text x="34" y="207" text-anchor="middle" class="mono">00</text><rect x="48" y="190" width="28" height="26" class="cell"/><text x="62" y="207" text-anchor="middle" class="mono">00</text><rect x="76" y="190" width="28" height="26" class="cell"/><text x="90" y="207" text-anchor="middle" class="mono">00</text><rect x="104" y="190" width="28" height="26" class="cell"/><text x="118" y="207" text-anchor="middle" class="mono">00</text><rect x="132" y="190" width="28" height="26" class="cell"/><text x="146" y="207" text-anchor="middle" class="mono">00</text><rect x="160" y="190" width="28" height="26" class="cellc"/><text x="174" y="207" text-anchor="middle" class="mono">01</text><rect x="188" y="190" width="28" height="26" class="cell"/><text x="202" y="207" text-anchor="middle" class="mono">00</text><rect x="216" y="190" width="28" height="26" class="cell"/><text x="230" y="207" text-anchor="middle" class="mono">00</text><rect x="244" y="190" width="28" height="26" class="cell"/><text x="258" y="207" text-anchor="middle" class="mono">00</text><rect x="272" y="190" width="28" height="26" class="cell"/><text x="286" y="207" text-anchor="middle" class="mono">00</text><rect x="300" y="190" width="28" height="26" class="cell"/><text x="314" y="207" text-anchor="middle" class="mono">00</text><rect x="328" y="190" width="28" height="26" class="cell"/><text x="342" y="207" text-anchor="middle" class="mono">00</text><path d="M132,187 L132,219" class="ln" style="stroke-width:2"/><path d="M244,187 L244,219" class="ln" style="stroke-width:2"/>
+  <text x="370" y="207" class="lbl">level: (0, 256, 0), 256 = 1.0</text>
+  <rect x="20" y="228" width="28" height="26" class="cell"/><text x="34" y="245" text-anchor="middle" class="mono">82</text><rect x="48" y="228" width="28" height="26" class="cellc"/><text x="62" y="245" text-anchor="middle" class="mono">FF</text><rect x="76" y="228" width="28" height="26" class="cellc"/><text x="90" y="245" text-anchor="middle" class="mono">FF</text><rect x="104" y="228" width="28" height="26" class="cellc"/><text x="118" y="245" text-anchor="middle" class="mono">FF</text><rect x="132" y="228" width="28" height="26" class="cell"/><text x="146" y="245" text-anchor="middle" class="mono">34</text><rect x="160" y="228" width="28" height="26" class="cellc"/><text x="174" y="245" text-anchor="middle" class="mono">FF</text><rect x="188" y="228" width="28" height="26" class="cellc"/><text x="202" y="245" text-anchor="middle" class="mono">FF</text><rect x="216" y="228" width="28" height="26" class="cellc"/><text x="230" y="245" text-anchor="middle" class="mono">FF</text><rect x="244" y="228" width="28" height="26" class="cell"/><text x="258" y="245" text-anchor="middle" class="mono">A5</text><rect x="272" y="228" width="28" height="26" class="cellc"/><text x="286" y="245" text-anchor="middle" class="mono">FF</text><rect x="300" y="228" width="28" height="26" class="cellc"/><text x="314" y="245" text-anchor="middle" class="mono">FF</text><rect x="328" y="228" width="28" height="26" class="cellc"/><text x="342" y="245" text-anchor="middle" class="mono">FF</text><path d="M132,225 L132,257" class="ln" style="stroke-width:2"/><path d="M244,225 L244,257" class="ln" style="stroke-width:2"/>
+  <text x="370" y="245" class="lbl">rolled: (-126, -204, -91), 00 bytes became FF</text>
+  <g class="tiny mut"><text x="76" y="272" text-anchor="middle">x</text><text x="188" y="272" text-anchor="middle">y</text><text x="300" y="272" text-anchor="middle">z</text><text x="370" y="272">three 4-byte scalars, little-endian</text></g>
+</svg>
+<figcaption>The up vector array has the camera copy at offset 0x3D, an empty slot at 0x3E, and the temporary intermediate value at 0x3F. Int32 where 256 means 1.0, thus the nonzero unit vector axis would be 00 01 00 00 in little endian.</figcaption>
+</figure>
+
+<figure id="fig-annot-yaw" class="wide"><img src="img-annot_yaw.png" width="1056" height="660" alt="Annotated picture of changed bytes for a stopped versus yawed pair from the advanalysis dumps, with arrows to the same arrays"><figcaption>Yaw from level flight where forward[0] has a 9 byte change and up[0] changed from 00 01 to 7E 00.</figcaption>
+</figure>
+
+<p>I put memory watchpoints on the addresses and traced the vector-add function called by the per-ship physics function called by a per-frame function and eventually the main loop.</p>
+
+<figure id="fig-watchpoint-chain" class="wide">
+<svg viewBox="0 0 940 230" role="img" aria-label="Chain from a memory breakpoint on the position array to the main loop: the watchpoint fires in vector_add at 329A:04DA, called by the per-ship physics loop at 2B0F:19E0 which iterates si over the slots, called by the per-frame routine at 0560:074C, called from the main loop at 0560:20E3 to 20FF where the network hook lives">
+  <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <rect x="20" y="40" width="130" height="70" class="hot"/>
+  <text x="85" y="62" text-anchor="middle" class="t">BPM 13D3:A9C2</text>
+  <text x="85" y="80" text-anchor="middle" class="lbl">write watch on</text><text x="85" y="96" text-anchor="middle" class="lbl">position[0]</text>
+  <rect x="190" y="40" width="170" height="70" class="box"/>
+  <text x="275" y="60" text-anchor="middle" class="t">vector_add</text>
+  <text x="275" y="78" text-anchor="middle" class="mono">329A:04DA (stub140)</text>
+  <text x="275" y="96" text-anchor="middle" class="lbl">pos[si] += vel[si]</text>
+  <rect x="400" y="40" width="170" height="70" class="box"/>
+  <text x="485" y="60" text-anchor="middle" class="t">physics per ship</text>
+  <text x="485" y="78" text-anchor="middle" class="mono">2B0F:19E0 (stub141)</text>
+  <text x="485" y="96" text-anchor="middle" class="lbl">for si in 0..3C</text>
+  <rect x="610" y="40" width="120" height="70" class="box"/>
+  <text x="670" y="60" text-anchor="middle" class="t">per frame</text>
+  <text x="670" y="78" text-anchor="middle" class="mono">0560:074C</text>
+  <text x="670" y="96" text-anchor="middle" class="lbl">seg001</text>
+  <rect x="770" y="40" width="150" height="70" class="box"/>
+  <text x="845" y="60" text-anchor="middle" class="t">main loop</text>
+  <text x="845" y="78" text-anchor="middle" class="mono">0560:20E3</text>
+  <text x="845" y="96" text-anchor="middle" class="lbl">once per frame</text>
+  <path d="M150,75 L190,75" class="ln" marker-end="url(#ar4)"/><text x="170" y="32" class="tiny mut" text-anchor="middle">fires in</text>
+  <path d="M360,75 L400,75" class="ln" marker-end="url(#ar4)"/><text x="380" y="32" class="tiny mut" text-anchor="middle">called by</text>
+  <path d="M570,75 L610,75" class="ln" marker-end="url(#ar4)"/><text x="590" y="32" class="tiny mut" text-anchor="middle">called by</text>
+  <path d="M730,75 L770,75" class="ln" marker-end="url(#ar4)"/><text x="750" y="32" class="tiny mut" text-anchor="middle">called by</text>
+  <path d="M845,110 L845,160" class="accs" marker-end="url(#ar4)"/>
+  <rect x="700" y="162" width="220" height="52" class="box2"/>
+  <text x="810" y="182" text-anchor="middle" class="lbl">DOSBox hook: CS:IP == 0560:20E3</text>
+  <text x="810" y="200" text-anchor="middle" class="lbl">run queued calls, exchange a frame</text>
+  <text x="275" y="136" text-anchor="middle" class="tiny mut">neighbours in overlay 140:</text>
+  <text x="275" y="151" text-anchor="middle" class="tiny mut">sub 0568 · zero 047A · cross 09BE</text>
+  <text x="275" y="166" text-anchor="middle" class="tiny mut">normalize 0A7F · orthogonalize 1163</text>
+  <text x="275" y="181" text-anchor="middle" class="tiny mut">yaw 12B1 · pitch 1280</text>
+  <text x="485" y="136" text-anchor="middle" class="tiny mut">also seen at 34A5:19E0:</text>
+  <text x="485" y="151" text-anchor="middle" class="tiny mut">same overlay, another load</text>
+</svg>
+<figcaption>Call stack after memory watchpoint.</figcaption>
+</figure>
+
+<p>It was now time to locate the byte sequences in IDA and start annotating the game. Wing Commander Multiplayer was now just a matter of repeating these techniques  and figuring out how to puppeteer one ship from another's input.</p>
+
+<h2>Then we searched for how to act</h2>
+
+<p>December 2016 had shattered my illusion that we would be able to drive Wing Commander with writes to global memory alone. The details of manifesting laser fire or heat seekers were far too complicated to puppeteer solely from the addresses. We would need to co-opt the very functions in the original game to get the most accurate experience. One initial thought was to “will” the program counter to the right place, but we would need a way to insert arguments and return back from whence we came. Moreover, many of the functions were in various overlays that required indirection to invoke. It appears that Borland had a different overlay per compilation unit (C++ file) and they were dynamically loaded in different locations depending on the path the player took beforehand.</p>
+
+<figure id="fig-overlays" class="wide">
+<svg viewBox="0 0 940 300" role="img" aria-label="The root image's stub segment 12D7 holds jmp far thunks; entry 0084 jumps to 2F31:0A99 do_damage, entry 012E to 2F31:2978 fireGunFromShip, entry 0156 to 2F31:2E76 fireAllGuns; overlay 143 is loaded at 2F31 in this run and elsewhere in another; DOSBox reads the stub bytes to learn the live address and compares CS:IP">
+  <defs><marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <text x="20" y="22" class="t">root image (fixed addresses)</text>
+  <rect x="20" y="30" width="400" height="160" class="box"/>
+  <text x="30" y="50" class="monob">stub143 = segment 12D7</text>
+  <g class="mono">
+    <rect x="30" y="60" width="380" height="22" class="box2"/><text x="36" y="75">12D7:0084  EA 99 0A 31 2F   jmp far 2F31:0A99</text>
+    <rect x="30" y="86" width="380" height="22" class="box2"/><text x="36" y="101">12D7:012E  EA 78 29 31 2F   jmp far 2F31:2978</text>
+    <rect x="30" y="112" width="380" height="22" class="box2"/><text x="36" y="127">12D7:0156  EA 76 2E 31 2F   jmp far 2F31:2E76</text>
+    <text x="36" y="156" class="tiny mut">… one entry per exported function</text>
+    <text x="36" y="176" class="tiny mut">call far 12D7:0084</text>
+  </g>
+  <text x="560" y="22" class="t">overlay 143, loaded on demand</text>
+  <rect x="560" y="30" width="360" height="160" class="box"/>
+  <text x="570" y="50" class="monob">this run: 2F31 · other runs: 2BBE, 34A5 …</text>
+  <g class="mono">
+    <rect x="570" y="60" width="340" height="22" class="box2"/><text x="576" y="75">2F31:0A99  do_damage(src, dst, qty, vec)</text>
+    <rect x="570" y="86" width="340" height="22" class="box2"/><text x="576" y="101">2F31:2978  fireGunFromShip(ship, gun)</text>
+    <rect x="570" y="112" width="340" height="22" class="box2"/><text x="576" y="127">2F31:2E76  fireAllGuns(ship)</text>
+    <text x="576" y="156" class="tiny mut">ships, damage, weapons: ovr143 in IDA</text>
+    <text x="576" y="176" class="tiny mut">via the EMS page frame</text>
+  </g>
+  <path d="M410,71 L570,71" class="ln" marker-end="url(#ar5)"/>
+  <path d="M410,97 L570,97" class="ln" marker-end="url(#ar5)"/>
+  <path d="M410,123 L570,123" class="ln" marker-end="url(#ar5)"/>
+  <rect x="200" y="222" width="540" height="66" class="hot"/>
+  <text x="470" y="248" text-anchor="middle" class="t">DOSBox hook, isExecutingFunction(0x12D7, 0x0084)</text>
+  <text x="470" y="272" text-anchor="middle" class="lbl">stub bytes 1..4 → live segment:offset</text>
+  <path d="M215,82 L215,222" class="accs" marker-end="url(#ar5)"/>
+  <text x="222" y="210" class="tiny mut">reads</text>
+  <path d="M740,255 L930,255 L930,123 L921,123" class="accs" marker-end="url(#ar5)"/>
+  <text x="926" y="210" class="tiny mut" text-anchor="end">matches</text>
+</svg>
+<figcaption>Borland overlays: table of jmp far thunks.</figcaption>
+</figure>
+
+<p>Patrick and I had to figure out a good trampoline system to call functions with the correct arguments. We chose the “Loading WING COMMANDER” string at <code>13D3:0187</code>  and eventually <code>13D3:0395</code> “Sorry, an error has occured while %s”[sic] to hold the trampoline.</p>
+
+<p>We would have DOSBox push CS:IP to the stack, then relocate the instruction pointer to the string above.</p>
+
+<pre class="data">00			terminates any string pointing here.
+pushf; pusha		the game is mid-frame; leave registers as we found them
+xor si,si; push si	argument: ship 0. Later thunks use mov si,imm16 for each argument
+call far 12D7:0156	through the stub, so it works wherever the overlay is loaded
+pop si; popa; popf	cdecl: caller cleans the arguments
+retf			back to the CS:IP DOSBox pushed</pre>
+
+<p>We noted with joy that this caused the laser cannons to activate.</p>
+
+<figure id="fig-injection" class="wide">
+<svg viewBox="0 0 940 350" role="img" aria-label="Sequence of a code injection: the CPU is at some CS:IP in the game; DOSBox pushes CS and IP; writes a thunk over the dead string at 13D3:0187; sets CS:IP to the thunk; the thunk far-calls 12D7:0156 fireAllGuns through the stub; the overlay runs; retf pops back to the saved CS:IP">
+  <defs><marker id="ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <text x="20" y="24" class="t">DOSBox (host)</text>
+  <text x="20" y="124" class="t">guest CPU</text>
+  <text x="20" y="224" class="t">guest memory</text>
+  <line x1="20" y1="32" x2="920" y2="32" class="lnd"/><line x1="20" y1="132" x2="920" y2="132" class="lnd"/><line x1="20" y1="232" x2="920" y2="232" class="lnd"/>
+  <rect x="130" y="44" width="150" height="56" class="hot"/><text x="205" y="66" text-anchor="middle" class="t">1  byte in fire.fifo</text><text x="205" y="84" text-anchor="middle" class="lbl">or a network event</text>
+  <rect x="310" y="44" width="170" height="56" class="hot"/><text x="395" y="66" text-anchor="middle" class="t">2  push CS, push IP</text><text x="395" y="84" text-anchor="middle" class="lbl">return address: right here</text>
+  <rect x="510" y="44" width="170" height="56" class="hot"/><text x="595" y="66" text-anchor="middle" class="t">3  write the thunk</text><text x="595" y="84" text-anchor="middle" class="lbl">over the dead string</text>
+  <rect x="710" y="44" width="150" height="56" class="hot"/><text x="785" y="66" text-anchor="middle" class="t">4  CS:IP = 13D3:0188</text><text x="785" y="84" text-anchor="middle" class="lbl">resume emulation</text>
+  <rect x="130" y="144" width="150" height="56" class="box"/><text x="205" y="166" text-anchor="middle" class="t">the game</text><text x="205" y="184" text-anchor="middle" class="mono">any CS:IP</text>
+  <rect x="510" y="144" width="170" height="56" class="box"/><text x="595" y="166" text-anchor="middle" class="t">5  thunk runs</text><text x="595" y="184" text-anchor="middle" class="mono">pushf pusha … call far</text>
+  <rect x="710" y="144" width="150" height="56" class="box"/><text x="785" y="166" text-anchor="middle" class="t">6  fireAllGuns</text><text x="785" y="184" text-anchor="middle" class="mono">12D7:0156 → ovr143</text>
+  <rect x="500" y="244" width="420" height="94" class="box2"/>
+  <text x="510" y="264" class="monob">13D3:0187  "Loading WING COMMANDER. "   ← before</text>
+  <text x="510" y="284" class="monob">13D3:0187  00 9C 60 33 F6 56 9A 56 01 D7 12 5E 61 9D CB</text>
+  <text x="510" y="304" class="tiny mut">NUL · pushf · pusha · xor si,si · push si · call far 12D7:0156</text>
+  <text x="510" y="320" class="tiny mut">· pop si · popa · popf · retf</text>
+  <path d="M205,100 L205,144" class="ln" marker-end="url(#ar6)"/><text x="212" y="126" class="tiny mut">pauses here</text>
+  <path d="M280,72 L310,72" class="ln" marker-end="url(#ar6)"/><path d="M480,72 L510,72" class="ln" marker-end="url(#ar6)"/><path d="M680,72 L710,72" class="ln" marker-end="url(#ar6)"/>
+  <path d="M595,100 L595,244" class="ln" marker-end="url(#ar6)"/>
+  <path d="M785,100 L785,144" class="ln" marker-end="url(#ar6)"/>
+  <path d="M680,172 L710,172" class="ln" marker-end="url(#ar6)"/>
+  <path d="M785,200 L785,236 L595,236 L595,200" class="accs" marker-end="url(#ar6)"/>
+  <text x="690" y="226" class="tiny mut" text-anchor="middle">retf from the game function</text>
+  <path d="M510,160 L300,160 L300,172 L280,172" class="accs" marker-end="url(#ar6)"/>
+  <text x="400" y="154" class="tiny mut" text-anchor="middle">7  retf → the saved CS:IP</text>
+</svg>
+<figcaption>DOSBox pushes CS:IP, writes the thunk over the dead string, points CS:IP at it, and the thunk's retf lands back where the game left off.</figcaption>
+</figure>
+
+<p>In March of 2017, we found a predictable location in the main loop (<code>0560:20E3</code>) to hook so we would not need to worry about being in an unpredictable part of the game, and in July we located the do_damage function and prevented the game from calling it as the secondary player.</p>
+
+<h2>Then we tried to bring together fields from afar</h2>
+
+<p>In August of 2017, we authored the networking protocol which was a simple TCP client/server architecture with protobuf game messages. Every frame every ship's position would be sent from the leader plus fire events, despawning and damages. The client would reply with its own position, if any lasers were fired or if some cataclysmic event had happened (ejection, landed, died).</p>
+
+<p>Each player would have their own craft as entity 0 and the other player as entity 1, which required a swap when receiving packets from the other emulator.</p>
+
+<figure id="fig-protocol" class="wide">
+<svg viewBox="0 0 940 300" role="img" aria-label="Leader and client exchange: every frame the leader sends every ship's position plus fire events, despawns and damages; the client replies with its own position, lasers fired, and ejected, landed or died; on arrival a packet is written to memory or queued as a job for that frame">
+  <defs><marker id="arL5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="arLa5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="acc"/></marker><marker id="arLs5" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" class="acc"/></marker></defs>
+  <text x="470" y="24" text-anchor="middle" class="mono">TCP · protobuf messages · one exchange per frame</text>
+  <rect x="20" y="40" width="240" height="220" class="box"/>
+  <text x="140" y="66" text-anchor="middle" class="t">leader (server)</text>
+  <rect x="40" y="86" width="200" height="34" class="box2"/><text x="140" y="108" text-anchor="middle" class="lbl">the mission runs here</text>
+  <rect x="40" y="130" width="200" height="34" class="box2"/><text x="140" y="152" text-anchor="middle" class="lbl">slot 0: leader · slot 1: wingman</text>
+
+  <rect x="680" y="40" width="240" height="220" class="box"/>
+  <text x="800" y="66" text-anchor="middle" class="t">client</text>
+  <rect x="700" y="86" width="200" height="34" class="box2"/><text x="800" y="108" text-anchor="middle" class="lbl">memory writes</text>
+  <rect x="700" y="130" width="200" height="34" class="box2"/><text x="800" y="152" text-anchor="middle" class="lbl">job queue for this frame</text>
+  <rect x="700" y="174" width="200" height="34" class="box2"/><text x="800" y="196" text-anchor="middle" class="lbl">slot 0: wingman · slot 1: leader</text>
+
+  <path d="M260,100 L680,100" class="accs" marker-end="url(#arLa5)"/><text x="470" y="93" text-anchor="middle" class="lbl">every ship's position, every frame</text>
+  <path d="M260,146 L680,146" class="accs" marker-end="url(#arLa5)"/><text x="470" y="139" text-anchor="middle" class="lbl">fire events · despawns · damages</text>
+  <path d="M680,200 L260,200" class="ln" marker-end="url(#arL5)"/><text x="470" y="193" text-anchor="middle" class="lbl">its own position · lasers fired</text>
+  <path d="M680,240 L260,240" class="ln" marker-end="url(#arL5)"/><text x="470" y="233" text-anchor="middle" class="lbl">ejected · landed · died</text>
+  <text x="470" y="286" text-anchor="middle" class="tiny mut">positions → memory writes · events → job queue</text>
+</svg>
+<figcaption>Positions sent every frame; events go into the per-frame job queue.</figcaption>
+</figure>
+
+<p>These packets modified memory directly or were added to a job queue of events that had to happen that frame.</p>
+
+<p>We started with a very simple trampoline:</p>
+<pre class="data">pushf
+pusha
+nop
+popa
+popf
+retf</pre>
+
+<p>When Borland's overlay loader swaps a code page in, it walks the chain of saved BP frames on the stack and patches any return address that points into an overlay.
+The hand-made stub had no frame, so the walk read garbage and the game died at random moments. This was a constant thorn in our side from October to December.
+</p>
+
+<p>The fix was to make the trampoline look like a Borland function:</p>
+
+<pre class="data">push bp
+mov bp, sp
+nop (0x90) ; welcome to the 0x90's
+pop bp
+retf</pre>
+
+<figure id="fig-trampoline" class="wide">
+<svg viewBox="0 0 940 300" role="img" aria-label="Trampoline flow: at the main loop hook DOSBox jumps to a six-byte stub push bp, mov bp,sp, nop, pop bp, retf; at the nop it checks a job queue; a job injects a far call to a game function which returns to the nop; when the queue is empty the stub returns to the main loop">
+  <defs><marker id="ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <rect x="20" y="110" width="140" height="60" class="box"/><text x="90" y="134" text-anchor="middle" class="t">frame start</text><text x="90" y="152" text-anchor="middle" class="mono">0560:20E3</text>
+  <rect x="220" y="40" width="300" height="200" class="box2"/>
+  <text x="370" y="60" text-anchor="middle" class="t">trampoline stub</text>
+  <g class="mono">
+    <text x="240" y="86">55        push bp</text>
+    <text x="240" y="106">8B EC     mov  bp,sp</text>
+    <rect x="232" y="114" width="276" height="22" class="hot"/><text x="240" y="130">90        nop        ← hook point</text>
+    <text x="240" y="158">5D        pop  bp</text>
+    <text x="240" y="178">CB        retf</text>
+
+  </g>
+  <rect x="600" y="40" width="320" height="100" class="box"/>
+  <text x="760" y="62" text-anchor="middle" class="t">job queue (DOSBox side)</text>
+  <text x="760" y="82" text-anchor="middle" class="mono tiny">fire(ship 1, gun 2) · damage(src, dst, qty, seed)</text>
+  <text x="760" y="98" text-anchor="middle" class="mono tiny">spawn(situation 3, ship 7) · despawn(12) · chat(…)</text>
+  <text x="760" y="124" text-anchor="middle" class="tiny mut">from the network and local events</text>
+  <rect x="600" y="168" width="320" height="72" class="box"/>
+  <text x="760" y="190" text-anchor="middle" class="t">game function</text>
+  <text x="760" y="208" text-anchor="middle" class="mono">call far stubNNN:xxxx … retf</text>
+  <text x="760" y="228" text-anchor="middle" class="tiny mut">finish(): read AX</text>
+  <path d="M160,140 L220,140" class="ln" marker-end="url(#ar7)"/><text x="190" y="132" class="tiny mut" text-anchor="middle">jump</text>
+  <path d="M508,125 L600,96" class="accs" marker-end="url(#ar7)"/><text x="548" y="86" class="tiny mut" text-anchor="middle">next job?</text>
+  <path d="M600,110 L560,160 L600,204" class="accs" marker-end="url(#ar7)"/><text x="548" y="184" class="tiny mut" text-anchor="end">inject the call</text>
+  <path d="M640,240 L640,262 L370,262 L370,138" class="lnd" marker-end="url(#ar7)"/><text x="505" y="278" class="tiny mut" text-anchor="middle">retf → the nop again</text>
+  <path d="M220,190 L120,190 L120,170" class="lnd" marker-end="url(#ar7)"/><text x="20" y="196" class="tiny mut">queue empty:</text><text x="20" y="210" class="tiny mut">resume the frame</text>
+  <text x="20" y="238" class="tiny mut"></text><text x="20" y="252" class="tiny mut"></text><text x="20" y="266" class="tiny mut"></text>
+</svg>
+<figcaption>A proper Borland frame around a 0x90 nop, which DOSBox monitors to inject the next queued call. The retf lands directly on the nop again until the queue empties out.</figcaption>
+</figure>
+
+<p>We configured DOSBox to notice when the program counter reached the nop and instead inject its call from the job queue of things that should happen. The job queue was based on what was necessary to make the game function correctly in a multiplayer scenario.</p>
+
+<p>In October 2017 we noticed that ephemeral objects would be located in different slots for different players. Having the new hook from DOSBox also let us determine when the function had returned, so we could note down which numeric slot a new ship or projectile had been spawned into.</p>
+
+<p>Ephemeral objects had their own spawn rules and could occupy shared areas of the 61 entity slots. We modified the location that ephemeral objects were placed in so we could confine them to slots 12 to 15 and keep multiplayer locations consistent.</p>
+
+<p>In December we decided to change the client to store a mapping of server ship IDs to local IDs, so we could stop forcing the spawn function return. This allowed packets to translate between local and host IDs. Finally asteroids started to work in multiplayer.</p>
+
+<figure id="fig-entity-map" class="wide">
+<svg viewBox="0 0 760 270" role="img" aria-label="The server's slots and the client's slots side by side with the client's map from server ship id to local id between them">
+  <defs><marker id="arL4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="arLa4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="acc"/></marker><marker id="arLs4" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" class="acc"/></marker></defs>
+  <text x="130" y="30" text-anchor="middle" class="t">server slots</text>
+  <text x="630" y="30" text-anchor="middle" class="t">client slots</text>
+  <g class="mono">
+    <rect x="40" y="44" width="180" height="26" class="box"/><text x="52" y="62">0  leader</text>
+    <rect x="40" y="74" width="180" height="26" class="box"/><text x="52" y="92">1  wingman</text>
+    <rect x="40" y="104" width="180" height="26" class="box"/><text x="52" y="122">2  Tiger's Claw</text>
+    <rect x="40" y="134" width="180" height="26" class="box"/><text x="52" y="152">3  Dralthi</text>
+    <rect x="40" y="164" width="180" height="26" class="box"/><text x="52" y="182">4  Dralthi</text>
+    <rect x="40" y="194" width="180" height="26" class="box2"/><text x="52" y="212">12 laser bolt</text>
+    <rect x="40" y="224" width="180" height="26" class="box2"/><text x="52" y="242">13 laser bolt</text>
+
+    <rect x="540" y="44" width="180" height="26" class="box"/><text x="552" y="62">0  wingman</text>
+    <rect x="540" y="74" width="180" height="26" class="box"/><text x="552" y="92">1  leader</text>
+    <rect x="540" y="104" width="180" height="26" class="box"/><text x="552" y="122">2  Tiger's Claw</text>
+    <rect x="540" y="134" width="180" height="26" class="box"/><text x="552" y="152">3  Dralthi</text>
+    <rect x="540" y="164" width="180" height="26" class="box"/><text x="552" y="182">5  Dralthi</text>
+    <rect x="540" y="194" width="180" height="26" class="box2"/><text x="552" y="212">14 laser bolt</text>
+    <rect x="540" y="224" width="180" height="26" class="box2"/><text x="552" y="242">12 laser bolt</text>
+  </g>
+  <rect x="300" y="44" width="160" height="206" class="box"/>
+  <text x="380" y="64" text-anchor="middle" class="t">server id → local id</text>
+  <g class="mono">
+    <text x="380" y="92" text-anchor="middle">0 → 1</text><text x="380" y="110" text-anchor="middle">1 → 0</text><text x="380" y="128" text-anchor="middle">2 → 2</text>
+    <text x="380" y="146" text-anchor="middle">3 → 3</text><text x="380" y="164" text-anchor="middle">4 → 5</text><text x="380" y="182" text-anchor="middle">12 → 14</text><text x="380" y="200" text-anchor="middle">13 → 12</text></g>
+  <path d="M220,57 L300,57" class="ln" marker-end="url(#arL4)"/><text x="260" y="50" text-anchor="middle" class="tiny mut">packet ship id</text>
+  <path d="M460,57 L540,57" class="ln" marker-end="url(#arL4)"/><text x="500" y="50" text-anchor="middle" class="tiny mut">local slot</text>
+  <path d="M220,177 L300,177" class="lnd" marker-end="url(#arL4)"/><path d="M460,177 L540,177" class="lnd" marker-end="url(#arL4)"/>
+</svg>
+<figcaption>The same ships can appear in different slots on two machines.</figcaption>
+</figure>
+
+<p>In 2018 we focused on animating explosions, missiles, and autopilot.</p>
+
+<h2>The search continued for both success and defeat</h2>
+
+<p>In June of 2019 we noted the mission victory calculation was flaky and finicky. We decided to conduct a binary search to find the location of the actual victory point tally. We copied the entire 64K data segment across the network, and slowly cut it in half. After many bisections, we located 80 bytes at <code>13D3:D248</code> which held the mission tree. And in October we found the overall victory point counter at <code>13D3:C280</code> and mission numbers at <code>13D3:C255</code> and <code>C256</code>, which allowed us to select the mission to play from a dropdown, years later.</p>
+
+<figure id="fig-bisection" class="wide">
+<svg viewBox="0 0 940 345" role="img" aria-label="Bisection ladder over the 64K data segment: copying 0 to 32K fails, 32K to 64K works, 48K to 64K works, 52K for 8K works but loses the landing sprite, 53248 for 2048 works, 53760 for 256 works, 53832 for 80 works, 53832 for 64 fails; the answer is 80 bytes at 0xD248">
+  <defs><marker id="ar9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <g class="mono tiny"><text x="40" y="22">0000</text><text x="470" y="22" text-anchor="middle">8000</text><text x="900" y="22" text-anchor="end">FFFF</text></g>
+  <rect x="40" y="28" width="860" height="14" class="box2"/>
+  <g>
+    <rect x="40" y="52" width="430" height="14" class="celld"/><text x="20" y="63" class="monob" text-anchor="end">1</text><text x="478" y="63" class="mono tiny fail">FAIL  (0, 32768)</text>
+    <rect x="470" y="72" width="430" height="14" class="cellp"/><text x="20" y="83" class="monob" text-anchor="end">2</text><text x="462" y="83" class="mono tiny ok" text-anchor="end">OK  (32768, 32768)</text>
+    <rect x="685" y="92" width="215" height="14" class="cellp"/><text x="20" y="103" class="monob" text-anchor="end">3</text><text x="677" y="103" class="mono tiny ok" text-anchor="end">OK  (49152, 16384)</text>
+    <rect x="738.8" y="112" width="107.5" height="14" class="cellp"/><text x="20" y="123" class="monob" text-anchor="end">4</text><text x="730" y="123" class="mono tiny ok" text-anchor="end">OK but no landing sprite  (53248, 8192)</text>
+    <rect x="738.8" y="132" width="26.9" height="14" class="cellp"/><text x="20" y="143" class="monob" text-anchor="end">5</text><text x="730" y="143" class="mono tiny ok" text-anchor="end">OK  (53248, 2048)</text>
+    <rect x="745.5" y="152" width="3.4" height="14" class="cellp"/><text x="20" y="163" class="monob" text-anchor="end">6</text><text x="738" y="163" class="mono tiny ok" text-anchor="end">OK  (53760, 256)</text>
+    <rect x="745.5" y="172" width="1.7" height="14" class="celld"/><text x="20" y="183" class="monob" text-anchor="end">7</text><text x="738" y="183" class="mono tiny fail" text-anchor="end">FAIL  (53760, 128)</text>
+    <rect x="746.5" y="192" width="1.7" height="14" class="cellp"/><text x="20" y="203" class="monob" text-anchor="end">8</text><text x="738" y="203" class="mono tiny ok" text-anchor="end">OK  (53832, 128)</text>
+    <rect x="746.5" y="212" width="1.05" height="14" class="cellp"/><text x="20" y="223" class="monob" text-anchor="end">9</text><text x="738" y="223" class="mono tiny ok" text-anchor="end">OK  (53832, 80)</text>
+    <rect x="746.5" y="232" width=".85" height="14" class="celld"/><text x="20" y="243" class="monob" text-anchor="end">10</text><text x="738" y="243" class="mono tiny fail" text-anchor="end">FAIL  (53832, 64)</text>
+  </g>
+  <path d="M747,250 L747,270" class="accs" marker-end="url(#ar9)"/>
+  <rect x="560" y="272" width="360" height="64" class="hot"/>
+  <text x="740" y="291" text-anchor="middle" class="t">dseg:D248, 80 bytes</text>
+  <text x="740" y="310" text-anchor="middle" class="mono tiny">navPointState[]: 25-byte records</text>
+  <text x="740" y="326" text-anchor="middle" class="mono tiny">flag byte ORed at ovr134:122F: or [bx-2DA2],dl</text>
+  <text x="40" y="300" class="tiny mut"></text>
+  <text x="40" y="314" class="tiny mut"></text>
+</svg>
+<figcaption>Bisection of the data segment down to 80 bytes.</figcaption>
+</figure>
+
+<h2>And finally the joy of combined words</h2>
+
+<p>In early 2020, we identified the function that played comm text. This allowed us to send chat over the network and hook typed chat directly into the system so it played using the wingman's VDU. It allowed a very immersive way to chat that reminded us of some of the frenetic sequences in the game.</p>
+
+<figure id="fig-comms" class=wide><img src="img-comms-chat.png" width="1919" height="602" alt="Two browsers side by side: Maverick&#x27;s cockpit shows ANGEL: You perform your duty well, mon capitaine; Angel&#x27;s cockpit shows Maverick: there&#x27;s one for the chalkboard!" loading="lazy"><figcaption>Both pilots typing, sending messages to the other.</figcaption>
+</figure>
+
+<p>Some final work in 2020 left the game in a playable state, but we were out of ideas on how to actually share the fun with friends. Expecting people to locate a copy of that old game, compile or download a strange version of DOSBox, share each other's public IPs and punch the firewalls and play together was sadly a bridge too far.</p>
+
+<p>We had a few family playthroughs but the game rested on GitHub, mostly idle.</p>
+
+<figure id="fig-timeline" class="wide">
+<svg viewBox="0 0 940 340" role="img" aria-label="Timeline from October 2015 to October 2020. Finding data and code: Oct 2015 first dumps and the position; Sep 2016 a snapshot compare tool; Nov 2016 right, up and forward, slot 3D, 256 as 1.0; Jul 2017 do_damage; Jun to Jul 2019 bisection to D248; Oct 2019 victory points and mission numbers; Jan 2020 comm text. Making the game do things: Dec 2016 to Mar 2017 injected calls and the main-loop hook; Aug 2017 protobuf over TCP; Oct to Dec 2017 trampoline, push bp, slots 12 to 15 and the ID map; 2018 explosions, missiles and autopilot; Mar 2020 chat in the comm panel; Oct 2020 a playable state">
+  <defs><marker id="ar10" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <text x="40" y="14" class="t">finding data and code</text>
+  <text x="40" y="332" class="t">making the game do things</text>
+  <line x1="40" y1="190" x2="900" y2="190" class="ln" marker-end="url(#ar10)"/>
+  <line x1="94.0" y1="185" x2="94.0" y2="195" class="ln"/><text x="98.0" y="208" text-anchor="start" class="mono tiny">2016</text><line x1="256.0" y1="185" x2="256.0" y2="195" class="ln"/><text x="260.0" y="208" text-anchor="start" class="mono tiny">2017</text><line x1="418.0" y1="185" x2="418.0" y2="195" class="ln"/><text x="422.0" y="208" text-anchor="start" class="mono tiny">2018</text><line x1="580.0" y1="185" x2="580.0" y2="195" class="ln"/><text x="584.0" y="208" text-anchor="start" class="mono tiny">2019</text><line x1="742.0" y1="185" x2="742.0" y2="195" class="ln"/><text x="738.0" y="208" text-anchor="end" class="mono tiny">2020</text>
+  <circle cx="53.5" cy="190" r="4" class="hotf"/><line x1="53.5" y1="186" x2="53.5" y2="158" class="ln"/><text x="59.5" y="154" text-anchor="start" class="lbl">Oct 2015</text><text x="59.5" y="167" text-anchor="start" class="tiny mut">first dumps, position</text>
+  <circle cx="202.0" cy="190" r="4" class="hotf"/><line x1="202.0" y1="186" x2="202.0" y2="124" class="ln"/><text x="196.0" y="120" text-anchor="end" class="lbl">Sep 2016</text><text x="196.0" y="133" text-anchor="end" class="tiny mut">snapshot compare tool</text>
+  <circle cx="229.0" cy="190" r="4" class="hotf"/><line x1="229.0" y1="186" x2="229.0" y2="56" class="ln"/><text x="235.0" y="52" text-anchor="start" class="lbl">Nov 2016</text><text x="235.0" y="65" text-anchor="start" class="tiny mut">right/up/forward, slot 3D, 256 = 1.0</text>
+  <circle cx="337.0" cy="190" r="4" class="hotf"/><line x1="337.0" y1="186" x2="337.0" y2="90" class="ln"/><text x="343.0" y="86" text-anchor="start" class="lbl">Jul 2017</text><text x="343.0" y="99" text-anchor="start" class="tiny mut">do_damage</text>
+  <circle cx="647.5" cy="190" r="4" class="hotf"/><line x1="647.5" y1="186" x2="647.5" y2="124" class="ln"/><text x="641.5" y="120" text-anchor="end" class="lbl">Jun–Jul 2019</text><text x="641.5" y="133" text-anchor="end" class="tiny mut">bisection → D248</text>
+  <circle cx="701.5" cy="190" r="4" class="hotf"/><line x1="701.5" y1="186" x2="701.5" y2="90" class="ln"/><text x="707.5" y="86" text-anchor="start" class="lbl">Oct 2019</text><text x="707.5" y="99" text-anchor="start" class="tiny mut">victory points, mission numbers</text>
+  <circle cx="742.0" cy="190" r="4" class="hotf"/><line x1="742.0" y1="186" x2="742.0" y2="158" class="ln"/><text x="748.0" y="154" text-anchor="start" class="lbl">Jan 2020</text><text x="748.0" y="167" text-anchor="start" class="tiny mut">comm text</text>
+  <circle cx="242.5" cy="190" r="4" class="acc"/><line x1="242.5" y1="194" x2="242.5" y2="220" class="ln"/><text x="236.5" y="232" text-anchor="end" class="lbl">Dec 2016 – Mar 2017</text><text x="236.5" y="245" text-anchor="end" class="tiny mut">injected calls, main-loop hook</text>
+  <circle cx="350.5" cy="190" r="4" class="acc"/><line x1="350.5" y1="194" x2="350.5" y2="254" class="ln"/><text x="344.5" y="266" text-anchor="end" class="lbl">Aug 2017</text><text x="344.5" y="279" text-anchor="end" class="tiny mut">protobuf over TCP</text>
+  <circle cx="391.0" cy="190" r="4" class="acc"/><line x1="391.0" y1="194" x2="391.0" y2="288" class="ln"/><text x="397.0" y="300" text-anchor="start" class="lbl">Oct–Dec 2017</text><text x="397.0" y="313" text-anchor="start" class="tiny mut">trampoline, push bp, slots 12–15, ID map</text>
+  <circle cx="499.0" cy="190" r="4" class="acc"/><line x1="499.0" y1="194" x2="499.0" y2="220" class="ln"/><text x="505.0" y="232" text-anchor="start" class="lbl">2018</text><text x="505.0" y="245" text-anchor="start" class="tiny mut">explosions, missiles, autopilot</text>
+  <circle cx="769.0" cy="190" r="4" class="acc"/><line x1="769.0" y1="194" x2="769.0" y2="254" class="ln"/><text x="763.0" y="266" text-anchor="end" class="lbl">Mar 2020</text><text x="763.0" y="279" text-anchor="end" class="tiny mut">chat in the comm panel</text>
+  <circle cx="863.5" cy="190" r="4" class="acc"/><line x1="863.5" y1="194" x2="863.5" y2="220" class="ln"/><text x="857.5" y="232" text-anchor="end" class="lbl">Oct 2020</text><text x="857.5" y="245" text-anchor="end" class="tiny mut">playable state</text>
+</svg>
+<figcaption>Wing Commander Multiplayer discovery timeline.</figcaption>
+</figure>
+
+<h2>And in 2026, machine assisted development helped us laugh together</h2>
+
+<p>Until now. With the advent of widespread WebRTC, robust emscripten support, and a new system we put together called lobbylink, the time seemed right to revive the project and share it more widely.</p>
+
+<h3>lobbylink</h3>
+
+<p>I built <a href="https://github.com/danielrh/lobbylink">https://github.com/danielrh/lobbylink</a> which is a simple golang lobby system, depending only on a websocket library, that orchestrates peer to peer WebRTC connections. It can run on any small server and simply allows players to connect to one another using WebRTC and a shared room code. The server has a static allowlist of origins and can let browsers or client software in almost any language connect to it with a room code. The room code is used to locate other players with the same room code and they get notified of all joiners in that room. The server also runs coturn and mints TURN credentials in its joined reply, so players behind restrictive firewalls can join.</p>
+
+<figure id="fig-lobbylink-architecture" class="wide">
+<svg viewBox="0 0 940 400" role="img" aria-label="Two pilots' browsers behind home routers, a lobby server they both reach with the same room code, the WebRTC signaling relayed by the lobby, and the direct WebRTC data channel between the browsers with a TURN relay as fallback">
+  <defs><marker id="arL1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="arLa1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="acc"/></marker><marker id="arLs1" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" class="acc"/></marker></defs>
+  <rect x="20" y="40" width="200" height="200" class="box"/>
+  <text x="120" y="64" text-anchor="middle" class="t">pilot A's browser</text>
+  <rect x="35" y="84" width="170" height="34" class="box2"/><text x="120" y="106" text-anchor="middle" class="lbl">DOSBox (wasm)</text>
+  <rect x="35" y="130" width="170" height="34" class="box2"/><text x="120" y="152" text-anchor="middle" class="lbl">WC.EXE + hooks</text>
+  <rect x="35" y="176" width="170" height="34" class="box2"/><text x="120" y="198" text-anchor="middle" class="lbl">lobbylink client</text>
+
+  <rect x="360" y="40" width="220" height="200" class="box"/>
+  <text x="470" y="64" text-anchor="middle" class="t">lobbylink server (Go)</text>
+  <rect x="375" y="84" width="190" height="34" class="box2"/><text x="470" y="106" text-anchor="middle" class="lbl">rooms by room code</text>
+  <rect x="375" y="130" width="190" height="34" class="box2"/><text x="470" y="152" text-anchor="middle" class="lbl">static allowlist</text>
+  <rect x="375" y="176" width="190" height="34" class="box2"/><text x="470" y="198" text-anchor="middle" class="lbl">relays WebRTC signaling</text>
+
+  <rect x="720" y="40" width="200" height="200" class="box"/>
+  <text x="820" y="64" text-anchor="middle" class="t">pilot B's browser</text>
+  <rect x="735" y="84" width="170" height="34" class="box2"/><text x="820" y="106" text-anchor="middle" class="lbl">DOSBox (wasm)</text>
+  <rect x="735" y="130" width="170" height="34" class="box2"/><text x="820" y="152" text-anchor="middle" class="lbl">WC.EXE + hooks</text>
+  <rect x="735" y="176" width="170" height="34" class="box2"/><text x="820" y="198" text-anchor="middle" class="lbl">lobbylink client</text>
+
+  <path d="M290,22 L290,82" class="lnd"/><text x="290" y="16" text-anchor="middle" class="tiny mut">home router / NAT</text>
+  <path d="M650,22 L650,82" class="lnd"/><text x="650" y="16" text-anchor="middle" class="tiny mut">home router / NAT</text>
+
+  <path d="M220,100 L360,100" class="ln" marker-end="url(#arL1)"/><text x="290" y="93" text-anchor="middle" class="tiny">join: room code</text>
+  <path d="M360,144 L220,144" class="ln" marker-end="url(#arL1)"/><text x="290" y="137" text-anchor="middle" class="tiny">joiners in the room</text>
+  <path d="M220,190 L360,190" class="lnd" marker-end="url(#arL1)"/><path d="M360,206 L220,206" class="lnd" marker-end="url(#arL1)"/><text x="290" y="183" text-anchor="middle" class="tiny">offer · answer · ICE</text>
+  <path d="M720,100 L580,100" class="ln" marker-end="url(#arL1)"/><text x="650" y="93" text-anchor="middle" class="tiny">join: room code</text>
+  <path d="M580,144 L720,144" class="ln" marker-end="url(#arL1)"/><text x="650" y="137" text-anchor="middle" class="tiny">joiners in the room</text>
+  <path d="M720,190 L580,190" class="lnd" marker-end="url(#arL1)"/><path d="M580,206 L720,206" class="lnd" marker-end="url(#arL1)"/><text x="650" y="183" text-anchor="middle" class="tiny">offer · answer · ICE</text>
+
+  <path d="M120,240 L120,300 L820,300 L820,240" class="accs" marker-start="url(#arLs1)" marker-end="url(#arLa1)"/>
+  <text x="470" y="288" text-anchor="middle" class="t">WebRTC data channel: the game's packets · voice</text>
+
+  <path d="M200,300 L200,362 L385,362" class="lnd"/><path d="M555,362 L740,362 L740,300" class="lnd"/>
+  <rect x="385" y="342" width="170" height="40" class="box2"/><text x="470" y="366" text-anchor="middle" class="lbl">TURN relay (fallback)</text>
+</svg>
+<figcaption>The lobby allows people with the same room code to communicate directly with one another using WebRTC. TURN relay helps establish connections when nothing else is an option.</figcaption>
+</figure>
+
+<figure id="fig-lobbylink-sequence" class="wide">
+<svg viewBox="0 0 940 400" role="img" aria-label="Join sequence: pilot A joins with the room code and is player 0; pilot B joins and is player 1 while A is notified; the offer, answer and ICE candidates cross through the lobby; the data channel opens; player 0 hosts">
+  <defs><marker id="arL2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="arLa2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="acc"/></marker><marker id="arLs2" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" class="acc"/></marker></defs>
+  <rect x="60" y="20" width="180" height="34" class="box"/><text x="150" y="42" text-anchor="middle" class="t">pilot A's browser</text>
+  <rect x="380" y="20" width="180" height="34" class="box"/><text x="470" y="42" text-anchor="middle" class="t">lobbylink server</text>
+  <rect x="700" y="20" width="180" height="34" class="box"/><text x="790" y="42" text-anchor="middle" class="t">pilot B's browser</text>
+  <path d="M150,54 L150,380" class="lnd"/><path d="M470,54 L470,380" class="lnd"/><path d="M790,54 L790,380" class="lnd"/>
+
+  <path d="M150,84 L470,84" class="ln" marker-end="url(#arL2)"/><text x="310" y="78" text-anchor="middle" class="mono halo">join WC1-4821</text>
+  <path d="M470,112 L150,112" class="ln" marker-end="url(#arL2)"/><text x="310" y="106" text-anchor="middle" class="mono halo">joined: player 0, ICE servers</text>
+
+  <path d="M790,148 L470,148" class="ln" marker-end="url(#arL2)"/><text x="630" y="142" text-anchor="middle" class="mono halo">join WC1-4821</text>
+  <path d="M470,176 L790,176" class="ln" marker-end="url(#arL2)"/><text x="630" y="170" text-anchor="middle" class="mono halo">joined: player 1, ICE servers</text>
+  <path d="M470,204 L150,204" class="ln" marker-end="url(#arL2)"/><text x="310" y="198" text-anchor="middle" class="mono halo">player-joined: 1</text>
+
+  <path d="M150,244 L790,244" class="lnd" marker-end="url(#arL2)"/><text x="470" y="238" text-anchor="middle" class="mono halo">offer (from the lower id)</text>
+  <path d="M790,272 L150,272" class="lnd" marker-end="url(#arL2)"/><text x="470" y="266" text-anchor="middle" class="mono halo">answer</text>
+  <path d="M150,300 L790,300" class="lnd" marker-end="url(#arL2)"/><path d="M790,314 L150,314" class="lnd" marker-end="url(#arL2)"/><text x="470" y="294" text-anchor="middle" class="mono halo">ICE candidates</text>
+
+  <path d="M150,352 L790,352" class="accs" marker-start="url(#arLs2)" marker-end="url(#arLa2)"/>
+  <text x="470" y="345" text-anchor="middle" class="t halo">data channel open · player 0 hosts</text>
+</svg>
+<figcaption>Room code join steps.</figcaption>
+</figure>
+
+<p>I ported over the transport to lobbylink and asked an LLM to configure the build scripts to target emscripten and take a GOG Inno Setup installer package of Wing Commander and unzip it and use it as data files for emscripten. The combination of these makes it possible to download Wing Commander from GOG, drag and drop it into the client-side browser storage, enter a room code, and play.</p>
+
+<p>The game is playable at <a href="https://fireflyk64.github.io/dosbox/">https://fireflyk64.github.io/dosbox/</a> and the emulator is at <a href="https://github.com/danielrh/wcmulti">https://github.com/danielrh/wcmulti</a>.</p>
+
+<p>And as an added bonus I asked an LLM to add voice chat as well for realtime voice in game using a second WebRTC peer connection to carry audio, if people choose. And so we can fly and laugh together.</p>
+
+</article>
+</body>
+</html>
