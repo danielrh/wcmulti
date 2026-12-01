@@ -1578,6 +1578,16 @@ ship destroyed in the pilot's game by the gunner's neutron guns (62 a hit).
   copy put 3,009 m from Oxford's base (the pilot at 3,600 m) stayed in flight ("its landing held"); the pilot then
   landed at 3,000 m and the gunner with it.  (The zone's edge, by the rig: 3,000 m landed, 4,000 m did not.)
 - **The pilot's ship destroyed:** the gunner's is too (its game's own death).
+- **The jump's moment (2026-11-30).**  The user: "the hero did a mission then flew to the jump point and hit j.... the
+  jump animation played ... The two other ships were forcibly landed ... If they launch again they were put into
+  turrets--and could fly the turrets with +/- to do speed but they couldn't steer the main ship".  A pilot out of
+  flight was told to the room at once as a landing (WHY_LAND, `flying` false) -- the crew land where they are -- and
+  the pilot's way since its launch was cleared whenever its game was out of flight, so the crew launching again had no
+  way after it ("no way yet").  A jump that takes the player's ship away for a moment (ds:66B4 0 while the scene is
+  made anew) would do both.  Now a landing is told once the ship has been gone `kFlightGapMs` (4 s; presences in the
+  gap say flying, `flying_for_room`), the ship back within it is the flight going on (a jump when the system changed),
+  and the way is cleared by the pilot's next launch.  (Measured natively, Oxford to Saxtogue and back, high resolution
+  on and off: no such moment, the crew following each jump; the browser's ND to New Constantinople was not reproduced.)
 - **Launching before the pilot flies** (the user, 2026-11-30: "when a player launched 2 seconds after the main hero
   hey "crashed into" the main hero and died which caused tons of damage--could we prevent launch until the system is
   in a godo state").  The launch clicked during the pilot's take-off was the gunner's own ship (the pilot not yet

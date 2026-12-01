@@ -300,7 +300,8 @@ void priv_file_opening(const char *fullname, Bit8u drive, Bit8u flags) {
         g_flight.tractorKey = g_flight.tractorButton = g_flight.tractorPressed = false;
         for (int k = 0; k < 3; k++) g_turrets[k].counted = false;
         if (g_role == 1) {
-            // (the pilot's: our ship as the game has just written it, for the gunners' flights)
+            // (the pilot's: our ship as the game has just written it, for the gunners' flights; our way begins anew)
+            g_way.path.clear();
             if (read_whole(drive, fullname, g_mine.file)) {
                 g_mine.hull = priv_r8(kHullByte);
                 g_mineSerial++;
@@ -971,14 +972,16 @@ bool priv_crew_hit(Bit16u target, Bit16u source) {
 
 void priv_crew_tick() {
     if (g_role == 1 && priv_found() && !priv_in_flight()) {
-        // (the pilot's, at a base: the game's own two bytes of where it is; a flight's way begins anew)
+        // (the pilot's, at a base: the game's own two bytes of where it is -- a jump's moment without our ship too, when
+        // they are still the launch's.  The way since the launch is cleared by the next launch, not here: the jump's
+        // moment had cleared it, and the crew had no way after the pilot -- the user, 2026-11-30, the gunners launched
+        // again "were put into turrets" in the system the pilot had left)
         if (priv_r8(kBaseByte) != 0xFF) {       // (0xFF: no base -- the title after a death, until a game is loaded)
             g_way.base = priv_r8(kBaseByte);
             g_way.baseSystem = priv_r8(kBaseSystemByte);
         } else {
             g_way.base = g_way.baseSystem = -1;
         }
-        g_way.path.clear();
     }
 }
 

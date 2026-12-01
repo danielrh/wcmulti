@@ -317,6 +317,15 @@ double g_sameSystemAt = -1e9;
 int g_pendingWhy = -1;          // an occasion to send at the next tick (the A key comes from the keyboard's thread of events)
 bool g_wasFlying;
 std::string g_system;           // our system, as last seen in flight (a base's is the system it is in)
+// Out of flight since (ms), until it is told as a landing; -1 none.  A jump takes the player's ship away for a moment
+// too (the scene made anew: ds:66B4 0), which is no landing: told as one, the crew of a pilot jumping landed where they
+// were and the pilot's way since its launch was lost (the user, 2026-11-30: "the hero ... flew to the jump point and
+// hit j.... the jump animation played ... The two other ships were forcibly landed").  So a landing is told once the
+// ship has been gone kFlightGapMs, and the ship back within it is the flight going on (a jump when the system is another).
+double g_outOfFlightAt = -1;
+enum { kFlightGapMs = 4000 };
+// In flight as the room is told it: the game's, or a jump's gap in it.
+bool flying_for_room() { return priv_in_flight() || g_outOfFlightAt >= 0; }
 
 // The emulator's line over the picture: only what cannot go anywhere else (the room's open, a hello, the host gone);
 // where the others are stays in the log (the user, 2026-11-08: "we shouldn't do that overlay thing with guest
@@ -614,10 +623,10 @@ PrivPresence own_presence(int why) {
     PrivPresence pr;
     pr.set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
     pr.set_callsign(g_net->callsign);
-    const bool flying = priv_in_flight();
+    const bool flying = flying_for_room();
     pr.set_flying(flying);
     pr.set_system(g_system);
-    if (flying) {
+    if (priv_in_flight()) {
         Bit32s pos[3];
         priv_player_pos(pos);
         pr.set_x(pos[0]);
@@ -1480,7 +1489,7 @@ void priv_session_tick() {
     if (flying) {
         const std::string sys = priv_system_name();
         if (!sys.empty() && sys != g_system) {
-            const bool jumped = !g_system.empty() && g_wasFlying;
+            const bool jumped = !g_system.empty() && (g_wasFlying || g_outOfFlightAt >= 0);
             g_system = sys;
             if (jumped) {
                 // a new system, a new scene: the old one's ships (ours among them) are the game's to free; what we
@@ -1493,12 +1502,24 @@ void priv_session_tick() {
         }
     }
     if (flying != g_wasFlying) {
-        priv_session_event(flying ? WHY_LAUNCH : WHY_LAND);
+        wclog(2, "Privateer: in flight %s at %.2f s (ship ds:%04X, record ds:%04X; base %u of system %u)", flying ? "from" : "no longer", now / 1000.0,
+              priv_player_ship(), priv_r16(0x66B2), priv_r8(0x6556), priv_r8(0x6557));
+        if (flying && g_outOfFlightAt >= 0) {
+            g_outOfFlightAt = -1;           // (back within a jump's gap: the flight goes on -- a jump, told above)
+        } else if (flying) {
+            priv_session_event(WHY_LAUNCH);
+        } else {
+            g_outOfFlightAt = now;          // (told as a landing once it lasts)
+        }
         g_wasFlying = flying;
         if (!flying && g_net) {
-            forget_puppets("landed");
+            forget_puppets("out of flight");
             g_net->flightShip = 0;
         }
+    }
+    if (!flying && g_outOfFlightAt >= 0 && (now - g_outOfFlightAt >= kFlightGapMs || now < g_outOfFlightAt)) {
+        g_outOfFlightAt = -1;
+        priv_session_event(WHY_LAND);
     }
     if (!g_net) {
         if (!configured() || now < g_nextTryMs) {
