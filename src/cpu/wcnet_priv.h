@@ -306,6 +306,9 @@ bool priv_tapping();
 // or created (its full name on its drive, the handle's entry), read into or written from the caller's buffer, closed.
 // About to open (before the drive is asked: the file may be written first).
 void priv_file_opening(const char *fullname, Bit8u drive, Bit8u flags);
+// DOS's create (INT 21h AH=3Ch, src/dos/dos.cpp), the name as the caller gave it: true -- not now, the call made again
+// (a gunner's launch held at the pad until its pilot flies)
+bool priv_crew_launch_waits(const char *name);
 void priv_file_opened(const char *fullname, Bit16u entry, bool created);
 void priv_file_read(Bit16u entry, Bit8u *data, Bit16u amount);
 void priv_file_written(Bit16u entry, const Bit8u *data, Bit16u amount);

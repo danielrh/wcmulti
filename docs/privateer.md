@@ -1578,9 +1578,19 @@ ship destroyed in the pilot's game by the gunner's neutron guns (62 a hit).
   copy put 3,009 m from Oxford's base (the pilot at 3,600 m) stayed in flight ("its landing held"); the pilot then
   landed at 3,000 m and the gunner with it.  (The zone's edge, by the rig: 3,000 m landed, 4,000 m did not.)
 - **The pilot's ship destroyed:** the gunner's is too (its game's own death).
-- **Launching before the pilot** (or while the pilot sits at another base): no flight of a gunner's -- the launch
-  begins at the pilot's base in the gunner's own ship and is landed there at once ("Your pilot has not launched").
-  So a gunner's Launch always takes it to its pilot: into the turret, or to the pilot's base.
+- **Launching before the pilot flies** (the user, 2026-11-30: "when a player launched 2 seconds after the main hero
+  hey "crashed into" the main hero and died which caused tons of damage--could we prevent launch until the system is
+  in a godo state").  The launch clicked during the pilot's take-off was the gunner's own ship (the pilot not yet
+  flying); its way back -- put at the base to be landed -- was held by the crew's landing hold while the pilot flew, so
+  it sat inside the base and died of the bump.  Now (`priv_crew_launch_waits`): a gunner at a base (the base's ship
+  built since its last flight: stub273) whose game creates PLAYTYPE.IFF -- a launch's first file call, no saved game
+  open -- while its pilot has not flown `kPilotSettledMs` (3 s) with its ship told is held there: DOS's create
+  (src/dos/dos.cpp, INT 21h AH=3Ch) made again, the callback's IP back 4, every register as it was, the slice given
+  back (idle), the game waiting at the pad with "Waiting for your pilot to launch (Esc: stay at the base)" over it every
+  5 s.  Once the pilot flies the launch goes on into its ship as before.  Esc (or 3 minutes) lets it go on as it is: the
+  gunner's own ship, put back at the pilot's base and landed at once ("Your pilot has not launched"; the landing hold is
+  not for a flight in our own ship any more).  So a gunner's Launch always takes it to its pilot: into the turret, or,
+  asked, to the pilot's base.
 
 **The gunner's fire in the pilot's game.**  The gunner tells its turret's angles and attitude and its volleys
 (`PrivTurret`, 15 a second: `shots` counted by its own bolts appearing); the pilot's game turns that turret of its own

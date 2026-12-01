@@ -15,6 +15,7 @@
 #include "regs.h"
 #include "mem.h"
 #include "keyboard.h"
+#include "cpu.h"
 #include <math.h>
 #include <algorithm>
 #include <vector>
@@ -83,8 +84,9 @@ struct PilotNow {
     Bit32u clockMs;             // the stamp of its last state (its clock), and when we had it (ours); 0 not told
     double clockAt;
     bool energyNew;             // ... not yet put in our copy
+    double flyingSince;         // when we first heard it flying (this flight of its), -1 not flying
     PilotNow() : known(false), flying(false), systemId(0), base(-1), baseSystem(-1), state(false), at(-1e9), damage(false), destroyed(false),
-                 energy(-1), energyNew(false), clockMs(0), clockAt(-1e9) {}
+                 energy(-1), energyNew(false), clockMs(0), clockAt(-1e9), flyingSince(-1) {}
 } g_pilotNow;
 // (the pilot's side) where we are: the base we are at or launched from, the systems flown through since.
 struct OwnWay {
@@ -93,6 +95,15 @@ struct OwnWay {
     OwnWay() : base(-1), baseSystem(-1) {}
 } g_way;
 int g_ownBase = -1, g_ownBaseSystem = -1;   // (a gunner's) our own base's two bytes, kept while a launch from the pilot's is tried
+// A gunner's launch held at the pad until its pilot flies (the user, 2026-11-30: "when a player launched 2 seconds after
+// the main hero hey "crashed into" the main hero and died ... could we prevent launch until the system is in a godo
+// state"): the launch's first file call (PLAYTYPE.IFF created) is made again and again, the game waiting at the pad,
+// until the pilot has flown kPilotSettledMs with its ship told -- then the launch goes on, into the pilot's ship.  Esc,
+// or kLaunchWaitMs, lets it go on as it is: our own ship, put back at the pilot's base at once.
+bool g_atBase;                              // the base's ship built since our last flight (stub273): a launch can be next
+double g_launchWaitSince = -1, g_launchToldAt = -1e9;
+bool g_launchWaitEsc;
+enum { kPilotSettledMs = 3000, kLaunchWaitMs = 180000, kLaunchToldEveryMs = 5000 };
 // A gunner's flight.
 struct Flight {
     Bit16u ship;
@@ -187,25 +198,74 @@ bool gunner() {
     return g_role == 2 && g_pilotNow.known && g_pilotNow.flying;
 }
 
+
+// (a rig's: who opens or creates it -- the far return addresses up the frames, as paragraphs from the program's load)
+void log_callers(const char *what, const char *fullname) {
+    char line[400];
+    int at = snprintf(line, sizeof(line), "Privateer: file %s %s from", fullname, what);
+    Bit16u bp = reg_bp;
+    const PhysPt stack = SegPhys(ss);
+    for (int i = 0; i < 14 && at < (int)sizeof(line) - 12; i++) {
+        const Bit16u ip = mem_readw(stack + (Bit16u)(bp + 2)), cs = mem_readw(stack + (Bit16u)(bp + 4));
+        at += snprintf(line + at, sizeof(line) - at, " %04X:%04X", (Bit16u)(cs - priv_load_seg()), ip);
+        const Bit16u next = mem_readw(stack + bp);
+        if (next <= bp) break;
+        bp = next;
+    }
+    wclog(1, "%s", line);
+}
+
 }  // namespace
+
+// A saved game open (a load writes PLAYTYPE.IFF too, and reads it back)
+bool loading_now() {
+    for (std::map<Bit16u, OpenFile>::const_iterator k = g_files.begin(); k != g_files.end(); ++k) {
+        const std::string &n = k->second.name;
+        if (n.size() > 4 && (!strcasecmp(n.c_str() + n.size() - 4, ".SAV") || !strcasecmp(n.c_str() + n.size() - 4, ".PRS"))) return true;
+    }
+    return false;
+}
+
+bool priv_crew_launch_waits(const char *name) {
+    if (g_role != 2 || !priv_found() || priv_in_flight() || !g_atBase || g_phase != PHASE_BASE) return false;
+    const size_t len = strlen(name);
+    if (len < 12 || strcasecmp(name + len - 12, "PLAYTYPE.IFF") != 0 || (len > 12 && name[len - 13] != '\\' && name[len - 13] != ':')) return false;
+    if (loading_now()) return false;
+    const double now = PIC_FullIndex();
+    const PilotNow &p = g_pilotNow;
+    const bool ready = p.known && p.flying && !p.destroyed && p.flyingSince >= 0 && now - p.flyingSince >= kPilotSettledMs &&
+                       !g_pilot.file.empty() && g_pilot.hull >= 0 && g_pilot.hull <= 3;
+    const bool first = g_launchWaitSince < 0;
+    if (ready || g_launchWaitEsc || (!first && (now - g_launchWaitSince > kLaunchWaitMs || now < g_launchWaitSince))) {
+        if (!first) {
+            wclog(1, "Privateer: crew: our launch goes on after %.1f s at the pad (%s)", (now - g_launchWaitSince) / 1000.0,
+                  ready ? "the pilot flies" : g_launchWaitEsc ? "Esc: in our own ship, back to the pilot's base" : "waited long enough: in our own ship, back to the pilot's base");
+        }
+        g_launchWaitSince = -1;
+        g_launchWaitEsc = false;
+        return false;
+    }
+    if (first) {
+        g_launchWaitSince = now;
+        g_launchToldAt = -1e9;
+        wclog(1, "Privateer: crew: our launch held at the pad: the pilot %s", !p.known ? "not heard of yet" : !p.flying ? "is at a base" :
+              p.destroyed ? "was destroyed" : g_pilot.file.empty() ? "flies, its ship not yet told" : "has only just launched");
+    }
+    if (now - g_launchToldAt >= kLaunchToldEveryMs) {
+        g_launchToldAt = now;
+        priv_session_notice("Waiting for your pilot to launch (Esc: stay at the base)");
+    }
+    // (the wait idles: the rest of the slice given back, as a base's wait for a key is)
+    if (CPU_Cycles > 0) {
+        CPU_IODelayRemoved += CPU_Cycles;
+        CPU_Cycles = 0;
+    }
+    return true;
+}
 
 void priv_file_opening(const char *fullname, Bit8u drive, Bit8u flags) {
     if (!priv_found() || (flags & 3) != 0) return;
-    if (file_log() && strcasecmp(fullname, "PLAYTYPE.IFF") == 0) {
-        // (a rig's: who opens it -- the far return addresses up the frames, as paragraphs from the program's load)
-        char line[400];
-        int at = snprintf(line, sizeof(line), "Privateer: file %s opening from", fullname);
-        Bit16u bp = reg_bp;
-        const PhysPt stack = SegPhys(ss);
-        for (int i = 0; i < 14 && at < (int)sizeof(line) - 12; i++) {
-            const Bit16u ip = mem_readw(stack + (Bit16u)(bp + 2)), cs = mem_readw(stack + (Bit16u)(bp + 4));
-            at += snprintf(line + at, sizeof(line) - at, " %04X:%04X", (Bit16u)(cs - priv_load_seg()), ip);
-            const Bit16u next = mem_readw(stack + bp);
-            if (next <= bp) break;
-            bp = next;
-        }
-        wclog(1, "%s", line);
-    }
+    if (file_log() && strcasecmp(fullname, "PLAYTYPE.IFF") == 0) log_callers("opening", fullname);
     if (strcasecmp(fullname, "PLAYSCOR.IFF") == 0 && g_phase == PHASE_WRITTEN) {
         // (a launch reads the pilot's score between writing the ship and reading it; a new pilot's registration and a
         // load write the ship and read it back with nothing between: no flight follows those)
@@ -282,6 +342,7 @@ void priv_file_opening(const char *fullname, Bit8u drive, Bit8u flags) {
 // back over PLAYTYPE.IFF, the hull argument and the hull byte our own, the records 0 -- and the base has our own
 // ship, hold and credits as they were at the launch (hull byte late or the records kept: the game's error 7022).
 void priv_crew_ship_load() {
+    g_atBase = true;            // (a new pilot's, a loaded game's, a landing's: a launch may follow)
     const PhysPt sp = SegPhys(ss) + reg_sp;
     const Bit16u self = mem_readw(sp + 4);
     const Bit8u hull = mem_readb(sp + 6);
@@ -360,8 +421,12 @@ bool priv_crew_script_item(const std::string &item, double t) {
 // immediately" / "Could we disallow landing on the guest until the host is out of flight mode"): a base lands the
 // player's ship that comes within 3,500 m of it (seg106:030F), and our ship goes where the pilot's state says, a link's
 // delay ahead on its speed -- so a pilot just outside the zone could land its crew.  The crew lands when the pilot has.
+// Not for a flight in our own ship (launched before the pilot flew: put at the base to land at once) -- held there, it sat
+// inside the base while the pilot flew and died of the bump (the user, 2026-11-30: "when a player launched 2 seconds after
+// the main hero hey "crashed into" the main hero and died which caused tons of damage": the pilot was still in its
+// take-off, so the gunner's launch was its own, and its bounce back to the base was held).
 bool priv_crew_hold_landing() {
-    return g_role == 2 && g_pilotNow.known && g_pilotNow.flying && !g_pilotNow.destroyed;
+    return g_role == 2 && !g_ownFlight && g_pilotNow.known && g_pilotNow.flying && !g_pilotNow.destroyed;
 }
 
 bool priv_crew_gunner() { return g_role == 2; }
@@ -406,6 +471,9 @@ void priv_crew_pilot_presence(bool flying, const std::string &system, int system
     if (!flying) {
         p.state = false;
         p.destroyed = false;
+        p.flyingSince = -1;
+    } else if (p.flyingSince < 0) {
+        p.flyingSince = PIC_FullIndex();
     }
     p.flying = flying;
     p.system = system;
@@ -447,6 +515,7 @@ void priv_crew_pilot_state(const std::string &system, const double pos[3], const
         p.flying = true;
         p.system = system;
     }
+    if (p.flyingSince < 0) p.flyingSince = p.at;
 }
 
 namespace {
@@ -710,6 +779,7 @@ void pilot_frame(double now) {
 
 void priv_crew_frame() {
     if (!priv_in_flight()) return;
+    g_atBase = false;
     if (g_rigJumpAsked) {
         g_rigJumpAsked = false;
         PrivPlace pl[48];
@@ -840,6 +910,11 @@ void priv_crew_take_turret(int turret, Bit32s yaw, Bit32s pitch, const Bit32s m[
 }
 
 bool priv_crew_key(int kbdKey, bool pressed) {
+    if (kbdKey == KBD_esc && g_launchWaitSince >= 0 && !priv_in_flight()) {
+        // (our launch held at the pad: Esc lets it go on in our own ship -- put back at the pilot's base at once)
+        if (pressed) g_launchWaitEsc = true;
+        return true;
+    }
     if (kbdKey == KBD_b && g_role == 2 && priv_in_flight() && !g_ownFlight && !priv_tapping()) {
         // The crew's tractor beam, held (the game's own is the launcher's button, Enter, from the turret that has it --
         // Enter is the crew's power key): the pilot's game fires it on the pod we target (priv_crew_turret_report)
@@ -915,16 +990,13 @@ void priv_file_opened(const char *fullname, Bit16u entry, bool created) {
     f.created = created;
     f.read = f.written = 0;
     g_files[entry] = f;
+    if (created && file_log() && strcasecmp(fullname, "PLAYTYPE.IFF") == 0) log_callers("created", fullname);
     if (created && strcasecmp(fullname, "PLAYTYPE.IFF") == 0 && !priv_in_flight() && g_phase == PHASE_BASE) {
         // the game begins to write its ship: a launch (or a registration, or a load: PHASE_WRITTEN's read tells).  The
         // hull byte is set now: the flight's set-up reads it before it reads the ship's file (set at that read, or at
         // the score's read before it, the game's error 6482)
         g_ownFlight = true;
-        bool loading = false;
-        for (std::map<Bit16u, OpenFile>::const_iterator k = g_files.begin(); k != g_files.end(); ++k) {
-            const std::string &n = k->second.name;
-            if (n.size() > 4 && (!strcasecmp(n.c_str() + n.size() - 4, ".SAV") || !strcasecmp(n.c_str() + n.size() - 4, ".PRS"))) loading = true;
-        }
+        const bool loading = loading_now();
         if (!loading && gunner() && !g_pilot.file.empty() && g_pilot.hull >= 0 && g_pilot.hull <= 3) {
             g_own.hull = priv_r8(kHullByte);
             priv_w8(kHullByte, (Bit8u)g_pilot.hull);
@@ -972,11 +1044,7 @@ void priv_file_closed(Bit16u entry) {
     if (priv_found() && f.created && f.written && strcasecmp(f.name.c_str(), "PLAYTYPE.IFF") == 0 && !priv_in_flight()) {
         // (a load writes it too, from the saved game, and reads it back: that read finds no pilot's ship wanted --
         // told from a launch's by the saved game still being open)
-        bool loading = false;
-        for (std::map<Bit16u, OpenFile>::const_iterator k = g_files.begin(); k != g_files.end(); ++k) {
-            const std::string &n = k->second.name;
-            if (n.size() > 4 && (!strcasecmp(n.c_str() + n.size() - 4, ".SAV") || !strcasecmp(n.c_str() + n.size() - 4, ".PRS"))) loading = true;
-        }
+        const bool loading = loading_now();
         g_phase = loading ? PHASE_BASE : PHASE_WRITTEN;
     }
     g_files.erase(it);
