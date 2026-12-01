@@ -63,6 +63,8 @@ int g_powerLocal;                           // (a crew member's) the move to mak
 std::vector<std::pair<int, int> > g_powerAsked;     // (the pilot's) seat, kind: the crew's moves to make at the next frame
 int g_rigJump;
 bool g_rigJumpAsked;
+bool g_jdrvAsked;
+int g_jdrvSet = -1;
 int g_role, g_turret;                       // the room's word: 1 the pilot, 2 a gunner in that turret
 Ship g_mine;                                // (the pilot's side) our ship as the game wrote it at our last launch
 unsigned g_mineSerial;
@@ -405,6 +407,13 @@ bool priv_crew_script_item(const std::string &item, double t) {
         g_farDump[1] = n > 96 ? 96 : n;
         return true;
     }
+    if (item.compare(0, 9, "!privjdrv") == 0 && priv_found()) {
+        // !privjdrv[=<jumps>]: the player's ship's jump drive (a far object of vtable 0x239D) and its two words, at the
+        // next frame; with a number its jumps left made that (a rig's: a crew member's empty drive)
+        g_jdrvAsked = true;
+        g_jdrvSet = item.size() > 10 ? atoi(item.c_str() + 10) : -1;
+        return true;
+    }
     if (item.compare(0, 8, "!privr8=") == 0 && priv_found()) {
         // !privr8=<offset>:<count> (hex, decimal): bytes of the game's data segment
         unsigned off = 0, n = 1;
@@ -553,8 +562,13 @@ bool jump_after(const PrivPlace pl[], int n, int ours, const std::vector<int> &p
         if (pl[i].kind != 2 || pl[i].what != next) continue;
         const Bit32s at[3] = { pl[i].x, pl[i].y, pl[i].z };
         priv_ship_set(priv_player_ship(), at, NULL);
+        // (the jump is the pilot's, made already: our copy's own jumps left are no reason to stay behind -- the user,
+        // 2026-11-30: "the 2 turrets keep getting put into the jump point and j pushed but for some reason they had one
+        // less fuel than the main guy ... the turrets need to elide the fuel check")
+        const int left = priv_ship_jump_fuel_atleast(1);
         priv_tap_key(KBD_j);
-        wclog(1, "Privateer: crew: put at the jump point to system %d (sphere %d) and J pressed: after the pilot", next, pl[i].id);
+        wclog(1, "Privateer: crew: put at the jump point to system %d (sphere %d) and J pressed: after the pilot%s", next, pl[i].id,
+              left == 0 ? " (our copy's jump drive was empty: given a jump)" : "");
         return true;
     }
     return false;
@@ -799,6 +813,22 @@ void priv_crew_frame() {
         }
         wclog(1, "Privateer: a rig's jump: system %d's jump points lead to%s: %s", n ? pl[0].system : 0, all.c_str(),
               pick >= 0 ? ("put at the one to " + std::to_string(pl[pick].what) + ", J pressed").c_str() : "none");
+    }
+    if (g_jdrvAsked) {
+        g_jdrvAsked = false;
+        const Bit16u ship = priv_player_ship();
+        std::string found;
+        for (int at = 0; ship && at < 0x100; at += 2) {
+            const Bit16u off = priv_r16((Bit16u)(ship + at)), seg = priv_r16((Bit16u)(ship + at + 2));
+            if (!seg || seg < 0x1000) continue;
+            const PhysPt o = ((PhysPt)seg << 4) + off;
+            if (mem_readw(o) != 0x239D) continue;
+            if (g_jdrvSet >= 0) mem_writew(o + 0xC, (Bit16u)g_jdrvSet);
+            char one[96];
+            snprintf(one, sizeof(one), " ship+%02X -> %04X:%04X (+A %d, +C %d)", at, seg, off, (Bit16s)mem_readw(o + 0xA), (Bit16s)mem_readw(o + 0xC));
+            found += one;
+        }
+        wclog(1, "Privateer: the jump drive of our ship ds:%04X:%s", ship, found.empty() ? " none found" : found.c_str());
     }
     if (g_farDump[1]) {
         PhysPt at = g_farDump[0] & 0x7fffffff;

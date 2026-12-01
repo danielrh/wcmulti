@@ -309,6 +309,8 @@ void priv_file_opening(const char *fullname, Bit8u drive, Bit8u flags);
 // DOS's create (INT 21h AH=3Ch, src/dos/dos.cpp), the name as the caller gave it: true -- not now, the call made again
 // (a gunner's launch held at the pad until its pilot flies)
 bool priv_crew_launch_waits(const char *name);
+// The player's ship's jumps left made at least n (its jump drive, ship +0x62 +0xC): the jumps left before, -1 no drive.
+int priv_ship_jump_fuel_atleast(int n);
 void priv_file_opened(const char *fullname, Bit16u entry, bool created);
 void priv_file_read(Bit16u entry, Bit8u *data, Bit16u amount);
 void priv_file_written(Bit16u entry, const Bit8u *data, Bit16u amount);

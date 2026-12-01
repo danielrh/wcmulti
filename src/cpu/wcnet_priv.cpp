@@ -4500,6 +4500,20 @@ Bit32s priv_ship_energy(Bit32s *max) {
     return (Bit32s)mem_readd(e + 0xC);
 }
 
+// The player's ship's jump drive (measured, 2026-11-30, !privjdrv: a far object of vtable 0x239D at the ship's +0x62, made
+// from PLAYTYPE.IFF's FORM JDRV, its +0xC the jumps left -- 6 at a base, one less a jump).  At least `n` jumps left;
+// the jumps left before, -1 no drive.
+int priv_ship_jump_fuel_atleast(int n) {
+    const Bit16u ship = priv_r16(kPlayerShip);
+    const Bit16u off = ship ? priv_r16((Bit16u)(ship + 0x62)) : 0, seg = ship ? priv_r16((Bit16u)(ship + 0x64)) : 0;
+    if (!seg) return -1;
+    const PhysPt d = ((PhysPt)seg << 4) + off;
+    Bit16u vt = 0, left = 0;
+    if (mem_readw_checked(d, &vt) || vt != 0x239D || mem_readw_checked(d + 0xC, &left)) return -1;
+    if ((Bit16s)left < n) mem_writew(d + 0xC, (Bit16u)n);
+    return (Bit16s)left;
+}
+
 int priv_ship_comm_take(Bit16u ship) {
     const Bit16u ctl = ship ? priv_ship_controller(ship) : 0;
     if (!ctl) return -1;

@@ -1588,6 +1588,14 @@ ship destroyed in the pilot's game by the gunner's neutron guns (62 a hit).
   gap say flying, `flying_for_room`), the ship back within it is the flight going on (a jump when the system changed),
   and the way is cleared by the pilot's next launch.  (Measured natively, Oxford to Saxtogue and back, high resolution
   on and off: no such moment, the crew following each jump; the browser's ND to New Constantinople was not reproduced.)
+- **A crew member's jump drive (2026-11-30).**  The user: "the 2 turrets keep getting put into the jump point and j
+  pushed but for some reason they had one less fuel than the main guy ... the turrets need to elide the fuel check".
+  The player's ship's jump drive is a far object of vtable 0x239D at the ship's +0x62 (made from PLAYTYPE.IFF's FORM
+  JDRV), its +0xC the jumps left: 6 at a base, one less a jump (measured, `!privjdrv`).  A crew member's copy had its
+  own count, and a jump fewer than the pilot's left it at the jump point, J pressed every 12 s.  Now the copy is given
+  a jump when it has none before the crew's J (`priv_ship_jump_fuel_atleast`): the pilot's game, whose ship it is,
+  decided the jump.  Measured: the gunner's drive emptied with `!privjdrv=0`, the pilot's jump to Saxtogue followed
+  ("our copy's jump drive was empty: given a jump").  The gunner's own ship is its own again at the landing.
 - **Error 0404 after jumps (2026-11-30, not understood yet).**  The user, a crew's pilot jumping New Detroit <->
   New Constantinople six times (variable waits, the gunners following a little behind): "the game reports error 0404",
   then FFFE / FFFC and the program's end; 18 more jumps later without it, and none natively in 7 crew jumps and 12
@@ -1643,7 +1651,7 @@ times), the volleys 40 ms old here (the link 18-27 ms).
 **The rig:** `scripts/privtests/crew.sh` (the host loads a saved game, the guests register new pilots in Troy and
 launch after it; `PLAYERS=3 SAVE=<a Galaxy's>` for two gunners; `GUNNER_AT=30 PILOT_AT=75` the early launch).  Aids:
 `!privguns` (every gun's station and state, the turrets), `!privtail=<m>:<s>` (the last spawned ship kept straight
-behind ours: a tail turret's target), `!privjump[=<system>]`, `!privkillme`, `!privr8` / `!privw8` / `!privfar`,
+behind ours: a tail turret's target), `!privjump[=<system>]`, `!privjdrv[=<jumps>]` (the jump drive's jumps left, shown or set), `!privkillme`, `!privr8` / `!privw8` / `!privfar`,
 `PRIVFILELOG=1` (the game's files, with who opens PLAYTYPE.IFF), `PRIVCREWTYPE=<file>:<hull>` (one machine alone
 flown in a ship file).  Saved games for it were made from the user's OXFORD01.SAV by bytes (the first record's hull
 byte, the REAL form's GUNS and TRRT: a Galaxy with both turrets armed).
