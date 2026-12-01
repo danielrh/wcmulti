@@ -189,6 +189,10 @@ function noticeGameEnd(line) {
 }
 function emulatorFailed(what) {
   if (!emulatorStarted) return;
+  // (the browser refusing the pointer lock -- asked again just after the player let it go -- stops nothing: the user,
+  // 2026-11-30, "the emulator stopped: Pointer lock cannot be acquired immediately after the user has exited the lock."
+  // over a game flying on)
+  if (/pointer lock/i.test(String(what))) { log(`the pointer was not locked: ${String(what).split("\n")[0].slice(0, 120)}`); return; }
   log(`the emulator stopped: ${what}`);
   status(`The emulator stopped (${String(what).split("\n")[0].slice(0, 120)}). Reload the page to fly again; "Copy log" under the picture has the details for a report.`);
   flightOver();
