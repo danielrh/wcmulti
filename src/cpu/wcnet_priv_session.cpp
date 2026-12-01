@@ -501,12 +501,14 @@ bool start() {
     g_net = n;
     wclog(1, "Privateer: %s at %s, %d seats, callsign %s", n->mesh ? "OPEN ROOM" : n->host ? "HOST" : "GUEST", where.c_str(), n->seats, n->callsign.c_str());
     if (n->host || n->mesh) wclog(1, "Privateer: friendly fire in this room: %s%s", ff_name(n->friendlyFire), n->mesh ? " (ours until a lower seat's is heard)" : "");
+    // (the room's greeting is the log's alone: over the game it annoyed the players -- the user, 2026-11-30: "the helpful
+    // "Fly anywhere" message annoys players")
     if (n->mesh) {
         char line[96];
         snprintf(line, sizeof(line), "In %s as pilot %d of %d: fly where you like", where.c_str(), n->self + 1, n->seats);
-        notice(line);
+        tell(line);
     } else if (n->host) {
-        notice(n->crew ? "Room open: you fly, the others man your ship's turrets" : "Room open: everybody flies their own Privateer");
+        tell(n->crew ? "Room open: you fly, the others man your ship's turrets" : "Room open: everybody flies their own Privateer");
     }
     return true;
 }
