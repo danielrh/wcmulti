@@ -12,19 +12,13 @@
  *      top+57  ...                                             the optional overlay, then the cockpit
  *      top+81  (after the cockpit)                             then JEMM copies the buffer to the screen
  *
- *  With the picture on, the section runs four times a frame, each time with the view's centre and scale made a
- *  quarter's of a picture twice as large (centre 2c - the quarter's corner, scale 2s, the clip rectangle likewise),
- *  and each time the buffer is kept as that quarter of a 640x400 scene.  Then the section runs a fifth time exactly as
- *  the game runs it (its view, its state: everything the frame leaves behind is the game's own), its scene is kept, and
- *  the buffer is filled with a colour the cockpit never uses (the marker) for the cockpit to be drawn over as usual:
- *  where the buffer still holds the marker after it, the 640x400 scene shows; anywhere else the game's pixel, doubled.
- *  The buffer then gets the game's scene back under the cockpit, so the screen gets exactly the game's own frame.
+ *  The four extra passes draw just fighters, one quarter of a 640x400 view at a time. Each fighter pixel keeps
+ *  the depth key of its primitive. The last pass uses the native view and draws the whole list, expanding scenery
+ *  pixels to 2x2 blocks wherever the depth order puts them in front. This pass also keeps the native scene intact
+ *  for the game's own VGA copy. Only this pass draws and advances stars and effects.
  *
- *  What the section changes besides the picture is put back before each further pass: the star field's stars (a
- *  locked resource of 12-byte positions, moved by the camera's motion each time they are drawn) and its last camera
- *  position.  The far-off sprites (the sun, the planets) are drawn by the game at a fixed size; in the quarters they are
- *  drawn here instead, each pixel 2x2.  The draw range (DS far clip, ~9.9 km) is made longer for the quarters, so ships
- *  too small to show at 320 come in at 640 (WCARMHIRESFAR, default 16 times).
+ *  The cockpit draws over a marker. Its native pixels are doubled, with the reticle and target box drawn at 640x400.
+ *  The draw range is extended in the extra passes so distant fighters can still appear (WCARMHIRESFAR, default x16).
  *
  *  The strategy map is drawn one level out the same way: its panel four times a frame, the scroll shifted to each
  *  quarter of a view twice the size, the game's own icons at their own pixel size ("the strategy map" below).
@@ -68,35 +62,33 @@ struct Build {
     Bit16u rec;                 // DS: the near pointer to the back buffer's bitmap record
     Bit16u view;                // DS: the view every point is projected with (centre x, y words; scale x, y dwords)
     Bit16u farClip;             // DS: the draw range (dword)
-    Bit16u starSeg, starEntry, starLockA, starLockB;    // the star field's draw: its entry, its two locks' returns
-    Bit16u bgSeg, bgCall;       // the far-off sprites' draw: the shape routine's call (lcall, 5 bytes)
+    Bit16u starSeg;            // the star field
     Bit16u waitSeg[2], waitCall[2];     // the frame waits' loops: the timer's call at their heads (0: none)
     Bit16u turnSeg, turnEntry;  // the library's shape turned and scaled (x, y, shapes far, index, degrees, scale, flags)
-    Bit16u boomSeg, boomEntry;  // an explosion piece's draw (its frame counted on at +32 each time it is drawn)
-    Bit16u listSeg, listCall;   // the display list's call of each entry's draw (a test aid's)
+    Bit16u listSeg, listCall;   // the display list's call of each entry's draw
     Bit16u lineSeg, lineEntry;  // the library's line (bitmap record, x0, y0, x1, y1, colour)
     Bit16u monoSeg, monoEntry;  // its shape in one colour (bitmap record, x, y, shapes far, index, colour): the reticle
     Bit16u texSeg, texJump;     // the texture mapper's span: its jmp word ss:[D] to one of its two loops (tex_span)
     Bit16u texEntry;            // (texSeg) the textured polygon's routine (bitmap record, count, corners far, texture...)
-    Bit16u starSearch;          // (starSeg) a star's colour looked up: its distance's square against a table; its
-                                // pixel's call (bitmap record, x, y, colour) 36h on
+    Bit16u starSearch;          // (starSeg) a star's colour looked up by squared distance
     Bit16u netSeg, netWait;     // a room's wait for every player's packets: the round's end (0: none known)
+    Bit16u shipSeg, shipEntry, modelDone, shipDone; // project a ship's model, then its attached effects
 };
 const Build kBuilds[] = {
-    { "ARMADA.EXE",   0x2B4B, 0x061A, 0x621A, 0x83BA, 0x8646, 0x29CA, 0x054A, 0x07C5, 0x0D70, 0x2943, 0x0864,
-      { 0x3FD8, 0 }, { 0x0443, 0 }, 0x6493, 0x0ECC, 0x2230, 0x008A, 0x36D4, 0x003F, 0x5F32, 0x0006, 0x5F69, 0x0008,
-      0x30DD, 0x1387, 0x0EA2, 0x0B15, 0x23E6, 0x067A },
-    { "ARMADACD.EXE", 0x2B4E, 0x061A, 0x62A6, 0x843A, 0x86C6, 0x29CD, 0x054A, 0x07C5, 0x0D70, 0x2946, 0x0864,
-      { 0x3FDB, 0 }, { 0x0443, 0 }, 0x6496, 0x0ECC, 0x2233, 0x008A, 0x36D7, 0x003F, 0x5F35, 0x0006, 0x5F6C, 0x0008,
-      0x30E0, 0x1387, 0x0EA2, 0x0B15, 0x23E9, 0x067A },
-    { "PG.EXE",       0x205C, 0x0632, 0x4E78, 0x714E, 0x73DA, 0x1DDF, 0x0540, 0x07BB, 0x0D66, 0x1D57, 0x086A,
-      { 0x2C03, 0x3DA0 }, { 0x0CBE, 0x029D }, 0x6100, 0x0ECE, 0x17BE, 0x008F, 0x2FC7, 0x0049, 0x5B9F, 0x0008, 0x5BD6, 0x000A,
-      0x25A9, 0x138D, 0x0EA8, 0x0B0B, 0, 0 },
-    { "PGCD.EXE",     0x2060, 0x0632, 0x4F88, 0x725E, 0x74EA, 0x1DE3, 0x0540, 0x07BB, 0x0D66, 0x1D5B, 0x086A,
-      { 0x2C23, 0x3DBF }, { 0x0CBC, 0x02AB }, 0x6120, 0x0ECC, 0x17C2, 0x008F, 0x2FE7, 0x0047, 0x5BBF, 0x0006, 0x5BF6, 0x0008,
-      0x25AD, 0x138D, 0x0EA8, 0x0B0B, 0, 0 },
+    { "ARMADA.EXE",   0x2B4B, 0x061A, 0x621A, 0x83BA, 0x8646, 0x29CA,
+      { 0x3FD8, 0 }, { 0x0443, 0 }, 0x6493, 0x0ECC, 0x36D4, 0x003F, 0x5F32, 0x0006, 0x5F69, 0x0008,
+      0x30DD, 0x1387, 0x0EA2, 0x0B15, 0x23E6, 0x067A, 0x3900, 0x0001, 0x00D8, 0x012A },
+    { "ARMADACD.EXE", 0x2B4E, 0x061A, 0x62A6, 0x843A, 0x86C6, 0x29CD,
+      { 0x3FDB, 0 }, { 0x0443, 0 }, 0x6496, 0x0ECC, 0x36D7, 0x003F, 0x5F35, 0x0006, 0x5F6C, 0x0008,
+      0x30E0, 0x1387, 0x0EA2, 0x0B15, 0x23E9, 0x067A, 0x3903, 0x0001, 0x00D8, 0x012A },
+    { "PG.EXE",       0x205C, 0x0632, 0x4E78, 0x714E, 0x73DA, 0x1DDF,
+      { 0x2C03, 0x3DA0 }, { 0x0CBE, 0x029D }, 0x6100, 0x0ECE, 0x2FC7, 0x0049, 0x5B9F, 0x0008, 0x5BD6, 0x000A,
+      0x25A9, 0x138D, 0x0EA8, 0x0B0B, 0, 0, 0x3353, 0x000D, 0x00E4, 0x0136 },
+    { "PGCD.EXE",     0x2060, 0x0632, 0x4F88, 0x725E, 0x74EA, 0x1DE3,
+      { 0x2C23, 0x3DBF }, { 0x0CBC, 0x02AB }, 0x6120, 0x0ECC, 0x2FE7, 0x0047, 0x5BBF, 0x0006, 0x5BF6, 0x0008,
+      0x25AD, 0x138D, 0x0EA8, 0x0B0B, 0, 0, 0x3373, 0x000B, 0x00E2, 0x0134 },
 };
-enum { kCleared = 0x11, kSetup = 0x25, kDrawn = 0x57, kCockpit = 0x81 };   // from the section's top
+enum { kCleared = 0x11, kSetup = 0x25, kDrawStart = 0x51, kDrawn = 0x57, kCockpit = 0x81 };
 
 const int W = 320, H = 200, FW = 640, FH = 400;
 Bit8u kMarker = 0xFF;           // the fifth pass's clear: a colour the cockpit does not use (WCARMHIRESMARKER, a test aid)
@@ -105,17 +97,21 @@ const Build *g_b;
 Bit16u g_load;
 bool g_codeOk;
 
-int g_level = -1;               // 0 off, 1 on (the space; the cockpit and reticle the game's own); -1 unread
+int g_level = -1;               // 0 off, 1 mixed resolution, -1 unread
 bool g_never, g_used;
 int g_farTimes = 16;
 
-int g_pass = -1;                // 0..3 the quarters, 4 the marker's clear, 5 the cockpit over it; -1 none
+int g_pass = -1;                // 0..3 fighters, 4 native scene, 5 cockpit; -1 none
+int g_flightHalf = -1;          // 0 left and 1 right in split screen, -1 full width
+unsigned g_drawnHalves;
 bool g_jumped;                  // (the browser's own call for a place a hook jumped to: not a new arrival)
 bool g_set;                     // the view is a quarter's now
 PhysPt g_master;                // DS:SI+8, the view the frame was given
 Bit8u g_viewKeep[12], g_clipKeep[8];
 Bit32u g_farKeep;
-bool g_empty[4];
+Bit16u g_listCount;              // DS offset of the display list's count word
+int g_modelFirst = -1;          // first list slot a fighter's projection will append
+std::vector<Bit32u> g_fighterEntries;
 
 std::vector<Bit8u> g_fine(FW * FH), g_out(FW * FH), g_low(W * H);   // g_low: the last frame put on the screen
 std::vector<Bit8u> g_own(W * H);       // the game's own pass's scene, kept for under the cockpit
@@ -124,20 +120,6 @@ bool g_overAny;
 double g_lastCompose = -1e9;
 bool g_override;
 unsigned g_frames;
-
-struct StarDot {
-    Bit16s x, y;                // in the 640x400 picture
-    Bit8u c;
-};
-struct StarKeep {
-    PhysPt obj;
-    int pass;                   // the pass that kept it (the first to draw the field this frame)
-    int dotsPass;               // the quarter whose stars are kept as dots (-1: none yet)
-    std::vector<StarDot> dots;
-    Bit8u head[18];             // the field's count of stars (+08, its density: the frame rate's), last camera place (+0E)
-    std::vector<Bit8u> stars;   // its stars, 12 bytes each, as they were before the frame
-};
-std::vector<StarKeep> g_starKeep;
 
 // While the picture is 640x400 the emulated CPU is faster (the four quarters' work; the game holds its own frame time
 // with its own wait), and that wait is skipped ahead a little at a time instead of spun: never past the game's own
@@ -212,7 +194,7 @@ struct Bitmap {
 };
 
 Bitmap bitmap() {
-    Bitmap b;
+    Bitmap b = {};
     b.ok = false;
     const Bit16u recOff = rd16l(ds_at(g_b->rec));
     b.rec = ds_at(recOff);
@@ -225,29 +207,38 @@ Bitmap bitmap() {
     return b;
 }
 
+PhysPt far_address(Bit32u ptr) { return ((ptr >> 16) << 4) + (Bit16u)ptr; }
+
+void return_far() {
+    const PhysPt sp = SegPhys(ss) + reg_sp;
+    const Bit16u retIp = mem_readw(sp), retCs = mem_readw(sp + 2);
+    reg_sp = (Bit16u)(reg_sp + 4);
+    SegSet16(cs, retCs);
+    reg_eip = retIp;
+}
+
 bool code_here() {
     const PhysPt f = ((PhysPt)(Bit16u)(g_load + g_b->frameSeg) << 4) + g_b->top;
     if (mem_readb(f) != 0x8A || mem_readb(f + 1) != 0x85 || mem_readb(f + 4) != 0x50 || mem_readw(f + 7) != g_b->rec ||
         mem_readb(f + 9) != 0x9A || mem_readw(f + kCleared) != 0x06C7 || mem_readb(f + kSetup) != 0x9A ||
-        mem_readb(f + kDrawn) != 0x9A || mem_readb(f + kCockpit) != 0x9A || mem_readb(f + kCockpit - 1) != 0x59) {
+        mem_readb(f + kDrawStart) != 0x9A || mem_readb(f + kDrawn) != 0x9A ||
+        mem_readb(f + kCockpit) != 0x9A || mem_readb(f + kCockpit - 1) != 0x59) {
         return false;
     }
-    const PhysPt s = (PhysPt)(Bit16u)(g_load + g_b->starSeg) << 4;
-    if (mem_readd(s + g_b->starEntry) != 0x81EC8B55 || mem_readd(s + g_b->starLockA) != 0x89EA5689 ||
-        mem_readd(s + g_b->starLockB) != 0x89EA5689) {
-        return false;
-    }
-    const PhysPt bg = ((PhysPt)(Bit16u)(g_load + g_b->bgSeg) << 4) + g_b->bgCall;
-    if (mem_readb(bg) != 0x9A || mem_readw(bg + 5) != 0xC483 || mem_readb(bg + 7) != 0x0C) return false;
     // the turned-and-scaled shape: 55 8B EC 56 57 1E 81 7E 14 (the scale compared with 100h first)
     const PhysPt turn = ((PhysPt)(Bit16u)(g_load + g_b->turnSeg) << 4) + g_b->turnEntry;
     if (mem_readd(turn) != 0x56EC8B55 || mem_readw(turn + 6) != 0x7E81 || mem_readb(turn + 8) != 0x14) return false;
-    // an explosion piece's draw: 55 8B EC C4 5E 06 26 FF 47 32 (inc word es:[bx+32])
-    const PhysPt boom = ((PhysPt)(Bit16u)(g_load + g_b->boomSeg) << 4) + g_b->boomEntry;
-    if (mem_readd(boom + 3) != 0x26065EC4 || mem_readw(boom + 7) != 0x47FF || mem_readb(boom + 9) != 0x32) return false;
     // the display list's call of a draw: FF 1F (call far [bx])
     const PhysPt list = ((PhysPt)(Bit16u)(g_load + g_b->listSeg) << 4) + g_b->listCall;
-    return mem_readw(list) == 0x1FFF;
+    const PhysPt ship = (PhysPt)(Bit16u)(g_load + g_b->shipSeg) << 4;
+    if (mem_readd(list) != 0xC4831FFF || mem_readb(list + 4) != 4 ||
+        mem_readd(ship + g_b->shipEntry) != 0x83EC8B55 ||
+        mem_readd(ship + g_b->shipEntry + 4) != 0x575614EC ||
+        mem_readd(ship + g_b->modelDone - 5) != 0xC4831FFF ||
+        mem_readb(ship + g_b->modelDone - 1) != 6 ||
+        mem_readd(ship + g_b->shipDone) != 0xCBC95E5F) return false;
+    g_listCount = mem_readw(f + kCleared + 2);
+    return true;
 }
 
 // ----- the view, per quarter ---------------------------------------------------------------------------------------
@@ -304,30 +295,189 @@ bool view_quarter(int q) {
 
 // ----- the pictures ------------------------------------------------------------------------------------------------
 
-void keep_quarter(int q) {
-    const Bitmap b = bitmap();
-    if (!b.ok && !b.row[0]) return;
-    Bit8u *o = &g_fine[(q >> 1) * H * FW + (q & 1) * W];
-    for (int y = 0; y < H; y++) lin_read(b.row[y], o + y * FW, W);
-}
-
-void fill_quarter(int q, Bit8u c) {
-    Bit8u *o = &g_fine[(q >> 1) * H * FW + (q & 1) * W];
-    for (int y = 0; y < H; y++) memset(o + y * FW, c, W);
-}
-
 void marker_clear() {
     const Bitmap b = bitmap();
-    std::vector<Bit8u> line(W, kMarker);
-    for (int y = 0; y < H; y++) lin_write(b.row[y], &line[0], W);
+    const int x0 = g_flightHalf < 0 ? 0 : g_flightHalf * (W / 2);
+    const int width = g_flightHalf < 0 ? W : W / 2;
+    Bit8u line[W];
+    memset(line, kMarker, width);
+    for (int y = 0; y < H; y++) lin_write(b.row[y] + x0, line, width);
+}
+
+// The game's radix sort draws larger unsigned depth keys first. Fine pixels keep
+// their primitive's key so native scenery can cover them in the same depth order.
+const Bit32u kNoFighter = 0xffffffff;
+const Bit8u kTransparent = 0xff;
+std::vector<Bit32u> g_fighterDepth(FW * FH), g_fighterKeys;
+Bitmap g_scene;
+struct Rect {
+    int x0, y0, x1, y1;
+};
+Rect g_fighterRect;
+Rect g_nativeRect;
+Bit32u g_drawDepth;
+bool g_fighterDraw;
+enum { kNoLayer = -2, kNativeFighters = -1 };
+int g_nativeLayer = kNoLayer;
+
+// (WCARMHIRESTIME: the compositing's own host work a frame: the runs of the buffer read back, the whole picture's among
+// them, the pixels read, and the host's time in it; on the page that time is the browser's, beside the emulated CPU's)
+int g_timeOn = -1;              // (WCARMHIRESTIME given: read at the first frame)
+unsigned g_frameRuns, g_frameFull;
+unsigned long g_framePix;
+double g_frameMs;
+struct CompTimer {
+    const bool on = g_timeOn > 0;
+    std::chrono::steady_clock::time_point t0 = on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+    ~CompTimer() { if (on) g_frameMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+};
+void comp_rect(const Rect &r) {
+    if (g_timeOn <= 0 || r.x1 < r.x0 || r.y1 < r.y0) return;
+    g_frameRuns++;
+    g_framePix += (unsigned long)(r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+    if (r.x0 == g_scene.x0 && r.y0 == g_scene.y0 && r.x1 == g_scene.x1 && r.y1 == g_scene.y1) g_frameFull++;
+}
+
+void scene_clear() {
+    Bit8u line[W];
+    memset(line, kTransparent, W);
+    for (int y = g_scene.y0; y <= g_scene.y1; y++) {
+        lin_write(g_scene.row[y] + g_scene.x0, line, g_scene.x1 - g_scene.x0 + 1);
+    }
+}
+
+// Model primitives with projected vertex pointers at +0C. Other fighter draw
+// methods, including the distant sprites, can use the whole clip rectangle.
+Rect primitive_rect(PhysPt obj, PhysPt method) {
+    Rect rect = { g_scene.x0, g_scene.y0, g_scene.x1, g_scene.y1 };
+    const Bit32u prologue = mem_readd(method);
+    const Bit8u stack = mem_readb(method + 5);
+    int vertices = 0;
+    if (prologue == 0x83EC8B55 && mem_readw(method + 4) == 0x0CEC &&
+        mem_readd(method + 6) == 0x66065EC4 && mem_readd(method + 10) == 0x0C478B26) {
+        vertices = 3;            // flat triangle
+    } else if (prologue == 0x83EC8B55 && mem_readw(method + 6) == 0x5756 &&
+               mem_readd(method + 8) == 0x26065EC4 && mem_readd(method + 12) == 0x260C5FC4) {
+        if (stack == 0x42 || stack == 0x46) vertices = 3; // shaded or textured triangle
+        if (stack == 0x58 || stack == 0x5c) vertices = 4; // shaded or textured quad
+    }
+    if (!vertices) return rect;
+    int x0 = W, x1 = -1, y0 = H, y1 = -1;
+    for (int i = 0; i < vertices; i++) {
+        const PhysPt point = far_address(mem_readd(obj + 0x0c + 4 * i));
+        const int x = (Bit16s)mem_readw(point), y = (Bit16s)mem_readw(point + 2);
+        x0 = std::min(x0, x);
+        x1 = std::max(x1, x);
+        y0 = std::min(y0, y);
+        y1 = std::max(y1, y);
+    }
+    // Allow for the edge filler rounding the polygon's fixed-point intersections.
+    return { std::max(rect.x0, x0 - 2), std::max(rect.y0, y0 - 2),
+             std::min(rect.x1, x1 + 2), std::min(rect.y1, y1 + 2) };
+}
+
+void fighter_drawn() {
+    if (!g_fighterDraw) return;
+    CompTimer timer;
+    g_fighterDraw = false;
+    const Rect &r = g_fighterRect;
+    comp_rect(r);
+    const int width = r.x1 - r.x0 + 1;
+    if (width <= 0) return;
+    Bit8u line[W], clear[W];
+    memset(clear, kTransparent, width);
+    const int base = (g_pass >> 1) * H * FW + (g_pass & 1) * W;
+    bool any = false;
+    for (int y = r.y0; y <= r.y1; y++) {
+        lin_read(g_scene.row[y] + r.x0, line, width);
+        const int offset = base + y * FW + r.x0;
+        bool rowDrawn = false;
+        for (int x = 0; x < width; x++) {
+            if (line[x] == kTransparent) continue;
+            g_fine[offset + x] = line[x];
+            g_fighterDepth[offset + x] = g_drawDepth;
+            rowDrawn = true;
+        }
+        if (rowDrawn) {
+            lin_write(g_scene.row[y] + r.x0, clear, width);
+            any = true;
+        }
+    }
+    if (any) g_fighterKeys.push_back(g_drawDepth);
+}
+
+void expand_native_pixel(int x, int y, Bit8u colour, Bit32u depth) {
+    const int i = 2 * (y * FW + x);
+    for (int offset : { 0, 1, FW, FW + 1 }) {
+        if (g_fighterDepth[i + offset] >= depth) g_fine[i + offset] = colour;
+    }
+}
+
+void native_layer_drawn() {
+    if (g_nativeLayer == kNoLayer) return;
+    CompTimer timer;
+    comp_rect(g_nativeRect);
+    const bool nativeFighters = g_nativeLayer == kNativeFighters;
+    const Bit32u depth = nativeFighters || g_nativeLayer == (int)g_fighterKeys.size()
+            ? kNoFighter : g_fighterKeys[g_nativeLayer];
+    const Rect &r = g_nativeRect;
+    const int width = r.x1 - r.x0 + 1;
+    if (width <= 0) return;
+    Bit8u line[W], clear[W];
+    memset(clear, kTransparent, width);
+    for (int y = r.y0; y <= r.y1; y++) {
+        lin_read(g_scene.row[y] + r.x0, line, width);
+        for (int x = 0; x < width; x++) {
+            const Bit8u colour = line[x];
+            if (colour == kTransparent) continue;
+            const int column = r.x0 + x;
+            g_own[y * W + column] = colour;
+            if (!nativeFighters) expand_native_pixel(column, y, colour, depth);
+        }
+        lin_write(g_scene.row[y] + r.x0, clear, width);
+    }
+}
+
+void scene_start() {
+    if (g_pass < 4 && g_fighterEntries.empty()) return;
+    CompTimer timer;
+    g_scene = bitmap();
+    std::sort(g_fighterEntries.begin(), g_fighterEntries.end());
+    if (g_pass < 4) {
+        scene_clear();
+        return;
+    }
+    if (g_fighterKeys.empty()) return;
+    std::sort(g_fighterKeys.begin(), g_fighterKeys.end());
+    g_fighterKeys.erase(std::unique(g_fighterKeys.begin(), g_fighterKeys.end()), g_fighterKeys.end());
+    for (int y = 0; y < H; y++) {
+        Bit8u *row = &g_own[y * W];
+        lin_read(g_scene.row[y], row, W);
+        for (int x = 0; x < W; x++) expand_native_pixel(x, y, row[x], kNoFighter);
+    }
+    scene_clear();
+}
+
+void scene_drawn() {
+    if (!g_fighterKeys.empty()) {
+        native_layer_drawn();
+        return;
+    }
+    CompTimer timer;
+    for (int y = 0; y < H; y++) {
+        Bit8u *row = &g_own[y * W];
+        lin_read(g_scene.row[y], row, W);
+        for (int x = 0; x < W; x++) expand_native_pixel(x, y, row[x], kNoFighter);
+    }
 }
 
 // After the cockpit: the 640x400 shown, and the game's own buffer as the game made it (its scene under the cockpit)
 void compose() {
     const Bitmap b = bitmap();
-    std::vector<Bit8u> line(W);
+    const bool keepOtherHalf = g_flightHalf >= 0 && (g_drawnHalves & (1u << (1 - g_flightHalf)));
+    Bit8u line[W];
     for (int y = 0; y < H; y++) {
-        lin_read(b.row[y], &line[0], W);
+        lin_read(b.row[y], line, W);
         Bit8u *own = &g_low[y * W];
         memcpy(own, &g_own[y * W], W);
         Bit8u *o0 = &g_out[2 * y * FW], *o1 = o0 + FW;
@@ -335,7 +485,10 @@ void compose() {
         bool back = false;
         for (int x = 0; x < W; x++) {
             const Bit8u l = line[x];
-            if (l == kMarker) {
+            const bool active = g_flightHalf < 0 || x / (W / 2) == g_flightHalf;
+            if (!active && keepOtherHalf) {
+                own[x] = l;
+            } else if (active && l == kMarker) {
                 o0[2 * x] = f0[2 * x]; o0[2 * x + 1] = f0[2 * x + 1];
                 o1[2 * x] = f1[2 * x]; o1[2 * x + 1] = f1[2 * x + 1];
                 back = true;            // (own[x] is the game's scene there)
@@ -346,6 +499,7 @@ void compose() {
         }
         if (back) lin_write(b.row[y], own, W);
     }
+    if (g_flightHalf >= 0) g_drawnHalves |= 1u << g_flightHalf;
     if (g_overAny) {
         int n = 0;
         for (int i = 0; i < FW * FH; i++) if (g_overSet[i]) { g_out[i] = g_over[i]; n++; }
@@ -377,34 +531,10 @@ void compose() {
     if (++g_frames == 1) wclog(1, "Armada: the first frame at 640x400 (far clip %u, x%d for the quarters)", (unsigned)g_farKeep, g_farTimes);
 }
 
-// ----- the star field: the same stars for every quarter ------------------------------------------------------------
-
-StarKeep *star_keep(PhysPt obj, bool make) {
-    for (size_t i = 0; i < g_starKeep.size(); i++) if (g_starKeep[i].obj == obj) return &g_starKeep[i];
-    if (!make || g_starKeep.size() >= 8) return NULL;
-    g_starKeep.push_back(StarKeep());
-    g_starKeep.back().obj = obj;
-    return &g_starKeep.back();
-}
-
-// The stars in the quarters (the user, 2026-11-24: "stars can also be drawn as 1x1 rather than 2x2 so it shouldn't
-// increase the amount of work as before--just change the number of pixels drawn"): the field is drawn by the game in
-// the first quarter that draws it, its view the 640x400 one less that quarter's corner, so each star's pixel call
-// (bitmap record, x, y, colour) has its 640x400 place; those are kept, and in the other quarters the field's draw is
-// stepped over and the kept stars put in that quarter's pixels where the field's draw would have put them (in the
-// display list's order: whatever is drawn later still covers them).  The game's own pass draws the field as always.
-// A star's colour is its distance's square looked up in a table, a word at a time (star_search, done here as it does
-// it, in every pass).
 int g_starOk = -1;              // -1: not looked at yet
 Bit16u g_starTable;             // DS: the colours' table (dwords, the distances' squares, falling)
-int g_dotsKeep = -1;            // the field whose stars this quarter keeps (g_starKeep's index)
-unsigned long g_starSearches, g_starDots;
-void star_dots(const StarKeep &k);
-void return_far();
-
-int g_starMode = -1;            // WCARMHIRESSTARS=0: the game's own stars in every quarter; =check: the game's search,
-                                // each compared with ours (test aids)
-unsigned long g_starChecked, g_starWrong;
+int g_starMode = -1;            // WCARMHIRESSTARS=0: original colour search, =check: compare each result
+unsigned long g_starSearches, g_starChecked, g_starWrong;
 int g_starExpect = -1;
 
 int star_code_ok() {
@@ -429,8 +559,7 @@ int star_code_ok() {
     if (ok && mem_readw(a + 0x34) != g_b->rec) ok = false;
     g_starTable = mem_readw(a + 0x13);
     g_starOk = ok ? 1 : 0;
-    wclog(1, "Armada: the stars %s", ok ? "are drawn once in the quarters, their colours looked up here" :
-          "are not as known: the game's own in every quarter");
+    wclog(1, "Armada: the stars %s", ok ? "use the host colour lookup" : "use the game's colour lookup");
     return g_starOk;
 }
 
@@ -465,156 +594,6 @@ void star_searched() {
     g_starChecked++;
     if (got != (Bit16u)g_starExpect && g_starWrong++ < 5) wclog(1, "Armada: a star's colour %u, ours %d", got, g_starExpect);
     g_starExpect = -1;
-}
-
-// At the star's pixel call (the quarter keeping the field's stars): its 640x400 place and colour kept
-void star_pixel() {
-    if (g_dotsKeep < 0 || g_dotsKeep >= (int)g_starKeep.size() || g_starKeep[g_dotsKeep].dotsPass != g_pass) return;
-    const PhysPt sp = SegPhys(ss) + reg_sp;
-    StarDot d;
-    d.x = (Bit16s)((Bit16s)mem_readw(sp + 2) + (g_pass & 1) * W);
-    d.y = (Bit16s)((Bit16s)mem_readw(sp + 4) + (g_pass >> 1) * H);
-    d.c = mem_readb(sp + 6);
-    if (g_starKeep[g_dotsKeep].dots.size() < 8192) g_starKeep[g_dotsKeep].dots.push_back(d);
-}
-
-// The kept stars in this quarter's pixels, within its clip rectangle (as the pixel routine puts them)
-void star_dots(const StarKeep &k) {
-    const Bitmap b = bitmap();
-    if (!b.ok) return;
-    const int qx = (g_pass & 1) * W, qy = (g_pass >> 1) * H;
-    for (size_t i = 0; i < k.dots.size(); i++) {
-        const int x = k.dots[i].x - qx, y = k.dots[i].y - qy;
-        if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) continue;
-        lin_write(b.row[y] + x, &k.dots[i].c, 1);
-        g_starDots++;
-    }
-}
-
-void star_entry() {
-    // (a far call: [sp] the return, [sp+4] the field's offset, [sp+6] its segment)
-    const PhysPt sp = SegPhys(ss) + reg_sp;
-    const PhysPt obj = ((PhysPt)mem_readw(sp + 6) << 4) + mem_readw(sp + 4);
-    StarKeep *k = star_keep(obj, false);
-    if (!k) {
-        k = star_keep(obj, true);
-        if (!k) return;
-        k->pass = g_pass;
-        k->dotsPass = -1;
-        k->dots.clear();
-        k->stars.clear();
-        for (int i = 0; i < 18; i++) k->head[i] = mem_readb(obj + 8 + i);
-    } else {
-        for (int i = 0; i < 18; i++) mem_writeb(obj + 8 + i, k->head[i]);
-    }
-    if (g_pass < 0 || g_pass > 3 || g_hostOff || star_code_ok() != 1) return;
-    if (k->dotsPass >= 0 && k->dotsPass != g_pass) {
-        star_dots(*k);          // (the first quarter's stars, as 1x1 dots: the field's own draw stepped over)
-        return_far();
-        return;
-    }
-    k->dotsPass = g_pass;
-    k->dots.clear();
-    g_dotsKeep = (int)(k - &g_starKeep[0]);
-}
-void star_locked() {
-    // the stars' resource locked: DX:AX; the field at [bp+6], its count of stars at +8
-    const PhysPt fp = SegPhys(ss) + (Bit16u)(reg_bp + 6);
-    const PhysPt obj = ((PhysPt)mem_readw(fp + 2) << 4) + mem_readw(fp);
-    const PhysPt stars = ((PhysPt)reg_dx << 4) + reg_ax;
-    const Bitu n = (Bitu)(mem_readw(obj + 8) & 0x0FFF) * 12;
-    StarKeep *k = star_keep(obj, false);
-    if (!k) return;
-    if (k->pass == g_pass) {
-        k->stars.resize(n);
-        if (n) lin_read(stars, &k->stars[0], n);
-    } else if (k->stars.size() == n && n) {
-        lin_write(stars, &k->stars[0], n);
-    }
-}
-
-// ----- the far-off sprites at twice the size ------------------------------------------------------------------------
-
-// The shape routine's call (bitmap record, x, y, shape file far, index): drawn here, each pixel 2x2 about the same
-// point, and the call stepped over (its arguments are the caller's to pop)
-void bg_sprite() {
-    const PhysPt sp = SegPhys(ss) + reg_sp;
-    const PhysPt rec = ds_at(mem_readw(sp));
-    const int X = (Bit16s)mem_readw(sp + 2), Y = (Bit16s)mem_readw(sp + 4);
-    const PhysPt file = ((PhysPt)mem_readw(sp + 8) << 4) + mem_readw(sp + 6);
-    const int index = (Bit16s)mem_readw(sp + 10);
-    reg_eip = g_b->bgCall + 5;
-    if (index < 0 || index > 4095) return;
-    const Bit32u table = mem_readd(file + 4) & 0xFFFFFF;
-    if ((Bit32u)(4 * (index + 1)) >= table) return;
-    PhysPt p = file + (mem_readd(file + 4 + 4 * index) & 0xFFFFF) + 8;
-    const Bit16u seg = mem_readw(rec), rows = mem_readw(rec + 2);
-    const int x0 = (Bit16s)mem_readw(rec + 4), y0 = (Bit16s)mem_readw(rec + 6);
-    const int x1 = (Bit16s)mem_readw(rec + 8), y1 = (Bit16s)mem_readw(rec + 10);
-    PhysPt rowAt[H];
-    for (int y = 0; y < H; y++) rowAt[y] = ((PhysPt)seg << 4) + mem_readw(ds_at((Bit16u)(rows + 2 * y)));
-    Bit8u px[2];
-    for (int runs = 0; runs < 4096; runs++) {
-        const Bit16u head = mem_readw(p);
-        if (!head) break;
-        int rx = (Bit16s)mem_readw(p + 2);
-        const int ry = (Bit16s)mem_readw(p + 4);
-        p += 6;
-        int n = head >> 1;
-        const int fy = Y + 2 * ry;
-        auto put = [&](int x, Bit8u c) {
-            const int fx = X + 2 * x;
-            px[0] = px[1] = c;
-            for (int dy = 0; dy < 2; dy++) {
-                const int yy = fy + dy;
-                if (yy < y0 || yy > y1) continue;
-                const int a = fx < x0 ? x0 : fx, e = fx + 1 > x1 ? x1 : fx + 1;
-                if (a <= e) lin_write(rowAt[yy] + a, px, (Bitu)(e - a + 1));
-            }
-        };
-        if (!(head & 1)) {
-            for (; n > 0; n--, rx++, p++) put(rx, mem_readb(p));
-            continue;
-        }
-        while (n > 0) {
-            const Bit8u sub = mem_readb(p++);
-            int run = sub >> 1;
-            if (!run) return;
-            n -= run;
-            if (sub & 1) {
-                const Bit8u c = mem_readb(p++);
-                for (; run; run--, rx++) put(rx, c);
-            } else {
-                for (; run; run--, rx++, p++) put(rx, mem_readb(p));
-            }
-        }
-    }
-}
-
-// ----- what a draw changes in its own object: as before the frame for every pass ------------------------------------
-
-struct Keep { PhysPt at; int n; Bit8u bytes[8]; };
-std::vector<Keep> g_keep;       // this frame's (cleared at its first pass)
-
-void keep_or_restore(PhysPt at, int n) {
-    for (size_t i = 0; i < g_keep.size(); i++) {
-        if (g_keep[i].at == at && g_keep[i].n == n) {
-            for (int k = 0; k < n; k++) mem_writeb(at + k, g_keep[i].bytes[k]);
-            return;
-        }
-    }
-    if (g_keep.size() >= 1024) return;
-    Keep k;
-    k.at = at;
-    k.n = n;
-    for (int i = 0; i < n; i++) k.bytes[i] = mem_readb(at + i);
-    g_keep.push_back(k);
-}
-
-// An explosion piece's draw counts its frame on (+32) each time it is drawn: the same frame for every pass
-void boom_entry() {
-    const PhysPt sp = SegPhys(ss) + reg_sp;
-    keep_or_restore(((PhysPt)mem_readw(sp + 6) << 4) + mem_readw(sp + 4) + 0x32, 2);
 }
 
 // ----- the texture mapper's span, done here (the same pixels; the host's work instead of the emulated CPU's) --------
@@ -1690,27 +1669,11 @@ void poly_check_done() {
     if (!why.empty() && g_polyWrong++ < 8) wclog(1, "Armada: a polygon differs from the game's:%s", why.c_str());
 }
 
-// The game's own pass while the picture is 640x400: its scene is never seen (the 640x400 one is shown, and the cockpit
-// is drawn over the marker), so a textured polygon is stepped over there, the routine's whole work (the user,
-// 2026-11-24: "skipping pixel draw would be good").  It changes nothing but the picture and its own scratch (callers
-// ignore its AX).  The stars, the explosions and the rest still draw in that pass: they move their own objects.
-// WCARMHIRESOWN=draw: drawn (a test aid)
-int g_ownSkip = -1;
-unsigned long g_ownSkipped;
+// The textured polygon's routine at its entry: done here (poly_entry) in every pass of the picture, the fighters'
+// quarters and the native scene alike.  The native pass must draw: its pixels are the carriers, the scenery and the
+// game's own frame under the cockpit.
 void tex_entry() {
-    if (g_ownSkip < 0) {
-        const char *env = getenv("WCARMHIRESOWN");
-        g_ownSkip = !(env && !strcmp(env, "draw"));
-    }
-    if (g_pass >= 0 && g_pass <= 3) {
-        poly_entry();
-        return;
-    }
-    if (!g_ownSkip || g_hostOff || g_pass != 4 || g_texOk != 1) return;
-    const PhysPt e = SegPhys(cs) + reg_ip;
-    if (mem_readd(e) != 0x000068C8 || mem_readd(e + 4) != 0xFC57561E) return;     // enter 68h, 0; push ds si di; cld
-    g_ownSkipped++;
-    return_far();
+    if (g_pass >= 0 && g_pass <= 4) poly_entry();
 }
 
 // (check: the game's loop has run: each pixel as ours, and its count)
@@ -1817,30 +1780,87 @@ void turn_draw(PhysPt rec, int x, int y, PhysPt file, int index, int degrees, in
 // At the routine's entry in a quarter: drawn here, and returned from as its retf (the caller pops the arguments)
 void turn_entry() {
     const PhysPt sp = SegPhys(ss) + reg_sp;
-    const Bit16u retIp = mem_readw(sp), retCs = mem_readw(sp + 2);
     const PhysPt a = sp + 4;
     const PhysPt rec = ds_at(mem_readw(a));
     const int x = (Bit16s)mem_readw(a + 2), y = (Bit16s)mem_readw(a + 4);
     const PhysPt file = ((PhysPt)mem_readw(a + 8) << 4) + mem_readw(a + 6);
     turn_draw(rec, x, y, file, (Bit16s)mem_readw(a + 10), (Bit16s)mem_readw(a + 12), (Bit16s)mem_readw(a + 14),
               mem_readw(a + 16));
-    reg_sp = (Bit16u)(reg_sp + 4);
-    SegSet16(cs, retCs);
-    reg_eip = retIp;
+    return_far();
 }
 
-// WCARMHIRESDRAWS=1 (a test aid): each kind of draw the display list calls, logged once (what each changes in its own
-// object is to be looked at: tools objwrites.py)
+bool draw_logging() {
+    static const bool on = getenv("WCARMHIRESDRAWS") != NULL;
+    return on;
+}
+
+void ship_entry() {
+    if (g_pass == 4 && g_fighterKeys.empty() && !draw_logging()) return;
+    const PhysPt sp = SegPhys(ss) + reg_sp;
+    const Bit16u owner = mem_readw(sp + 4);
+    const Bit8u kind = mem_readb(ds_at(owner + 7));
+    g_modelFirst = kind == 2 ? (int)mem_readw(ds_at(g_listCount)) : -1;
+    if (draw_logging()) {
+        static std::set<unsigned> seen;
+        if (seen.insert((owner << 8) | kind).second) {
+            wclog(1, "Armada model: kind %u, owner %04X, %s", kind, owner, kind == 2 ? "fighter" : "native resolution");
+        }
+    }
+    if (g_modelFirst < 0 && g_pass < 4) return_far();
+}
+
+void model_done() {
+    if (g_modelFirst < 0) return;
+    const PhysPt count = ds_at(g_listCount);
+    const int end = mem_readw(count);
+    const PhysPt entries = far_address(mem_readd(count + 2));
+    for (int i = g_modelFirst; i < end; i++) {
+        g_fighterEntries.push_back(mem_readd(entries + 4 * i));
+    }
+    g_modelFirst = -1;
+    if (g_pass < 4) reg_eip = g_b->shipDone;
+}
+
+// At call far [bx]. The argument on the stack is the display-list primitive.
 void list_call() {
-    static int on = -1;
+    if (g_pass < 4) fighter_drawn();
+    if (g_pass == 4 && g_fighterKeys.empty() && !draw_logging()) return;
+    const Bit32u ptr = mem_readd(SegPhys(ss) + reg_sp);
+    const bool fighter = std::binary_search(g_fighterEntries.begin(), g_fighterEntries.end(), ptr);
+    if (g_pass < 4 && !fighter) {
+        reg_eip += 2;
+        return;
+    }
+
+    const PhysPt obj = far_address(ptr);
+    const PhysPt table = ds_at(reg_bx);
+    const Bit32u method = mem_readd(table);
+    const Bit32u depth = mem_readd(obj + 2);
+    if (g_pass < 4) {
+        g_fighterDraw = true;
+        g_fighterRect = primitive_rect(obj, far_address(method));
+        g_drawDepth = depth;
+    } else if (!g_fighterKeys.empty()) {
+        const int layer = fighter ? kNativeFighters
+                : (int)(std::lower_bound(g_fighterKeys.begin(), g_fighterKeys.end(), depth) - g_fighterKeys.begin());
+        const Rect rect = primitive_rect(obj, far_address(method));
+        if (g_nativeLayer != layer) {
+            native_layer_drawn();
+            g_nativeLayer = layer;
+            g_nativeRect = rect;
+        } else {
+            g_nativeRect.x0 = std::min(g_nativeRect.x0, rect.x0);
+            g_nativeRect.y0 = std::min(g_nativeRect.y0, rect.y0);
+            g_nativeRect.x1 = std::max(g_nativeRect.x1, rect.x1);
+            g_nativeRect.y1 = std::max(g_nativeRect.y1, rect.y1);
+        }
+    }
+
+    if (!draw_logging()) return;
     static std::set<Bit32u> seen;
-    if (on < 0) on = getenv("WCARMHIRESDRAWS") != NULL;
-    if (!on) return;
-    // (at the call far [bx]: BX the object's table in DS, its first entry the draw's far address)
-    const PhysPt target = ds_at(reg_bx);
-    const Bit16u off = mem_readw(target), seg = mem_readw(target + 2);
-    const Bit32u key = ((Bit32u)(Bit16u)(seg - g_load) << 16) | off;
-    if (seen.insert(key).second) wclog(1, "Armada draws: a new kind, %04X:%04X (from the load segment)", key >> 16, key & 0xFFFF);
+    const Bit32u key = ((Bit32u)(Bit16u)((method >> 16) - g_load) << 16) | (Bit16u)method;
+    if (seen.insert(key).second) wclog(1, "Armada draws: a new kind, %04X:%04X (%s)", key >> 16, key & 0xFFFF,
+                                      fighter ? "fighter" : "native resolution");
 }
 
 // ----- the cockpit's stage: the lines on the space (the target's brackets) at the fine pixels -------------------------
@@ -1857,14 +1877,6 @@ armart::Target over_target(PhysPt rec) {
     t.x0 = (Bit16s)mem_readw(rec + 4); t.y0 = (Bit16s)mem_readw(rec + 6);
     t.x1 = (Bit16s)mem_readw(rec + 8); t.y1 = (Bit16s)mem_readw(rec + 10);
     return t;
-}
-
-void return_far() {
-    const PhysPt sp = SegPhys(ss) + reg_sp;
-    const Bit16u retIp = mem_readw(sp), retCs = mem_readw(sp + 2);
-    reg_sp = (Bit16u)(reg_sp + 4);
-    SegSet16(cs, retCs);
-    reg_eip = retIp;
 }
 
 Bit8u pixel_of(PhysPt rec, int x, int y) {
@@ -2108,9 +2120,10 @@ inline double real_ms() {
 }
 unsigned g_abN[2];
 unsigned g_nTime;
+unsigned long g_compRuns, g_compFull, g_compPix, g_compRunsMost, g_compPixMost;
+double g_compMs, g_compMsMost;
 long g_wallSec = -1;            // (the frames in each wall-clock second, and the fewest in one this window: the user's
 unsigned g_wallCount, g_wallFewest = ~0u;     // measure, "the minimum framerate over 30 seconds of gameplay")
-int g_timeOn = -1;
 double g_timeEvery = 5000;
 
 void time_frame_top() {
@@ -2143,6 +2156,13 @@ void time_frame_top() {
         g_sumFrame += period;
         g_sumWork += work;
         g_nTime++;
+        g_compRuns += g_frameRuns;
+        g_compFull += g_frameFull;
+        g_compPix += g_framePix;
+        g_compMs += g_frameMs;
+        if (g_frameRuns > g_compRunsMost) g_compRunsMost = g_frameRuns;
+        if (g_framePix > g_compPixMost) g_compPixMost = g_framePix;
+        if (g_frameMs > g_compMsMost) g_compMsMost = g_frameMs;
         if (period > g_maxFrame) g_maxFrame = period;
         if (work > g_maxWork) g_maxWork = work;
         const int ab = ((long)(g_tLast / 2000) & 1) ? 0 : 1;
@@ -2151,6 +2171,9 @@ void time_frame_top() {
         if (work > g_abMax[ab]) g_abMax[ab] = work;
     }
     g_skipMs = 0;
+    g_frameRuns = g_frameFull = 0;
+    g_framePix = 0;
+    g_frameMs = 0;
     g_tLast = now;
     g_tTop = now;
     if (now >= g_tNext && g_nTime) {
@@ -2167,16 +2190,15 @@ void time_frame_top() {
             g_abWork[0] = g_abWork[1] = g_abMax[0] = g_abMax[1] = 0;
             g_abN[0] = g_abN[1] = 0;
         }
-        if (g_starSearches || g_starDots) {
-            wclog(1, "Armada time: star colours looked up here %lu, stars put in the quarters %lu (checked %lu, %lu differ)",
-                  g_starSearches, g_starDots, g_starChecked, g_starWrong);
-            g_starSearches = g_starDots = 0;
+        if (g_starSearches || g_starChecked) {
+            wclog(1, "Armada time: star colours looked up here %lu (checked %lu, %lu differ)",
+                  g_starSearches, g_starChecked, g_starWrong);
+            g_starSearches = g_starChecked = g_starWrong = 0;
         }
         if (g_texSpans || g_texFalls) {
-            wclog(1, "Armada time: texture spans done here %lu, %lu pixels (%lu left to the game; checked %lu, %lu differ); "
-                  "%lu polygons not drawn in the game's own pass", g_texSpans, g_texPixels, g_texFalls, g_texChecked,
-                  g_texWrong, g_ownSkipped);
-            g_texSpans = g_texPixels = g_texFalls = g_ownSkipped = 0;
+            wclog(1, "Armada time: texture spans done here %lu, %lu pixels (%lu left to the game; checked %lu, %lu differ)",
+                  g_texSpans, g_texPixels, g_texFalls, g_texChecked, g_texWrong);
+            g_texSpans = g_texPixels = g_texFalls = 0;
         }
         if (g_polyDone || g_polyGame || g_polyLeft || g_polyChecked) {
             wclog(1, "Armada time: textured polygons done here %lu, %lu pixels (the game's %lu, left to it on the way %lu; checked %lu, "
@@ -2186,6 +2208,13 @@ void time_frame_top() {
             g_polyDone = g_polyGame = g_polyLeft = g_polyPixels = 0;
             for (int k = 0; k < 8; k++) g_polyWhy[k] = 0;
         }
+        if (g_compRuns || g_compMs > 0) {
+            wclog(1, "Armada time: compositing a frame: %.1f runs read back (most %lu; %.1f of them the whole picture), %.0f "
+                  "pixels (most %lu), host %.2f ms (most %.2f)", (double)g_compRuns / g_nTime, g_compRunsMost,
+                  (double)g_compFull / g_nTime, (double)g_compPix / g_nTime, g_compPixMost, g_compMs / g_nTime, g_compMsMost);
+        }
+        g_compRuns = g_compFull = g_compPix = g_compRunsMost = g_compPixMost = 0;
+        g_compMs = g_compMsMost = 0;
         g_sumPass = g_sumFrame = g_sumWork = g_maxPass = g_maxFrame = g_maxWork = 0;
         g_nTime = 0;
         g_tNext = now + g_timeEvery;
@@ -2226,10 +2255,18 @@ void at_top() {
         if (getenv("WCARMHIRESDEBUG")) wclog(1, "Armada top: the bitmap's clip %d,%d-%d,%d: the game's own", b.x0, b.y0, b.x1, b.y1);
         return;
     }
+    g_flightHalf = b.x1 < W / 2 ? 0 : b.x0 >= W / 2 ? 1 : -1;
+    if (g_flightHalf >= 0) {
+        // Quarter projection uses the whole scratch bitmap. Save the frame shared by both pilots.
+        for (int y = 0; y < H; y++) lin_read(b.row[y], &g_own[y * W], W);
+    } else {
+        g_drawnHalves = 0;
+    }
     g_pass = 0;
-    g_starKeep.clear();
-    g_dotsKeep = -1;
-    g_keep.clear();
+    std::fill(g_fighterDepth.begin(), g_fighterDepth.end(), kNoFighter);
+    g_fighterKeys.clear();
+    g_nativeLayer = kNoLayer;
+    g_fighterDraw = false;
     if (g_side == 1) {
         g_side = 2;
         side_snap(g_sideP);
@@ -2238,6 +2275,10 @@ void at_top() {
 
 void next_pass() {
     view_back();
+    if (g_pass == 3 && g_flightHalf >= 0) {
+        const Bitmap b = bitmap();
+        for (int y = 0; y < H; y++) lin_write(b.row[y], &g_own[y * W], W);
+    }
     if (g_side == 2 && g_pass <= 2) {
         side_snap(g_sideA[g_pass]);
         if (g_pass == 2) {
@@ -2258,16 +2299,19 @@ bool frame_hook(Bit16u ip) {
         return true;
     case kCleared:
         g_jumped = false;
+        g_fighterEntries.clear();
+        g_modelFirst = -1;
         return true;
     case kSetup:
         if (g_pass >= 0 && g_pass <= 3) {
-            g_empty[g_pass] = !view_quarter(g_pass);
-            if (g_empty[g_pass]) {
-                fill_quarter(g_pass, 0);
+            if (!view_quarter(g_pass)) {
                 reg_sp += 2;            // (the view's push, which the setup call's pop would have taken)
                 next_pass();
             }
         }
+        return true;
+    case kDrawStart:
+        if (g_pass >= 0 && g_pass <= 4) scene_start();
         return true;
     case kDrawn:
         if (g_jumped) {
@@ -2275,12 +2319,10 @@ bool frame_hook(Bit16u ip) {
             return true;
         }
         if (g_pass >= 0 && g_pass <= 3) {
-            keep_quarter(g_pass);
+            fighter_drawn();
             next_pass();
         } else if (g_pass == 4) {
-            // the game's own pass, as it always runs: its scene kept, and the cockpit drawn over the marker
-            const Bitmap b = bitmap();
-            for (int y = 0; y < H; y++) lin_read(b.row[y], &g_own[y * W], W);
+            scene_drawn();
             marker_clear();
             if (g_overAny) {
                 std::fill(g_overSet.begin(), g_overSet.end(), 0);
@@ -2351,6 +2393,7 @@ bool g_mapModeWas;              // (the map's mode as the override was last set:
 
 void set_override(bool on, bool map) {
     if (on == g_override && map == g_mapModeWas) return;
+    if (!on || map) g_drawnHalves = 0;
     const bool was = g_override;
     g_override = on;
     g_mapModeWas = map;
@@ -3240,6 +3283,8 @@ void arm_hires_loaded(const char *exe, Bit16u loadSeg) {
     boost(false);
     g_b = NULL;
     g_pass = -1;
+    g_flightHalf = -1;
+    g_drawnHalves = 0;
     g_set = false;
     if (!exe) return;
     for (size_t i = 0; i < sizeof(kBuilds) / sizeof(kBuilds[0]); i++) {
@@ -3281,23 +3326,19 @@ void arm_hires_watch(void (*watch)(Bit16u ip)) {
     // (the arrows on the map, the wheel's knowing the map is up, and + and - in Move Resources: high resolution or not)
     if (g_m && g_mapCodeOk) watch(g_m->frame);
     if (!g_b || !g_used) return;
-    for (int o : { 0, (int)kCleared, (int)kSetup, (int)kDrawn, (int)kCockpit }) watch((Bit16u)(g_b->top + o));
-    watch(g_b->starEntry);
-    watch(g_b->starLockA);
-    watch(g_b->starLockB);
-    watch(g_b->bgCall);
+    for (int o : { 0, (int)kCleared, (int)kSetup, (int)kDrawStart, (int)kDrawn, (int)kCockpit }) watch((Bit16u)(g_b->top + o));
     for (int i = 0; i < 2; i++) if (g_b->waitCall[i]) watch(g_b->waitCall[i]);
     watch(g_b->turnEntry);
     watch(g_b->texJump);
-    watch(g_b->texEntry);
     watch(g_b->starSearch);
-    watch((Bit16u)(g_b->starSearch + 0x36));
     if (getenv("WCARMHIRESSTARS") && !strcmp(getenv("WCARMHIRESSTARS"), "check")) watch((Bit16u)(g_b->starSearch + 0x26));
     if (g_b->netWait) watch(g_b->netWait);
     if (getenv("WCARMHIRESTEX") && !strcmp(getenv("WCARMHIRESTEX"), "check")) watch((Bit16u)(g_b->texJump + kTexDone));
     if (getenv("WCARMHIRESPOLY") && !strcmp(getenv("WCARMHIRESPOLY"), "check")) watch((Bit16u)(g_b->texEntry + kPolyRet));
-    watch(g_b->boomEntry);
+    watch(g_b->texEntry);
     watch(g_b->listCall);
+    watch(g_b->shipEntry);
+    watch(g_b->modelDone);
     watch(g_b->lineEntry);
     watch(g_b->monoEntry);
     if (calls_on()) for (size_t i = 0; i < sizeof(kLibSeg) / sizeof(kLibSeg[0]); i++) watch(kLibOff[i]);
@@ -3375,10 +3416,6 @@ bool arm_hires_hook(Bit32u ip) {
         star_searched();
         return true;
     }
-    if (para == g_b->starSeg && ip == (Bit16u)(g_b->starSearch + 0x36)) {
-        if (g_pass <= 3) star_pixel();
-        return true;
-    }
     if (para == g_b->texSeg && ip == g_b->texEntry) {
         tex_entry();
         return true;
@@ -3395,21 +3432,11 @@ bool arm_hires_hook(Bit32u ip) {
         if (g_pass <= 3) turn_entry();
         return true;
     }
-    if (para == g_b->boomSeg && ip == g_b->boomEntry) {
-        boom_entry();
-        return true;
+    if (para == g_b->shipSeg) {
+        if (ip == g_b->shipEntry) { ship_entry(); return true; }
+        if (ip == g_b->modelDone) { model_done(); return true; }
     }
-    if (para == g_b->listSeg && ip == g_b->listCall) {
-        list_call();
-        return true;
-    }
-    if (para == g_b->starSeg) {
-        if (ip == g_b->starEntry) { star_entry(); return true; }
-        if (ip == g_b->starLockA || ip == g_b->starLockB) { star_locked(); return true; }
-    } else if (para == g_b->bgSeg && ip == g_b->bgCall && g_pass <= 3) {
-        bg_sprite();
-        return true;
-    }
+    if (para == g_b->listSeg && ip == g_b->listCall) { list_call(); return true; }
     return false;
 }
 
@@ -3426,7 +3453,8 @@ void arm_hires_tick() {
     const double now = PIC_FullIndex(), since = now - g_lastCompose;
     bool want = wanted() && g_codeOk && vga.mode == M_VGA && since < 1000.0;
     static double checked = 0;
-    if (want && g_override && since > 40.0 && now - checked > 20.0) {
+    const double copyDelay = g_flightHalf >= 0 ? 80.0 : 40.0;
+    if (want && g_override && g_pass < 0 && since > copyDelay && now - checked > 20.0) {
         checked = now;
         if (memcmp(vga.fastmem, &g_low[0], W * H) != 0) {
             if (getenv("WCARMHIRESDEBUG")) {

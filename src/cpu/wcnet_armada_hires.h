@@ -1,6 +1,5 @@
 /*
- *  Wing Commander Armada's flight at 640x400: the game's own scene drawn four times a frame, a quarter of a picture
- *  twice as large each time, and the cockpit over it (wcnet_armada_hires.cpp, docs/armada.md "Twice the resolution").
+ *  Wing Commander Armada at 640x400: high-resolution fighters composited with native-resolution scenery and cockpit.
  */
 #ifndef WCNET_ARMADA_HIRES_H_
 #define WCNET_ARMADA_HIRES_H_
@@ -22,8 +21,7 @@ void arm_hires_set(int level);                           // the page's box (wc_w
 int arm_hires_level();                                   // the picture's level now (0: the game's own)
 void arm_hires_flip();                                   // the ` key
 bool arm_hires_on();                                     // the picture is 640x400 now
-int arm_hires_pass();                                    // the flight's pass now: 0..3 the quarters, 4 the game's own, 5 the
-                                                         // cockpit, -1 none (a test aid's)
+int arm_hires_pass();                                    // 0..3 fighter quarters, 4 native scene, 5 cockpit, -1 none
 bool arm_hires_key(int kbdKey, bool pressed);            // a key (KBD_KEYS): true when taken from the game (+ and - in
                                                          // Move Resources click its arrows; they go on to the game too)
 bool arm_hires_wheel(int dy);                            // the mouse's wheel (up > 0): true when the map's
