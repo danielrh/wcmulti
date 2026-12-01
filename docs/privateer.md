@@ -1506,9 +1506,16 @@ code may look different. It needs to work across jump and landing and auto."  An
 lobby"; "if the turret has different gunnery (eg mass driver + tachyon) does the gunner get access and see that exact
 complement of bolts" (yes: below).
 
-**The room.**  The host's choice in the lobby, the page's Ships menu (Privateer's rooms only): "everyone their own"
-(sections 7-18) or "one ship, crewed" (`lobby.privCrew`, told in the lobby's hello and start as the other host's
-choices are; `WCPRIVCREW=1` for the emulator, whose hello tells the guests: `PrivHello.crew`).  The host is the pilot;
+**The room.**  A program of its own in the page's Game menu since 2026-11-30: "Wing Commander: Privateer - one ship,
+crewed" (`privcrew`, room codes PRC-) and the same for Righteous Fire (`privrfcrew`, RFC-), beside Privateer's own
+(sections 7-18, open rooms).  Before, it was the host's Ships menu in the lobby, remembered by the browser -- the user:
+"the option seems sticky somehow and the player who selected it caused all the guests to start with that option. THe
+game lobbies are so different I wonder if we can mkae it instead a different game Privateer and PrivateerCrew".  So:
+the registry's `crew` (web/gamefiles.js), `WCPRIVCREW=1` for the emulator, whose hello tells the guests
+(`PrivHello.crew`); the program's saved games are Privateer's (or Righteous Fire's: `savesOf`); a guest's page takes
+the host's program as for any game's (followHost) or from the room's code; a crew program is never the pick the page
+comes back to (wc.js keepsPick: neither `wc:game` nor `wc:program:priv` keeps it); its room is a host's with guests
+(no open room), 2 to 6 seats, 3 by default (`minSeats`, `maxSeats`, `defaultSeats`).  The host is the pilot;
 seat 1 mans turret 1 and seat 2 turret 2 (the game's F5 and F6: the Orion's and the Centurion's tail turret, the
 Galaxy's two), six seats at most (three until 2026-11-26, when the user asked for 6: seats 3-5 are passengers).  A guest whose turret the ship does not have rides as a passenger (any view, no
 guns).  Everybody keeps their own game: their own pilot, saved games, money, bases' screens.
@@ -1609,8 +1616,8 @@ flown in a ship file).  Saved games for it were made from the user's OXFORD01.SA
 byte, the REAL form's GUNS and TRRT: a Galaxy with both turrets armed).
 
 **In the browser** (`scripts/web-priv-crew.sh`: two pages of headless Chrome, a local lobby): the host's page keeps the
-saved game, picks "one ship, crewed" and makes a room of 2; the guest's page shows the choice greyed and is told "PILOT
-flies and you man a turret"; the host's Fly starts both; the guest's new pilot launches after the host from the
+saved game, picks the crew's program (its saved games listed, the pick not kept) and makes a room of 2 (code PRC-); the
+guest's page joins by the code and takes the crew's program; the host's Fly starts both; the guest's new pilot launches after the host from the
 pilot's base in the pilot's Centurion, sits in its turret and fires, and lands with the pilot at Oxford -- the pilot's
 Centurion and the guest's own Tarsus on the same pad (looked at on both screens).  A gunner who launched first was
 taken to the pilot's base and set down, as natively.

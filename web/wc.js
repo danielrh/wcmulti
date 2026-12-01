@@ -378,7 +378,11 @@ function switchTo(holder, id) {
 // with (2026-11-17) until the user's 2026-11-19 ruling (a visit starts with Wing Commander or RetroVega: the page's
 // start, below); still kept.  A room joined or a link's game is not a pick.
 const PICK_KEY = "wc:game";
-const rememberPick = (id) => { try { localStorage.setItem(PICK_KEY, id); } catch (e) { /* not kept */ } };
+// (a crew's program -- Privateer's one ship, crewed -- is never kept as the pick to come back to: the user, 2026-11-30, of
+// the host's crew choice kept by the browser: "the option seems sticky somehow and the player who selected it caused
+// all the guests to start with that option")
+const keepsPick = (id) => !(gameById(id) || {}).crew;
+const rememberPick = (id) => { if (!keepsPick(id)) return; try { localStorage.setItem(PICK_KEY, id); } catch (e) { /* not kept */ } };
 // ?game=: a game's id, tag or everyday name (the user, 2026-11-15: "if they pass in a game=tv or game=tf or
 // game=raptor or game=rv flag it defaults to those games"): "tf" is TIE Fighter, the CD's when this browser has it,
 // else the 1994 demo.
@@ -473,7 +477,7 @@ $("program").addEventListener("change", () => {
   // (a free game this browser has not got: fetched; the menu back as it was if that fails)
   if (!holder) { const d = demoOf(id); if (d) void getGame(d).then((ok) => { if (!ok) renderPrograms(); }); else renderPrograms(); return; }
   const g = gameById(id);
-  if (g) { try { localStorage.setItem(PROGRAM_KEY(g.partOf || g.id), id); } catch (e) { /* not kept */ } }
+  if (g && keepsPick(id)) { try { localStorage.setItem(PROGRAM_KEY(g.partOf || g.id), id); } catch (e) { /* not kept */ } }
   switchTo(holder, id);  // (a program of another game this browser holds, or the page's own)
 });
 // The loaded game's tag for a room code ("WC1"), or "" (none, or a program
@@ -735,7 +739,9 @@ const isArmada = () => source?.game.id === "armada" || source?.game.id === "arma
 // A room's seats at most: 3, or as many as the game's registry entry allows (`maxSeats`: Privateer's rooms of up to 32,
 // each pilot flying its own career: docs/privateer.md).
 const maxSeats = () => (gameInfo() && gameInfo().maxSeats) || 3;
-const PRIV_CREWS = ["own", "crew"];
+// Privateer's one ship, crewed (docs/privateer.md section 30): a program of its own (the registry's `crew`: privcrew,
+// privrfcrew), picked in the Game menu, its rooms' codes its own (PRC, RFC).  A guest's page follows the host's program.
+const privCrewRoom = () => !!(gameInfo() && gameInfo().crew);
 // Open rooms (the registry's `openRooms`: Privateer's; docs/privateer.md section 37, the user, 2026-11-27: "people to be
 // able to join a room code after it launches and leave ... later you can leave and come back--and it's all free play and
 // the room limit is very high.  This should be the default room limit (32) ... players can reduce it to 1 (single
@@ -743,18 +749,21 @@ const PRIV_CREWS = ["own", "crew"];
 // button ... Hopefully the ones that go time out eventually to leave room for others"): made as big as they go (the
 // Players box at its most, unless the pilot set it), anybody flies whenever they like, a seat whose pilot has been
 // silent OPEN_CLAIM_MS is taken by a newcomer to a full room, and a page leaving one gives its seat back at once.
-// A Privateer room of one ship, crewed (the host's Ships choice) is no open room: the host flies, the others board.
+// A Privateer room of one ship, crewed (its own program, no `openRooms`) is no open room: the host flies, the others board.
 const openRooms = () => !!(gameInfo() && gameInfo().openRooms);
-const comeAndGo = () => openRooms() && lobby.privCrew !== "crew";
+const comeAndGo = () => openRooms();
 const OPEN_CLAIM_MS = Number(query.get("claimms")) || 120000;     // (?claimms= for the tests alone: scripts/web-priv-sleep.mjs SCENARIO=reseat)
 let seatsSet = false;       // (the pilot set the Players box: kept as they set it, whatever the game)
-const seatsDefault = () => (phoneLike() ? 1 : openRooms() ? maxSeats() : 2);
-const betaSeats = () => seatCount() < 3 || openRooms();      // (the box's "beta" tag hidden: 3 pilots and more are beta but in open rooms)
+// (a crew's room: the pilot and the Galaxy's two gunners, the registry's defaultSeats)
+const seatsDefault = () => (phoneLike() ? Math.max(1, minSeats()) : openRooms() ? maxSeats() : (gameInfo() && gameInfo().defaultSeats) || 2);
+const betaSeats = () => seatCount() < 3 || openRooms() || privCrewRoom();      // (the box's "beta" tag hidden: 3 pilots and more are beta but in open rooms and crews)
 const minSeats = () => (gameInfo() && gameInfo().minSeats) || 1;
 // (the terrain branch's playtest copy at /terrain/ keeps its own: its RetroVega's saved game is another version's,
 // and the site's storage is shared with /dosbox)
 const SAVE_PREFIX = /^\/terrain\//.test(location.pathname) ? "wcsave-terrain:" : "wcsave:";
-const saveKey = (rel) => `${SAVE_PREFIX}${source.game.id}:${rel.toUpperCase()}`;
+// (a program may keep another's saved games: Privateer's crew programs, the registry's `savesOf`)
+const saveGameId = () => (gameInfo() && gameInfo().savesOf) || source.game.id;
+const saveKey = (rel) => `${SAVE_PREFIX}${saveGameId()}:${rel.toUpperCase()}`;
 // A registry entry's saves may be patterns ("*.SAV": Privateer names its saved games after what the player types):
 // then they are the files at the top of the game directory that match, and the copies of such files this browser
 // keeps.  A game with names only (every other) gets its list as it is.
@@ -763,7 +772,7 @@ const isSavePattern = (rel) => rel.includes("*");
 const savesByPattern = () => savePatterns().some(isSavePattern);
 const savePatternRe = (pat) => new RegExp("^" + pat.toUpperCase().replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
 function keptSaveNames() {
-  const prefix = source ? `${SAVE_PREFIX}${source.game.id}:` : null;
+  const prefix = source ? `${SAVE_PREFIX}${saveGameId()}:` : null;
   const out = [];
   try {
     for (let i = 0; prefix && i < localStorage.length; i++) {
@@ -938,7 +947,7 @@ $("saveDownload").addEventListener("click", () => {
   // (one file as itself; several as one zip, newest first: a page may start only so many downloads at once)
   if (entries.length === 1) { downloadBytes(entries[0].data, entries[0].name); return; }
   const day = new Date().toISOString().slice(0, 10);
-  downloadBytes(zipStore(entries.map((e) => ({ name: e.name, data: e.data, when: e.when }))), `${source.game.id}-saves-${day}.zip`);
+  downloadBytes(zipStore(entries.map((e) => ({ name: e.name, data: e.data, when: e.when }))), `${saveGameId()}-saves-${day}.zip`);
   saveStatus(`${entries.length} save games in one zip file (restore takes the zip, or any of its files).`);
 });
 $("saveFile").addEventListener("change", async (e) => {
@@ -1138,10 +1147,7 @@ function renderMission() {
   $("privMouseLabel").title = isArmada() ? ARM_MOUSE_TITLE : PRIV_MOUSE_TITLE;
   $("armHiresLabel").hidden = !isArmada();
   $("wcHiresLabel").hidden = !wcHiresGame();
-  $("privFFLabel").hidden = !isPriv() || one || lobby.privCrew === "crew";     // (one ship: nobody to hit)
-  $("privCrewLabel").hidden = !isPriv() || one;
-  $("privCrew").value = lobby.privCrew;
-  $("privCrew").disabled = !isHost() || lobby.madeRoom === false || running;     // (the room's maker's: not a newcomer's in its seat)
+  $("privFFLabel").hidden = !isPriv() || one || privCrewRoom();     // (one ship: nobody to hit)
   $("privFF").disabled = !isHost();       // (the host's counts, as Collide's)
   // (Terminal Velocity: the craft each pilot flies as in the others' games, the host's choice)
   $("tvCraftLabel").hidden = $("tvCraftGuestLabel").hidden = !isTvRoom() || one;
@@ -1213,7 +1219,7 @@ function followHost() {
     return;
   }
   switchTo(holderOf(theirs), theirs);
-  if (source && source.game.id === theirs) chatLine(`${who} plays ${esc(g ? g.title : theirs)}: switched to it.`, "sys");
+  if (source && source.game.id === theirs) chatLine(`${who} plays ${esc(g ? g.title : theirs)}: switched to it.${g && g.crew ? ` ${who} flies and you man a turret: launch after ${who} does.` : ""}`, "sys");
   else chatLine(`${who} plays ${esc(g ? g.title : theirs)}, which this browser has no files for: drop them in the Game panel to fly along.`, "sys");
 }
 
@@ -1233,9 +1239,6 @@ const lobby = { game: null, names: new Map(), links: new Map(), flying: new Set(
                 // a game's difficulty (its registry's `difficulty`: RetroVega's), "easy", "medium" or "hard": the
                 // host's, as its own game has it (the settings file the game and the menu both write)
                 difficulty: "medium",
-                // Privateer's room: "own" (everybody flies their own ship) or "crew" (the host flies, the others man
-                // its ship's turrets: docs/privateer.md section 30): the host's choice
-                privCrew: "own",
                 // the exchange mode, "low" (the default) or "high" latency, or
                 // "auto" (the host's game measures the connection and picks,
                 // which proved disruptive in play): the host's choice
@@ -1270,8 +1273,9 @@ function soloGame(code) {
 const ROOM_HINT = $("lobbyHint").textContent;
 const SOLO_HINT = "A room of one, on this page alone: nobody else comes in. Leave it and join a room with Players at 2 or 3 to fly with company.";
 // The seats of a room this page makes: 1, 2 (the default) or 3; a game's registry may allow more (maxSeats).
-// (Privateer's one ship, crewed: the pilot, a gunner a turret, the rest passengers, 6 at most: the emulator's kCrewSeats)
-const seatCount = () => Math.min(isPriv() && lobby.privCrew === "crew" ? 6 : maxSeats(), Math.max(minSeats(), Math.round(Number($("seats").value)) || 2));
+// (Privateer's one ship, crewed: the pilot, a gunner a turret, the rest passengers, 6 at most -- its registry's maxSeats,
+// the emulator's kCrewSeats)
+const seatCount = () => Math.min(maxSeats(), Math.max(minSeats(), Math.round(Number($("seats").value)) || 2));
 // A phone or a tablet makes a room of one to begin with (the user, 2026-11-03,
 // after a host on a phone was dropped at random: "default the number of
 // people per room in mobile to 1..that way mobile players can try the game
@@ -1329,7 +1333,6 @@ const sayHello = (to, reply) => sendLobby({ t: "hello", name: myName(), flying: 
   game: source ? source.game.id : "", voice: voice.choice(),
   mission: isHost() ? missionKey(lobby.mission) : undefined, rocks: isHost() ? lobby.rocks : undefined,
   wingBumps: isHost() ? lobby.wingBumps : undefined, difficulty: isHost() ? lobby.difficulty : undefined,
-  privCrew: isHost() && isPriv() ? lobby.privCrew : undefined,
   latency: isHost() ? lobby.latency : undefined, fps: isHost() ? lobby.fps : undefined,
   capHull: isHost() ? lobby.capHull : undefined, private: isHost() ? privateOn() : undefined,
   // (the room's Private as its maker set it, and when: said by every page in it, the latest kept -- an open room goes
@@ -1741,16 +1744,6 @@ function onLobbyEvent(ev) {
           chatLine(`${esc(m.name)} set the difficulty ${lobby.difficulty}`, "sys");
           renderMission();
         }
-        // (a host's hello without the word -- another game's, an older page's -- is everyone their own)
-        if (ev.from === 0 && !isHost() && (PRIV_CREWS.includes(m.privCrew) ? m.privCrew : "own") !== lobby.privCrew) {
-          lobby.privCrew = PRIV_CREWS.includes(m.privCrew) ? m.privCrew : "own";
-          // (said when the host's word changes; "their own" only after a "crewed": a guest's own last room as a host
-          // may have been one, which is no news of this room)
-          if (lobby.privCrew === "crew") chatLine(`${esc(m.name)} set the room to one ship, crewed: ${esc(m.name)} flies and you man a turret. Launch after ${esc(m.name)} does.`, "sys");
-          else if (lobby.privCrewTold) chatLine(`${esc(m.name)} set the room to everyone their own ship.`, "sys");
-          lobby.privCrewTold = lobby.privCrew === "crew";
-          renderMission();
-        }
         if (ev.from === 0 && !isHost() && typeof m.latency === "string" && latencyMode(m.latency) !== lobby.latency) {
           lobby.latency = latencyMode(m.latency);
           chatLine(`${esc(m.name)} set ${latencyLabel(lobby.latency)}`, "sys");
@@ -1783,7 +1776,6 @@ function onLobbyEvent(ev) {
         if (typeof m.latency === "string") lobby.latency = latencyMode(m.latency);
         if (typeof m.fps === "number") lobby.fps = fpsValue(m.fps);
         if (typeof m.capHull === "boolean") lobby.capHull = m.capHull;
-        if (PRIV_CREWS.includes(m.privCrew)) lobby.privCrew = m.privCrew;
         renderMission();
         chatLine(`${esc(lobby.names.get(0) || "The host")} started ${esc(missionLabel(lobby.mission))}`, "sys");
         lobby.flying.add(0); renderRoster();
@@ -2045,11 +2037,9 @@ async function joinRoom({ create = true, game = null } = {}) {
     });
     lobby.game = game;
     lobby.joinedAt = Date.now();
-    // (a room that had pilots in it when we came is theirs: a Privateer room's Ships choice is its maker's, told in its
-    // hello -- ours, from this browser's last room, is no word of this one)
+    // (a room that had pilots in it when we came is theirs: its Private is its maker's, told in its hellos)
     lobby.madeRoom = !game.players.some((p) => p.occupied && p.id !== game.selfId);
     lobby.roomPrivate = lobby.madeRoom ? { on: privateOn(), at: Date.now() } : null;
-    if (isPriv() && !lobby.madeRoom) lobby.privCrew = "own";
     setTimeout(updateActions, GUEST_HELLO_MS + 100);   // (a host still silent then: a native one, not waited for)
     lobby.names.clear(); lobby.links.clear(); lobby.flying.clear(); lobby.games.clear();
     lobby.unsubscribe = game.onEvent(onLobbyEvent);
@@ -2286,8 +2276,6 @@ function leaveRoom() {
   if (lobby.game) { try { lobby.game.close(); } catch (e) { /* gone */ } }
   lobby.game = null; lobby.unsubscribe = null; lobby.adopted = false; lobby.backlog = []; lobby.hostPrivate = false; lobby.roomPrivate = null;
   if (lobby.seatsBefore) { $("seats").value = lobby.seatsBefore; lobby.seatsBefore = null; }
-  // (this browser's own Ships choice back: a room's maker's was taken while in its room)
-  try { const v = localStorage.getItem(PRIV_CREW_KEY); lobby.privCrew = PRIV_CREWS.includes(v) ? v : "own"; } catch (e) { lobby.privCrew = "own"; }
   lobby.names.clear(); lobby.links.clear(); lobby.flying.clear(); lobby.games.clear(); lobby.builds.clear();
   // (While the game runs, the button stays: the way out of it.)
   $("lobby").hidden = true; $("leave").hidden = !running; $("share").hidden = true; $("join").disabled = false;
@@ -2435,7 +2423,7 @@ buildMissionMenu();
 $("fly").addEventListener("click", () => {
   if (!source || !lobby.game || running || $("fly").disabled) return;
   if (isHost()) for (const [seat, rel] of lobby.builds) if (rel !== "same") chatLine(`${esc(lobby.names.get(seat) || `Player ${seat + 1}`)} won't fly along (${rel === "site" ? "another page" : rel === "newer" ? "this page is out of date" : "their page is out of date"}).`, "sys");
-  if (isHost()) sendLobby({ t: "start", game: source.game.id, mission: missionKey(lobby.mission), rocks: lobby.rocks, wingBumps: lobby.wingBumps, latency: lobby.latency, fps: lobby.fps, capHull: lobby.capHull, privCrew: isPriv() ? lobby.privCrew : undefined });
+  if (isHost()) sendLobby({ t: "start", game: source.game.id, mission: missionKey(lobby.mission), rocks: lobby.rocks, wingBumps: lobby.wingBumps, latency: lobby.latency, fps: lobby.fps, capHull: lobby.capHull });
   void start(true);
 });
 // Fly Alone: the empty room left for a room of one of the same code (soloGame: no lobby server, nobody can
@@ -2605,23 +2593,6 @@ $("wcHires").addEventListener("change", () => {
   try { localStorage.setItem(WC_HIRES_KEY, $("wcHires").checked ? "1" : "0"); } catch (e) { /* not kept */ }
   const M = running && window.DOSBox;
   if (M && M._wc_web_wc_hires && wcHiresGame()) M._wc_web_wc_hires(wcHiresLevel());
-});
-// Privateer's room, the host's choice (src/cpu/wcnet_priv_session.cpp, crew_from_env; docs/privateer.md section 30; the
-// user, 2026-11-24: "launch privateer in a different mode where player two (for Orion) or three (for galaxy) flies in
-// the turret of the associated ship", "a game mode set in the lobby"): everybody their own ship, or the host's ship
-// with the others in its turrets.  The host's last choice is this browser's next room's.
-const PRIV_CREW_KEY = "wc:privCrew";
-try { const v = localStorage.getItem(PRIV_CREW_KEY); if (PRIV_CREWS.includes(v)) lobby.privCrew = v; } catch (e) { /* the first */ }
-$("privCrew").addEventListener("change", () => {
-  if (!isHost() || lobby.madeRoom === false) { $("privCrew").value = lobby.privCrew; return; }
-  lobby.privCrew = PRIV_CREWS.includes($("privCrew").value) ? $("privCrew").value : "own";
-  try { localStorage.setItem(PRIV_CREW_KEY, lobby.privCrew); } catch (e) { /* not kept */ }
-  if (lobby.game) {
-    chatLine(lobby.privCrew === "crew" ? "One ship, crewed: you fly, the others man your turrets (up to 6 in the room: two gunners, the rest passengers). They launch after you do."
-      : "Everyone their own ship.", "sys");
-    sayHello();
-  }
-  renderMission();
 });
 // (Privateer's friendly fire between pilots, the host's counts: src/cpu/wcnet_priv_session.cpp, ff_from_env)
 const PRIV_FF_KEY = "wc:privFF";
@@ -2921,7 +2892,7 @@ async function start(fromGesture) {
     if (wcHiresGame() && wcHiresLevel()) env.WCHIRES = "1";
     if (isPriv() && PRIV_CLASSIC) env.WCPRIVCLASSIC = "1";
     if (isPriv() && together) env.WCPRIVFF = $("privFF").value;
-    if (isPriv() && together && lobby.privCrew === "crew") env.WCPRIVCREW = "1";
+    if (privCrewRoom() && together) env.WCPRIVCREW = "1";
     if (isTv() && together && isHost()) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
     if (cfg.lastname && !solo) env.WCLASTNAME = cfg.lastname;
     if (cfg.firstname && !solo) env.WCFIRSTNAME = cfg.firstname;
@@ -3226,7 +3197,7 @@ const isTfd = () => !!(gameInfo() && gameInfo().id === "tiedemo");
 // (X-Wing Collector's CD: the demo's engine, the same flight keys and Flight choice: wcnet_tiedemo_controls.cpp built for it)
 const isXw = () => !!(gameInfo() && gameInfo().id === "xwing");
 const isTie = () => isTf() || isTfd() || isXw();
-const isPriv = () => !!(gameInfo() && (gameInfo().id === "priv" || gameInfo().id === "privrf"));
+const isPriv = () => !!(gameInfo() && (gameInfo().partOf || gameInfo().id) === "priv");
 const isWc1 = () => !!(gameInfo() && (gameInfo().id === "wc1" || gameInfo().id === "wc1sm2"));
 // (Wing Commander 1, The Secret Missions 2, Wing Commander II and its Special Operations 1, 2 and 3 at 640 x 400:
 //  src/cpu/wcnet_wch.cpp)

@@ -27,10 +27,10 @@ export const MAX_NAME = 16;
 // A room's code starts with the game it is for, so that a code said in the
 // lobby tells who can join: WC1 (Wing Commander and The Secret Missions),
 // SM2 (The Secret Missions 2), WC2, SO1 and SO2 (Wing Commander II and its
-// Special Operations), RV (RetroVega, built into the page), TF (TIE Fighter), PRV and PRF (Privateer and Righteous Fire), TV (Terminal Velocity), RAP (Raptor), TFD (the TIE Fighter demo).  "WC" alone is
+// Special Operations), RV (RetroVega, built into the page), TF (TIE Fighter), PRV and PRF (Privateer and Righteous Fire), PRC and RFC (the two as one ship, crewed), TV (Terminal Velocity), RAP (Raptor), TFD (the TIE Fighter demo).  "WC" alone is
 // a code made before any game files were loaded, or an older one: it says
 // nothing. ARM and PG are Armada and Proving Grounds.
-export const GAME_TAGS = ["WC1", "WC2", "SM2", "SO1", "SO2", "SO3", "RV", "TF", "PRV", "PRF", "TV", "RAP", "TFD", "ARM", "PG"];
+export const GAME_TAGS = ["WC1", "WC2", "SM2", "SO1", "SO2", "SO3", "RV", "TF", "PRV", "PRF", "PRC", "RFC", "TV", "RAP", "TFD", "ARM", "PG"];
 const PREFIX = [...GAME_TAGS, "WC"].join("|");
 const CODE_IN_TEXT = new RegExp(`(^|[^A-Za-z0-9_-])((${PREFIX})-[A-Za-z0-9_-]{1,60})`, "gi");
 

@@ -1,7 +1,8 @@
 // Privateer's crew in two browser pages (docs/privateer.md section 30; scripts/web-priv-crew.sh serves the page and a
-// local lobby): the host's page keeps a saved game (SAVE: a ship with a turret, docked), picks "one ship, crewed" in
-// the lobby's Ships menu, makes a room of 2 and flies -- its key script loads the save, launches at 50 s and lands at
-// LAND_AT (default 170); the guest's page joins the room by its code, hears the room's kind, registers a new pilot
+// local lobby): the host's page keeps a saved game (SAVE: a ship with a turret, docked), picks "Privateer - one ship,
+// crewed" in the Game menu (a program of its own since 2026-11-30: its room code PRC-, Privateer's saved games), makes a
+// room of 2 and flies -- its key script loads the save, launches at 50 s and lands at
+// LAND_AT (default 170); the guest's page joins the room by its code, takes the crew's program, registers a new pilot
 // and launches once the host flies.  Checked: the guest's launch from the pilot's base in the pilot's ship, aboard in
 // its turret, both pictures, its volleys drawing on the pilot's energy, its tractor beam (B) bringing a pod the pilot
 // expelled into the pilot's hold, the landing with the pilot and its own ship back.  Prints "ok"/"FAIL" and "CREW OK".
@@ -84,14 +85,21 @@ hs += `,${landAt}:!privgonav=3:0`;
 const host = await open("PILOT", hs, "", true);
 const listed = await host.page.$$eval("#saveList li", (li) => li.map((e) => e.textContent.slice(0, 14)));
 check("the host's saved game is the page's", listed.some((t) => t.startsWith(saveName)), listed.join(" "));
+// the crew's program, picked in the Game menu: Privateer's saved games, no Ships menu, never kept as the pick
+await host.page.selectOption("#program", "privcrew");
+await host.page.waitForFunction(() => document.getElementById("program").value === "privcrew", null, { timeout: 30000 });
+await sleep(1500);
+const listedCrew = await host.page.$$eval("#saveList li", (li) => li.map((e) => e.textContent.slice(0, 14)));
+check("the crew's program lists Privateer's saved games", listedCrew.some((t) => t.startsWith(saveName)), listedCrew.join(" "));
+const kept = await host.page.evaluate(() => [localStorage.getItem("wc:program:priv"), localStorage.getItem("wc:game")]);
+check("the crew's program is not kept as the pick to come back to", !kept.includes("privcrew"), kept.join(" "));
+check("no Ships menu", await host.page.evaluate(() => !document.getElementById("privCrew")));
 await host.page.fill("#seats", "2");
 await host.page.dispatchEvent("#seats", "change");
 await host.page.click("#join");
 await host.page.waitForFunction(() => !document.getElementById("lobby").hidden && !document.getElementById("fly").disabled, null, { timeout: 30000 });
-const shown = await host.page.evaluate(() => { const el = document.getElementById("privCrew"); return !!el && el.offsetParent !== null && !el.disabled; });
-check("the host's lobby has the Ships menu", shown);
-await host.page.selectOption("#privCrew", "crew");
 const code = await host.page.evaluate(() => document.getElementById("room").value);
+check("the room's code is a crew's (PRC-)", /^PRC-\d{4}$/.test(code), code);
 console.log(`${stamp()} the room: ${code}; ` + await host.page.$eval("#status", (el) => el.textContent.trim().slice(0, 120)));
 // the guest: a new pilot, the pad's ship at 90 s of its own boot (the host's Fly starts both: the pilot launches at 50)
 const gs = "4:esc,8:!mouse=0.14:0.94,8.3:!button=0:1,8.6:!button=0:0,10:j,10.3:o,10.6:e,11:enter,11.5:a,11.8:c,12.1:e,12.5:enter,89:!mouse=0.45:0.6,90:!button=0:1,90.3:!button=0:0"
@@ -99,10 +107,8 @@ const gs = "4:esc,8:!mouse=0.14:0.94,8.3:!button=0:1,8.6:!button=0:0,10:j,10.3:o
 const guest = await open("GUNNER", gs, code, false);
 await guest.page.waitForFunction(() => !document.getElementById("lobby").hidden, null, { timeout: 60000 });
 await sleep(3000);
-const guestSees = await guest.page.evaluate(() => { const el = document.getElementById("privCrew"); return el ? `${el.value}${el.disabled ? " (greyed)" : ""}${el.offsetParent === null ? " hidden" : ""}` : "none"; });
-check("the guest's lobby shows the host's choice, greyed", guestSees === "crew (greyed)", guestSees);
-const chat = await guest.page.evaluate(() => document.body.textContent);
-check("the guest is told it mans a turret", /one ship, crewed: PILOT flies/.test(chat), (chat.match(/[^.]*one ship, crewed: PILOT[^.]*\./) || [""])[0].slice(0, 120));
+const guestSees = await guest.page.evaluate(() => document.getElementById("program").value);
+check("the guest's page took the crew's program", guestSees === "privcrew", guestSees);
 await host.page.screenshot({ path: path.join(shotDir, "crew-host-lobby.png"), fullPage: true });
 await guest.page.screenshot({ path: path.join(shotDir, "crew-guest-lobby.png"), fullPage: true });
 await host.page.evaluate(() => { document.getElementById("fullStart").checked = false; });

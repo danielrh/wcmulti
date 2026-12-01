@@ -11,8 +11,8 @@ use unicode_normalization::UnicodeNormalization;
 pub const MAX_CHARS: usize = 60;
 pub const MAX_NAME: usize = 16;
 
-pub const GAME_TAGS: [&str; 15] = [
-    "WC1", "WC2", "SM2", "SO1", "SO2", "SO3", "RV", "TF", "PRV", "PRF", "TV", "RAP", "TFD", "ARM", "PG",
+pub const GAME_TAGS: [&str; 17] = [
+    "WC1", "WC2", "SM2", "SO1", "SO2", "SO3", "RV", "TF", "PRV", "PRF", "PRC", "RFC", "TV", "RAP", "TFD", "ARM", "PG",
 ];
 
 pub const LOBBY_CODE: &str = "WC-LOBBY";
