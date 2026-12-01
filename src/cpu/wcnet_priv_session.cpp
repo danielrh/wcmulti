@@ -1501,6 +1501,21 @@ void priv_session_tick() {
             }
         }
     }
+    {
+        // (the player's ship object, its weapons and damage model as the frames go: what a jump makes anew -- logged)
+        static Bit16u shipWas;
+        static Bit32u weaponsWas, modelWas;
+        const Bit16u ship = flying ? priv_player_ship() : 0;
+        const Bit32u weapons = ship ? ((Bit32u)priv_r16((Bit16u)(ship + 0x50)) << 16 | priv_r16((Bit16u)(ship + 0x4E))) : 0;
+        const Bit32u model = ship ? ((Bit32u)priv_r16((Bit16u)(ship + 0x58)) << 16 | priv_r16((Bit16u)(ship + 0x56))) : 0;
+        if (ship && shipWas && (ship != shipWas || weapons != weaponsWas || model != modelWas)) {
+            wclog(1, "Privateer: our ship's object made anew in flight: ds:%04X -> ds:%04X, its weapons %04X:%04X -> %04X:%04X, its model %04X:%04X -> %04X:%04X",
+                  shipWas, ship, weaponsWas >> 16, weaponsWas & 0xFFFF, weapons >> 16, weapons & 0xFFFF, modelWas >> 16, modelWas & 0xFFFF, model >> 16, model & 0xFFFF);
+        }
+        shipWas = ship;
+        weaponsWas = weapons;
+        modelWas = model;
+    }
     if (flying != g_wasFlying) {
         wclog(2, "Privateer: in flight %s at %.2f s (ship ds:%04X, record ds:%04X; base %u of system %u)", flying ? "from" : "no longer", now / 1000.0,
               priv_player_ship(), priv_r16(0x66B2), priv_r8(0x6556), priv_r8(0x6557));

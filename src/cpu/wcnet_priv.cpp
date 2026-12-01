@@ -469,8 +469,15 @@ struct PrivCall {
     // the object the call works on: checked just before it runs (still that kind, in the scene, its damage model the
     // same): what was queued in one frame may have died, been freed or been left behind by the next
     Bit16u guardObj, guardVtable, guardModelOff, guardModelSeg;
+    // ... and what the arguments were read from, read again (false: they are stale -- the call dropped).  A jump makes
+    // the scene anew, and the near heap's first fit gives a new object the old one's address: the vtable and the scene
+    // pass, but a far record read from the old one (the weapons a gunner's volley was queued with, an AI's brain) is
+    // freed memory by then; the game's routine run on it wrote into whatever had the block (the user, 2026-11-30, a
+    // crew's pilot jumping New Detroit <-> New Constantinople six times: the game's error 0404, a memory handler asked
+    // for that is not there -- a corrupted block's)
+    bool (*guardArgs)(const PrivCall &c);
     PrivCall() : para(0), off(0), done(NULL), doneObj(NULL), cancel(NULL), before(NULL), tag(0), castSlot(-1), guardObj(0), guardVtable(0), guardModelOff(0),
-                 guardModelSeg(0) {}
+                 guardModelSeg(0), guardArgs(NULL) {}
 };
 enum { kStackArg = 0x10000, kCastArg = 0x40000 };     // kCastArg + slot: the near address of that cast's name
 // Our ships' cast names (a ship keeps a near pointer to its cast's name, +0xE): one 9-byte slot a cast in a block of the
@@ -498,6 +505,9 @@ static bool call_guard_ok(const PrivCall &c) {
         return false;
     }
     if (c.guardModelSeg && (priv_r16((Bit16u)(c.guardObj + 0x56)) != c.guardModelOff || priv_r16((Bit16u)(c.guardObj + 0x58)) != c.guardModelSeg)) {
+        return false;
+    }
+    if (c.guardArgs && !c.guardArgs(c)) {
         return false;
     }
     return true;
@@ -761,6 +771,12 @@ static Bit16u ai_target_of(Bit16u ship) {
 
 // The ship's target set by the game's own setter (queued for the frame's call place, guarded by the ship): false when
 // it is no AI ship we can vouch for, or the call cannot be queued
+// (the brain's field still the ship's, the target still a ship of the scene: the setter keeps the field's address in
+// the game's list of kept pointers, cleared when the target dies -- a stale one is a write into freed memory later)
+static bool ai_target_args_ok(const PrivCall &c) {
+    return ai_brain(c.guardObj) && (Bit16u)(ai_brain(c.guardObj) + kBrainTarget) == (Bit16u)c.args[0] && priv_ship_is_alive((Bit16u)c.args[1]) &&
+           priv_scene_has((Bit16u)c.args[1]);
+}
 static bool ai_set_target(Bit16u ship, Bit16u target) {
     const Bit16u brain = ai_brain(ship);
     if (!brain || !target || !priv_ship_is_alive(target)) return false;
@@ -771,6 +787,10 @@ static bool ai_set_target(Bit16u ship, Bit16u target) {
     c.args.push_back(target);
     c.guardObj = ship;
     c.guardVtable = kShipVtable;
+    c.guardModelOff = priv_r16((Bit16u)(ship + 0x56));
+    c.guardModelSeg = priv_r16((Bit16u)(ship + 0x58));
+    c.guardArgs = ai_target_args_ok;
+    c.tag = target;
     return queue_call(c);
 }
 
@@ -2206,8 +2226,23 @@ bool priv_check_hooks(Bit32u ip) {
         const Bit16u code = mem_readw(SegPhys(ss) + reg_sp + 4);
         int total, largest, blocks;
         priv_near_heap(total, largest, blocks);
-        wclog(1, "Privateer: the game reports error %04X%s (near heap free %d, largest block %d)", code,
-              code == 0x1303 ? ": its near heap has no block big enough (out of memory: the program ends)" : "", total, largest);
+        // (who reported it: the far return addresses, the call's own then up the frames by BP, as paragraphs from the
+        // program's load -- scripts/wcexe.py names them; error 0404, a memory handler asked for that is not there, came
+        // after six jumps of a crew's pilot, 2026-11-30)
+        char chain[200];
+        int at = 0;
+        const PhysPt stack = SegPhys(ss);
+        at += snprintf(chain + at, sizeof(chain) - at, " %04X:%04X", (Bit16u)(mem_readw(stack + reg_sp + 2) - g_privLoadSeg), mem_readw(stack + reg_sp));
+        Bit16u bp = reg_bp;
+        for (int i = 0; i < 8 && at < (int)sizeof(chain) - 12; i++) {
+            const Bit16u rip = mem_readw(stack + (Bit16u)(bp + 2)), rcs = mem_readw(stack + (Bit16u)(bp + 4));
+            at += snprintf(chain + at, sizeof(chain) - at, " %04X:%04X", (Bit16u)(rcs - g_privLoadSeg), rip);
+            const Bit16u next = mem_readw(stack + bp);
+            if (next <= bp) break;
+            bp = next;
+        }
+        wclog(1, "Privateer: the game reports error %04X%s (near heap free %d, largest block %d; from%s)", code,
+              code == 0x1303 ? ": its near heap has no block big enough (out of memory: the program ends)" : "", total, largest, chain);
         return true;
     }
     if (ip == kWingSpawn && codeSeg == (Bit16u)(g_privLoadSeg + kSeg077)) {
@@ -4244,6 +4279,11 @@ static void copy_bolts_frame() {
     }
 }
 
+// (the ship's weapons record still the one the call was queued with)
+static bool weapons_args_ok(const PrivCall &c) {
+    return priv_r16((Bit16u)(c.guardObj + kShipWeapons)) == (Bit16u)c.args[0] && priv_r16((Bit16u)(c.guardObj + kShipWeapons + 2)) == (Bit16u)c.args[1];
+}
+
 bool priv_fire_station(int station, const PrivVolleyData *v) {
     const Bit16u ship = priv_r16(kPlayerShip);
     if (!ship || !priv_ship_is_alive(ship) || station < 1 || station > 2 || g_calls.size() >= 8) return false;
@@ -4260,6 +4300,9 @@ bool priv_fire_station(int station, const PrivVolleyData *v) {
     c.args.push_back(kScene);
     c.guardObj = ship;
     c.guardVtable = kShipVtable;
+    c.guardModelOff = priv_r16((Bit16u)(ship + 0x56));
+    c.guardModelSeg = priv_r16((Bit16u)(ship + 0x58));
+    c.guardArgs = weapons_args_ok;
     c.before = station_shot_before;
     c.done = station_shot_done;
     c.tag = ship;
@@ -4330,6 +4373,9 @@ bool priv_tractor_station(int station, Bit16u target) {
     c.args.push_back(kScene);
     c.guardObj = ship;
     c.guardVtable = kShipVtable;
+    c.guardModelOff = priv_r16((Bit16u)(ship + 0x56));
+    c.guardModelSeg = priv_r16((Bit16u)(ship + 0x58));
+    c.guardArgs = weapons_args_ok;
     c.before = tractor_before;
     c.done = tractor_done;
     c.tag = ship;

@@ -1588,6 +1588,19 @@ ship destroyed in the pilot's game by the gunner's neutron guns (62 a hit).
   gap say flying, `flying_for_room`), the ship back within it is the flight going on (a jump when the system changed),
   and the way is cleared by the pilot's next launch.  (Measured natively, Oxford to Saxtogue and back, high resolution
   on and off: no such moment, the crew following each jump; the browser's ND to New Constantinople was not reproduced.)
+- **Error 0404 after jumps (2026-11-30, not understood yet).**  The user, a crew's pilot jumping New Detroit <->
+  New Constantinople six times (variable waits, the gunners following a little behind): "the game reports error 0404",
+  then FFFE / FFFC and the program's end; 18 more jumps later without it, and none natively in 7 crew jumps and 12
+  alone from the user's TURRET_1 save (high resolution on).  0404 is the game's memory manager (seg134: seven handlers
+  at ds:687C, "handler %d attached with %ld bytes available"; seg134:0364 checks the one asked for: 0403 past 6, 0404
+  not attached) -- a block whose handler byte is garbage being freed or used (the destructor at seg003:1342 frees six
+  such blocks), so something had written over memory.  Not the turrets' pointers (ovr328 makes and frees them, ds:143D
+  and ds:143F zeroed with them), not the player's ship (a jump keeps its object, weapons record and damage model:
+  measured, "our ship's object made anew" never logged).  Done meanwhile: the game's errors are logged with their call
+  chain (the far returns, as paragraphs from the load), and a queued call of ours checks the far records its arguments
+  were read from before it runs (`guardArgs`: a gunner's volley and the tractor -- the ship's weapons record; an AI's new
+  target -- the brain's field and the target still a ship of the scene; with the damage model's pointer as the hits'
+  calls had), dropped when they changed.
 - **Launching before the pilot flies** (the user, 2026-11-30: "when a player launched 2 seconds after the main hero
   hey "crashed into" the main hero and died which caused tons of damage--could we prevent launch until the system is
   in a godo state").  The launch clicked during the pilot's take-off was the gunner's own ship (the pilot not yet
