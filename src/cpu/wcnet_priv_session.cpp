@@ -3228,6 +3228,19 @@ void crew_comms_frame() {
         if (!p.used || !p.obj || p.parked || p.pod || p.seat != 0 || !priv_ship_alive(p.obj, p.otype)) continue;
         const int m = priv_ship_comm_take(p.obj);
         if (m < 0) continue;
+        static double toldAt = -1e9;
+        static int toldMsg = -1;
+        static Bit32u toldId;
+        const double now = PIC_FullIndex();
+        if (!priv_crew_comm_chosen() || (m == toldMsg && p.id == toldId && now - toldAt < 3000)) {
+            static unsigned dropped;
+            if (dropped++ % 50 == 0) wclog(1, "Privateer: crew: comm message %d in our copy of the pilot's %s not ours (its own AI's, or said already): not told (%u so far)",
+                                           m, p.cast.c_str(), dropped);
+            continue;
+        }
+        toldAt = now;
+        toldMsg = m;
+        toldId = p.id;
         NetworkMessage msg;
         msg.mutable_priv_crew_comm()->set_player((Bit32u)g_net->self);
         msg.mutable_priv_crew_comm()->set_id(p.id);

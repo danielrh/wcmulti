@@ -1596,6 +1596,12 @@ ship destroyed in the pilot's game by the gunner's neutron guns (62 a hit).
   a jump when it has none before the crew's J (`priv_ship_jump_fuel_atleast`): the pilot's game, whose ship it is,
   decided the jump.  Measured: the gunner's drive emptied with `!privjdrv=0`, the pilot's jump to Saxtogue followed
   ("our copy's jump drive was empty: given a jump").  The gunner's own ship is its own again at the landing.
+- **The crew's comm choices only (2026-11-30).**  A gunner's log: "our comm message 0 for the pilot's MIL_AA ... told
+  to the pilot's game" 33 times in a row, then the militia's "This is your last run!".  A copy of the pilot's ship
+  that has just said a line thinks for a while (`priv_let_think`), and its own AI writes its comm record too: it was
+  taken for the crew member's choice and handed to the pilot's real militia ship, frame after frame.  Now a choice is
+  told only within 3 s of a digit pressed by the crew member in flight (`priv_crew_comm_chosen`), the same one to the
+  same ship not again within 3 s; the others are logged ("not ours ... not told").
 - **Error 0404 after jumps (2026-11-30, not understood yet).**  The user, a crew's pilot jumping New Detroit <->
   New Constantinople six times (variable waits, the gunners following a little behind): "the game reports error 0404",
   then FFFE / FFFC and the program's end; 18 more jumps later without it, and none natively in 7 crew jumps and 12

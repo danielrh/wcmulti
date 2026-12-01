@@ -65,6 +65,7 @@ int g_rigJump;
 bool g_rigJumpAsked;
 bool g_jdrvAsked;
 int g_jdrvSet = -1;
+double g_commKeyAt = -1e9;                  // (a crew member's) a digit pressed in flight, when
 int g_role, g_turret;                       // the room's word: 1 the pilot, 2 a gunner in that turret
 Ship g_mine;                                // (the pilot's side) our ship as the game wrote it at our last launch
 unsigned g_mineSerial;
@@ -954,6 +955,7 @@ bool priv_crew_key(int kbdKey, bool pressed) {
         return true;
     }
     if (!pressed || priv_tapping() || !priv_in_flight() || g_ownFlight || (g_role != 2 && !rig_gunner())) return false;
+    if ((kbdKey >= KBD_1 && kbdKey <= KBD_9) || kbdKey == KBD_0) g_commKeyAt = PIC_FullIndex();     // (a comm menu's choice, perhaps)
     if (g_role == 2 && g_flight.joined && (kbdKey == KBD_s || kbdKey == KBD_enter || kbdKey == KBD_tab)) {
         // The crew's hand on the ship's power (the user, 2026-11-25: the game's shield level from a crew seat "is too
         // destructive. Can we have toggle like s to rebalance shields to be more even and enter to draw shield energy
@@ -993,6 +995,15 @@ void priv_crew_take_key(int seat, int key) {
 }
 
 bool priv_crew_no_wings() { return g_role == 2; }
+
+// The comm menu's choice in a copy's record is ours only after a digit of ours: the copy of a ship that has just said a
+// line thinks for a while (priv_let_think), and its own AI writes its record too -- forwarded, the pilot's real ship was
+// sent "message 0" every frame for seconds (a militia's: "This is your last run!", the pilot destroyed later; the
+// user's gunner's log, 2026-11-30)
+bool priv_crew_comm_chosen() {
+    const double now = PIC_FullIndex();
+    return g_role == 2 && now - g_commKeyAt >= 0 && now - g_commKeyAt < 3000;
+}
 
 bool priv_crew_hit(Bit16u target, Bit16u source) {
     (void)source;
