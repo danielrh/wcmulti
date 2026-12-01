@@ -40,6 +40,7 @@
 #include "cpu.h"
 #include "pic.h"
 #include "lazyflags.h"
+#include "vga.h"
 #include "wcnet_tv_sig.h"
 
 namespace wc {
@@ -574,6 +575,50 @@ bool mask_fill(Run &m, Bit32u esi_, Bit32u edi_, Bit32u ebx_) {
     return true;
 }
 
+// !tvspanmap=<name> (a figure's aid, nothing else changes): one frame's pixels marked by the twin that drew them.  Armed
+// at a frame's top, it records the next frame (each twin's row of the frame buffer compared before and after it: the
+// bytes it changed are its); at the frame's top after that, WCNET_DUMP_DIR/<name>-pic.ppm (the frame buffer as drawn,
+// the palette's colours) and <name>-ids.pgm (each pixel the SpanId that drew it, 0: none of the twins this frame: the
+// game's own code, or left as it was).
+struct SpanMap {
+    int state = 0;                  // 0 off, 1 armed, 2 recording
+    std::string name;
+    std::vector<Bit8u> ids;         // kMapW x kMapH
+    Bit32u row = 0, y = 0;
+    Bit8u before[640];
+    std::vector<Bit8u> whole;       // (the cockpit copy: the whole frame before it)
+} g_map;
+const Bit32u kMapW = 640, kMapH = 480;
+
+inline Bit32u frame_row(Bit32u y) { return ram(D(I_ROWS) + y * 4, 4) ? host_readd(MemBase + D(I_ROWS) + y * 4) : 0; }
+
+inline void map_before(Bit32u ebx) {
+    if (g_map.state != 2) return;
+    g_map.y = ebx;
+    g_map.row = ebx < kMapH ? frame_row(ebx) : 0;
+    if (g_map.row && ram(g_map.row, kMapW)) memcpy(g_map.before, MemBase + g_map.row, kMapW);
+    else g_map.row = 0;
+}
+
+inline void map_after(int s, const Run &m) {
+    if (g_map.state != 2 || !g_map.row) return;
+    for (Bit32u x = 0; x < kMapW; x++)
+        if (MemBase[g_map.row + x] != g_map.before[x]) g_map.ids[g_map.y * kMapW + x] = (Bit8u)s;
+    // (a routine that writes every pixel of its span: the whole span is its, a pixel left the colour it was too --
+    // the far haze is the same colour frame after frame; the depth-tested and see-through ones only where they changed)
+    const bool every = s != S_ZBUF_LIT && s != S_AFFINE_CLEAR && s != S_MASK_FILL;
+    if (every && m.nreg && !m.snap && m.reg[0].lo >= g_map.row && m.reg[0].lo + m.first <= g_map.row + kMapW)
+        memset(&g_map.ids[g_map.y * kMapW + (m.reg[0].lo - g_map.row)], s, m.first);
+}
+
+// the frame's rows (contiguous: rows 0..h-1 from row 0's address, kMapW apart)
+Bit32u map_rows() {
+    const Bit32u r0 = frame_row(0);
+    Bit32u h = 0;
+    while (h < kMapH && frame_row(h) == r0 + h * kMapW) h++;
+    return ram(r0, h * kMapW) ? h : 0;
+}
+
 typedef bool (*Twin)(Run &m, Bit32u esi, Bit32u edi, Bit32u ebx);
 
 Twin twin_of(int s) {
@@ -997,7 +1042,10 @@ int poly(Snap *snap, Regs &out, int handAt = -1) {
             if (!e2) break;
         }
         Run sm;
-        if (rows++ == handAt || !t(sm, e1, e2, y)) {
+        map_before(y);
+        const bool drew = rows++ != handAt && t(sm, e1, e2, y);
+        if (drew) map_after(s, sm);
+        if (!drew) {
             if (rows - 1 != handAt) g_st.given[s]++;
             if (snap) {
                 snap->put_back();
@@ -1036,6 +1084,56 @@ int poly(Snap *snap, Regs &out, int handAt = -1) {
 }
 
 }  // namespace
+
+void tv_span_map_arm(const std::string &name) {
+    g_map.name = name;
+    g_map.state = 1;
+}
+
+void tv_span_map_frame() {
+    if (g_map.state == 1) {
+        g_map.ids.assign(kMapW * kMapH, 0);
+        g_map.state = 2;
+        return;
+    }
+    if (g_map.state != 2) return;
+    g_map.state = 0;
+    const Bit32u h = map_rows(), r0 = frame_row(0);
+    const char *dir = getenv("WCNET_DUMP_DIR");
+    const std::string base = std::string(dir && dir[0] ? dir : ".") + "/" + g_map.name;
+    if (!h) {
+        wclog(1, "Terminal Velocity: span map %s: no frame buffer", g_map.name.c_str());
+        return;
+    }
+    if (FILE *f = fopen((base + "-pic.ppm").c_str(), "wb")) {
+        fprintf(f, "P6\n%u %u\n255\n", kMapW, h);
+        for (Bit32u i = 0; i < h * kMapW; i++) {
+            const RGBEntry &c = vga.dac.rgb[MemBase[r0 + i]];
+            const Bit8u rgb[3] = { (Bit8u)(c.red << 2 | c.red >> 4), (Bit8u)(c.green << 2 | c.green >> 4), (Bit8u)(c.blue << 2 | c.blue >> 4) };
+            fwrite(rgb, 1, 3, f);
+        }
+        fclose(f);
+    }
+    if (FILE *f = fopen((base + "-ids.pgm").c_str(), "wb")) {
+        fprintf(f, "P5\n%u %u\n255\n", kMapW, h);
+        fwrite(g_map.ids.data(), 1, h * kMapW, f);
+        fclose(f);
+    }
+    // (and the shadows' 64 x 64 mask as the frame's last shadow left it: Shadows Pentium draws each craft into it)
+    if (ram(D(I_MASK), 64 * 64)) {
+        if (FILE *f = fopen((base + "-mask.pgm").c_str(), "wb")) {
+            fprintf(f, "P5\n64 64\n1\n");
+            fwrite(MemBase + D(I_MASK), 1, 64 * 64, f);
+            fclose(f);
+        }
+    }
+    unsigned counts[S_COUNT + 1] = {0};
+    for (Bit32u i = 0; i < h * kMapW; i++) counts[std::min<unsigned>(g_map.ids[i], S_COUNT)]++;
+    std::string c;
+    char b[32];
+    for (int k = 0; k <= S_COUNT; k++) if (counts[k]) { snprintf(b, sizeof(b), " %d:%u", k, counts[k]); c += b; }
+    wclog(1, "Terminal Velocity: span map %s (640x%u):%s", g_map.name.c_str(), h, c.c_str());
+}
 
 void tv_span_reset() {
     g_ready = false;
@@ -1188,7 +1286,10 @@ bool tv_span_call() {
     }
     Run m;
     m.snap = g_mode == 2;
-    if (!t(m, reg_esi, reg_edi, reg_ebx)) {
+    map_before(reg_ebx);
+    const bool drew = t(m, reg_esi, reg_edi, reg_ebx);
+    if (drew) map_after(s, m);
+    if (!drew) {
         // (nothing written: every twin gives back before its first write)
         g_st.given[s]++;
         return false;
@@ -1224,10 +1325,14 @@ bool tv_native_entry() {
     if (s == S_COCKPIT_COPY) {
         Run m;
         m.snap = check;
+        const Bit32u r0 = frame_row(0), mh = g_map.state == 2 ? map_rows() : 0;
+        if (mh) g_map.whole.assign(MemBase + r0, MemBase + r0 + mh * kMapW);
         if (!cockpit_copy(m, r)) {
             g_st.given[s]++;
             return false;
         }
+        for (Bit32u i = 0; i < mh * kMapW; i++)
+            if (MemBase[r0 + i] != g_map.whole[i]) g_map.ids[i] = (Bit8u)S_COCKPIT_COPY;
         snap_of(m, snap);
         g_st.native[s]++;
     } else if (s == S_HEIGHT) {

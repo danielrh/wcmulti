@@ -1115,6 +1115,45 @@ void decide_owners(double now) {
     }
 }
 
+// WCNET_TV_OWNLOG=1 (a figure's aid, nothing else changes): four times an emulated second outdoors, the pilots' places
+// and every live moving object within 900 units of ours with its owner, as this machine knows them (on a guest the
+// host's word):  "ownlog <ms> self <seat> P <seat>:<x>:<z> ... O <index>:<class>:<x>:<z>:<owner>:<awake> ..."  (world
+// units, x and z: the ground's plane; awake: the game updates it this frame, wherever it is flown).
+void owners_log(double now) {
+    static const bool on = getenv("WCNET_TV_OWNLOG") != NULL;
+    static double at = -1e9;
+    if (!on || !tv_in_flight() || tv_space() != 0 || now - at < 250) return;
+    at = now;
+    TvShip me;
+    tv_player(&me);
+    const int self = g_net->self < 0 ? 0 : g_net->self;
+    char b[96];
+    std::string line;
+    for (int s = 0; s < kMaxSeats; s++) {
+        const Remote &r = g_net->remotes[s];
+        const Bit32s *p = s == self ? me.pos : r.pos;
+        if (s != self && !(r.known && r.flying && r.space == 0)) continue;
+        snprintf(b, sizeof(b), " %d:%.1f:%.1f", s, p[0] / kUnit, p[2] / kUnit);
+        line += b;
+    }
+    line += " O";
+    int shown = 0;
+    for (size_t i = 0; i < g_objs.size() && shown < 160; i++) {
+        const ObjSync &os = g_objs[i];
+        if (!os.mobile) continue;
+        const Bit32u o = tv_object_addr((int)i);
+        if (!o || (Bit32s)tv_r32(o + 0x1c) <= 0) continue;
+        Bit32s at3[3];
+        for (int k = 0; k < 3; k++) at3[k] = (Bit32s)tv_r32(o + 4 * k);
+        if (dist2(at3, me.pos) > 900.0 * 900.0) continue;
+        snprintf(b, sizeof(b), " %d:%d:%.1f:%.1f:%d:%d", (int)i, tv_object_class((int)i), at3[0] / kUnit, at3[2] / kUnit, os.owner,
+                 (Bit32s)tv_r32(o + 0x20) == 0 ? 1 : 0);
+        line += b;
+        shown++;
+    }
+    wclog(1, "Terminal Velocity: ownlog %.0f self %d P%s", now, self, line.c_str());
+}
+
 // Our moving objects' places (those flown here, updated since the last report).
 void send_objects() {
     // (in a tunnel each game flies the tunnel's craft itself; a pilot new to the place has old copies)
@@ -1409,6 +1448,7 @@ void tv_session_frame() {
         decided = decide;
         if (decide) decide_owners(now);
     }
+    owners_log(now);
     // the others' shots, made as our own player's (they fly here as there; their hits are their shooter's to tell)
     for (size_t i = 0; i < g_shots.size(); i++) {
         const TvShot &sh = g_shots[i].second;

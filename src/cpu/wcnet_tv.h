@@ -79,6 +79,8 @@ bool tv_script_item(const std::string &item, double t);
 // drawn, the call to be stepped over); at the cockpit copy's entry (its place; true: made, returned from); the check
 // mode's return to the game's code after its own (WCNET_TV_SPANS=check: true if it was the one awaited).
 void tv_span_reset();
+void tv_span_map_arm(const std::string &name);  // !tvspanmap=<name>: the next frame's pixels by the twin that drew them
+void tv_span_map_frame();                         // (at each frame's top)
 bool tv_span_setup(Bit32u codeDelta, Bit32u codeLo, Bit32u codeHi);
 bool tv_span_checking();
 bool tv_span_call();

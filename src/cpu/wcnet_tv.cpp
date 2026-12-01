@@ -536,6 +536,7 @@ void tv_check_hooks(Bit32u eip) {
         g_counts[0]++;
         tv_pilot_frame();
         tv_session_frame();
+        tv_span_map_frame();
         if (!call_next(TV_AT_FRAME, eip)) pace_frame();
     } else if (eip == g_places[P_DRAW]) {
         if (call_returned(eip)) {
@@ -811,6 +812,10 @@ Bit32u tv_data(int id) { return g_found && id >= 0 && id < D_COUNT ? g_data[id] 
 
 bool tv_script_item(const std::string &item, double t) {
     if (tv_pilot_item(item, t)) {
+        return true;
+    }
+    if (item.compare(0, 11, "!tvspanmap=") == 0) {
+        tv_span_map_arm(item.substr(11));
         return true;
     }
     if (item == "!tvpos") {
