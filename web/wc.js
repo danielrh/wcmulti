@@ -940,9 +940,11 @@ function listSaves() {
   }
 }
 
+const SAVE_HINT = $("saveHint").textContent;      // (Wing Commander's own; a game's registry `saveHint` its own)
 function describeSaves() {
   const files = saveFiles();
   $("saves").hidden = savePatterns().length === 0;
+  $("saveHint").textContent = (gameInfo() && gameInfo().saveHint) || SAVE_HINT;
   if (!savePatterns().length) return;
   listSaves();
   const kept = files.map(storedSave).filter(Boolean);

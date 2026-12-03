@@ -1628,6 +1628,19 @@ bool wc3_script_item(const std::string &item, double t) {
         wclog(1, "key script %.1fs: wc3 calls at %06x", t, (unsigned)g_callPlace);
         return true;
     }
+    if (item.compare(0, 8, "!w3save=") == 0) {
+        // !w3save=<slot>[:<description>]: the game saved there, as Duty Logs' Save does (a test aid: C:\000000NN.WSG and
+        // the index WSG_NDX.WSG; at the room's frame, so in the Victory's rooms only)
+        std::string spec = item.substr(8), desc = "TEST";
+        const size_t colon = spec.find(':');
+        if (colon != std::string::npos) { desc = spec.substr(colon + 1); spec = spec.substr(0, colon); }
+        const Bit32u args[2] = { (Bit32u)atoi(spec.c_str()), 0 };
+        wc3_queue_call_str(0, kFnSave, 2, args, 1, desc.substr(0, 20), NULL, [](int slot, Bit32u eax) {
+            wclog(1, "wc3: saved in slot %d (%08x)", slot, (unsigned)eax);
+        }, (int)args[0]);
+        wclog(1, "key script %.1fs: wc3 save %s", t, item.c_str() + 8);
+        return true;
+    }
     if (item.compare(0, 8, "!w3call=") == 0) {
         // !w3call=<hex function>[:<hex argument>...]: the game's function called at the place !w3callat= named
         std::vector<Bit32u> v;
