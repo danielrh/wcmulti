@@ -54,6 +54,20 @@ void wc3_set_gump_register(int gump);
 void wc3_run_gump_code(Bit32u index, bool (*before)(int tag), void (*done)(int tag, Bit32u eax), int tag);
 void wc3_go_flight_control();       // (idle in a room) the gameflow leaves it for Flight Control
 
+// Flight.  A ship as the game has it: position (32-bit units, 240 a second at 1 kps; y forward, z up at rest),
+// orientation 3 x 3 8.8 fixed (rows right, forward, up), speed 24.8 kps.
+struct Wc3Ship {
+    Bit32s pos[3];
+    Bit32s mat[9];
+    Bit32s speed;
+    bool launched;              // (ours: moved since the flight began)
+};
+bool wc3_flying();                  // space objects updated within the last half second
+Bit32u wc3_flight_frames();         // our ship's updates since the flight began
+bool wc3_local_ship(Wc3Ship *out);  // our own (false: not flying)
+bool wc3_wingman_ship(Wc3Ship *out);    // the wingman's ship (the other pilot's) as it is here
+void wc3_set_remote(const Wc3Ship *in);  // the other pilot's latest report (NULL: none)
+
 // The session's (wcnet_wc3_session.cpp).
 void wc3_session_tick();
 void wc3_session_shutdown();

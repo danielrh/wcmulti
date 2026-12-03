@@ -43,14 +43,34 @@ enum : Bit32u {
     kFnGfExecute = 0x81680,     // (code) execute(index, -1): a gump's code run (its id in register 6 first)
     kAtGfRoomCode = 0x845FC,    // (code) the return from execute(index) of a room's code as the room is entered
     kFnGfFrame = 0x863FC,       // (code) a gameflow function run every frame of a room (our calls made at its entry)
+    // flight: a space object's update, once a frame each ([esp+4] at the entry, ESI after: its name record)
+    kFnObjectUpdate = 0x3315C,
+    kAtBrainCall = 0x3364F,     // its brain's think called (the AI pilot's: steering, guns): skipped for a remote pilot's ship
+    kAtBrainReturn = 0x33661,   // (where the call returns, its result in EAX)
+    kAtAfterMove = 0x33718,     // its flight model has moved it
+    kObjPos = 0x28, kObjMat = 0x34, kObjSpeed = 0x5C,
     kGfRoomHead = 0xFACE0032,   // a room's code begins: 0xFACE0032, its id (the hangar 7, Flight Control 16, ...)
 };
 
 // The returns of the gump classes' click handlers' calls of execute (call + 5): a hotspot clicked.
 const Bit32u kClickReturns[] = { 0x75833, 0x76C7E, 0x796DA, 0x7982E, 0x79BBE, 0x79FB6, 0x7A8A3, 0x7AA3F, 0x7C5B8, 0x7D132 };
 
+// The wingmen's objects' names (the gameflow's choices: COBRA, VAGABOND, FLASH, HOBBES, VAQUERO, MANIAC, FLINT): the one
+// in our flight is the other pilot's ship.
+const char *const kWingmen[] = { "HOBBES", "FLINT", "VAGAB", "COBRA", "MANIAC", "VAQUERO", "FLASH" };
+
 bool g_found = false;
 int g_room = -1;
+// flight
+struct SpaceObj { std::string name; double seen; };
+std::map<Bit32u, SpaceObj> g_objects;   // (live objects by their name record, pruned when not seen for 2 s; at most 512)
+Bit32u g_flightFrames = 0;
+double g_flightAt = -1e9;               // (an object last updated)
+Bit32u g_wingman = 0;                   // the other pilot's ship (0 none)
+bool g_launched = false;                // (our ship has moved since the flight began)
+Wc3Ship g_remote;
+bool g_remoteKnown = false;
+double g_remoteAt = -1e9;
 double g_frameAt = -1e9;            // (the gameflow's frame function last entered)
 Bit32u g_base = 0;
 Bit16u g_cs = 0;
@@ -123,6 +143,9 @@ struct Saved {
     int nargs;
 } g_saved = { false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 Bit32u g_callPlace = 0;             // (research: !w3callat=; the session's own places otherwise)
+// (research: !w3ret=<eip>[:<n>]: who calls a function, its first stack words and the return chain by EBP)
+Bit32u g_retAt = 0;
+int g_retLeft = 0;
 
 bool run_calls(Bit32u eip) {
     if (g_saved.active && eip == g_saved.place && reg_esp == g_saved.esp - 4u * (Bit32u)g_saved.nargs) {
@@ -159,6 +182,170 @@ bool run_calls(Bit32u eip) {
         return true;
     }
     return false;
+}
+
+// (research: the gameflow's state logged as it changes)
+void gameflow_watch() {
+    static Bit32u was[5] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF };
+    static Bit32u flagsWas[0x100];
+    static bool flagsKnown = false;
+    Bit32u now[5] = { wc3_r32(kGfAct), wc3_r32(kGfScene), wc3_r32(kGfMission), wc3_r32(kGfSuspended), wc3_r32(kGfHalt) };
+    if (memcmp(now, was, sizeof(now)) != 0) {
+        wclog(1, "wc3 gameflow: act %d scene %d mission %d suspended %d halt %d ip %d (t=%.1f)", (int)now[0], (int)now[1],
+              (int)now[2], (int)now[3], (int)now[4], (int)wc3_r32(kGfIp), PIC_FullIndex() / 1000.0);
+        memcpy(was, now, sizeof(now));
+    }
+    std::string changed;
+    for (int i = 0; i < 0x100; i++) {
+        const Bit32u v = wc3_r32(kGfFlags + 4 * (Bit32u)i);
+        if (flagsKnown && v != flagsWas[i]) {
+            char one[32];
+            snprintf(one, sizeof(one), " %d=%d", i, (int)v);
+            changed += one;
+        }
+        flagsWas[i] = v;
+    }
+    flagsKnown = true;
+    if (!changed.empty()) wclog(1, "wc3 gameflow flags:%s (t=%.1f)", changed.c_str(), PIC_FullIndex() / 1000.0);
+}
+
+bool wingman_name(const std::string &n) {
+    for (size_t i = 0; i < sizeof(kWingmen) / sizeof(kWingmen[0]); i++) {
+        if (n.compare(0, strlen(kWingmen[i]), kWingmen[i]) == 0) return true;
+    }
+    return false;
+}
+
+std::string object_name(Bit32u rec) {
+    std::string n;
+    for (int i = 0; i < 8; i++) {
+        const Bit8u c = wc3_r8(rec + (Bit32u)i);
+        if (!c) break;
+        n += (char)c;
+    }
+    return n;
+}
+
+void read_ship(Bit32u rec, Wc3Ship *out) {
+    for (int i = 0; i < 3; i++) out->pos[i] = (Bit32s)wc3_r32(rec + kObjPos + 4 * (Bit32u)i);
+    for (int i = 0; i < 9; i++) out->mat[i] = (Bit32s)wc3_r32(rec + kObjMat + 4 * (Bit32u)i);
+    out->speed = (Bit32s)wc3_r32(rec + kObjSpeed);
+}
+
+void write_ship(Bit32u rec, const Wc3Ship &in) {
+    for (int i = 0; i < 3; i++) wc3_w32(rec + kObjPos + 4 * (Bit32u)i, (Bit32u)in.pos[i]);
+    for (int i = 0; i < 9; i++) wc3_w32(rec + kObjMat + 4 * (Bit32u)i, (Bit32u)in.mat[i]);
+    wc3_w32(rec + kObjSpeed, (Bit32u)in.speed);
+}
+
+// A flight's object about to be updated: catalogued; the flight's first frame starts the flight's state over.
+void object_update(Bit32u rec) {
+    const double now = PIC_FullIndex();
+    if (now - g_flightAt > 2000) {
+        g_objects.clear();
+        g_flightFrames = 0;
+        g_wingman = 0;
+        g_launched = false;
+        wclog(1, "wc3: a flight begins");
+    }
+    g_flightAt = now;
+    if (rec == wc3_r32(kPlayerShip)) g_flightFrames++;
+    std::map<Bit32u, SpaceObj>::iterator it = g_objects.find(rec);
+    if (it == g_objects.end()) {
+        if (g_objects.size() >= 512) {
+            for (std::map<Bit32u, SpaceObj>::iterator j = g_objects.begin(); j != g_objects.end();) {
+                if (now - j->second.seen > 2000) g_objects.erase(j++); else ++j;
+            }
+            if (g_objects.size() >= 512) return;
+        }
+        SpaceObj o;
+        o.name = object_name(rec);
+        o.seen = now;
+        g_objects[rec] = o;
+        wclog(1, "wc3: object %06x %s", (unsigned)rec, o.name.c_str());
+        if (!g_wingman && wingman_name(o.name)) {
+            g_wingman = rec;
+            wclog(1, "wc3: %s is the wingman's ship: the other pilot's", o.name.c_str());
+        }
+    } else {
+        it->second.seen = now;
+    }
+}
+
+// (a remote pilot's ship: where its last report has it now, the report's speed carried on along its nose)
+void apply_remote(Bit32u rec) {
+    if (!g_remoteKnown || !wc3_session_active()) return;
+    Wc3Ship s = g_remote;
+    const double dt = (PIC_FullIndex() - g_remoteAt) / 1000.0;
+    if (dt > 0 && dt < 1.0) {
+        // 240 units a second per kps (speed 24.8): forward = the matrix's second row (8.8)
+        const double units = (double)s.speed / 256.0 * 240.0 * dt;
+        for (int i = 0; i < 3; i++) s.pos[i] += (Bit32s)(units * (double)s.mat[3 + i] / 256.0);
+    }
+    write_ship(rec, s);
+}
+
+void check_hooks_inner(Bit32u eip) {
+    if (eip == g_callPlace && g_callPlace && run_calls(eip)) return;
+    if (eip == g_retAt && g_retLeft > 0) {
+        g_retLeft--;
+        std::string chain;
+        Bit32u bp = reg_ebp;
+        for (int i = 0; i < 8 && bp; i++) {
+            char one[16];
+            snprintf(one, sizeof(one), " %06x", (unsigned)wc3_r32(bp + 4));
+            chain += one;
+            const Bit32u next = wc3_r32(bp);
+            if (next <= bp) break;
+            bp = next;
+        }
+        wclog(1, "wc3 ret: %06x called from %06x, stack %08x %08x %08x, ebp chain%s (t=%.2f)", (unsigned)eip,
+              (unsigned)wc3_r32(reg_esp), (unsigned)wc3_r32(reg_esp + 4), (unsigned)wc3_r32(reg_esp + 8),
+              (unsigned)wc3_r32(reg_esp + 12), chain.c_str(), PIC_FullIndex() / 1000.0);
+    }
+    if (eip == kFnGfFrame) {
+        g_frameAt = PIC_FullIndex();
+        if (!g_callPlace && run_calls(eip)) return;
+    }
+    if (eip == kFnGfExecute && !g_saved.active) {
+        const Bit32u ret = wc3_r32(reg_esp), ip = wc3_r32(reg_esp + 4);
+        if (ret == kAtGfRoomCode && ip < 0x1200 && wc3_r32(kGfCode + 4 * ip) == kGfRoomHead) {
+            const int room = (int)wc3_r32(kGfCode + 4 * (ip + 1));
+            if (room != g_room) wclog(1, "wc3: room %d entered", room);
+            g_room = room;
+        }
+        bool click = false;
+        for (size_t i = 0; i < sizeof(kClickReturns) / sizeof(kClickReturns[0]); i++) click = click || ret == kClickReturns[i];
+        if (click && wc3_session_gump(g_room, (int)wc3_r32(kGfRegs + 4 * 6), ip)) {
+            reg_eip = CPU_Pop32();      // (swallowed: back to the handler as if the code had run and done nothing)
+            reg_eax = 0;
+            return;
+        }
+    }
+    if (eip == kFnGfExecute && getenv("WC3_GFCALLS")) {
+        // (research: every run of a gump's code: its index, the gump's id, the room, the caller, the first words)
+        const Bit32u ip = wc3_r32(reg_esp + 4), ret = wc3_r32(reg_esp);
+        const Bit32u room = wc3_r32(kGfCode) == kGfRoomHead ? wc3_r32(kGfCode + 4) : 0xFFFFFFFF;
+        char words[128] = "";
+        for (int i = 0; i < 8 && ip < 0x1200; i++) {
+            char one[16];
+            snprintf(one, sizeof(one), " %08x", (unsigned)wc3_r32(kGfCode + 4 * (ip + (Bit32u)i)));
+            strncat(words, one, sizeof(words) - strlen(words) - 1);
+        }
+        wclog(1, "wc3 exec: index %d gump %d room %d from %06x:%s (t=%.1f)", (int)ip, (int)wc3_r32(kGfRegs + 4 * 6), (int)room,
+              (unsigned)ret, words, PIC_FullIndex() / 1000.0);
+    }
+    if (eip == kAtGfStatement) {
+        // (research, WC3_GFTRACE=1: every statement the gameflow runs, its index and words)
+        const Bit32u ip = reg_ecx;
+        char words[96] = "";
+        for (int i = 0; i < 6; i++) {
+            char one[16];
+            snprintf(one, sizeof(one), " %08x", (unsigned)wc3_r32(kGfCode + 4 * (ip + (Bit32u)i)));
+            strncat(words, one, sizeof(words) - strlen(words) - 1);
+        }
+        wclog(1, "wc3 gf: [%4u]%s (t=%.1f)", (unsigned)ip, words, PIC_FullIndex() / 1000.0);
+    }
 }
 
 }  // namespace
@@ -207,8 +394,6 @@ void wc3_w8(Bit32u off, Bit8u v) { mem_writeb_checked(g_base + off, v); }
 void wc3_w16(Bit32u off, Bit16u v) { mem_writew_checked(g_base + off, v); }
 void wc3_w32(Bit32u off, Bit32u v) { mem_writed_checked(g_base + off, v); }
 
-void gameflow_watch();
-
 void wc3_tick() {
     const double now = PIC_FullIndex();
     if (g_found && SegValue(cs) == g_cs && getenv("WC3_GFLOG")) gameflow_watch();
@@ -237,83 +422,63 @@ void wc3_tick() {
     if (getenv("WC3_GFTRACE")) wc_net_watch32[kAtGfStatement & 0xFFFF] = true;
     wc_net_watch32[kFnGfExecute & 0xFFFF] = true;
     wc_net_watch32[kFnGfFrame & 0xFFFF] = true;
+    wc_net_watch32[kFnObjectUpdate & 0xFFFF] = true;
+    wc_net_watch32[kAtBrainCall & 0xFFFF] = true;
+    wc_net_watch32[kAtAfterMove & 0xFFFF] = true;
     g_room = -1;
     if (getenv("WC3_GFCALLS")) wc_net_watch32[kFnGfExecute & 0xFFFF] = true;
     wclog(1, "wc3: Wing Commander III found, segment base %08x (CS %04x), paging %s", (unsigned)base, (unsigned)g_cs,
           PAGING_Enabled() ? "on" : "off");
 }
 
-// (research: the gameflow's state logged as it changes)
-void gameflow_watch() {
-    static Bit32u was[5] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF };
-    static Bit32u flagsWas[0x100];
-    static bool flagsKnown = false;
-    Bit32u now[5] = { wc3_r32(kGfAct), wc3_r32(kGfScene), wc3_r32(kGfMission), wc3_r32(kGfSuspended), wc3_r32(kGfHalt) };
-    if (memcmp(now, was, sizeof(now)) != 0) {
-        wclog(1, "wc3 gameflow: act %d scene %d mission %d suspended %d halt %d ip %d (t=%.1f)", (int)now[0], (int)now[1],
-              (int)now[2], (int)now[3], (int)now[4], (int)wc3_r32(kGfIp), PIC_FullIndex() / 1000.0);
-        memcpy(was, now, sizeof(now));
+bool wc3_flying() { return g_found && PIC_FullIndex() - g_flightAt < 500; }
+Bit32u wc3_flight_frames() { return g_flightFrames; }
+bool wc3_local_ship(Wc3Ship *out) {
+    const Bit32u rec = wc3_r32(kPlayerShip);
+    if (!wc3_flying() || !rec) return false;
+    read_ship(rec, out);
+    out->launched = g_launched;
+    return true;
+}
+bool wc3_wingman_ship(Wc3Ship *out) {
+    if (!wc3_flying() || !g_wingman) return false;
+    read_ship(g_wingman, out);
+    out->launched = true;
+    return true;
+}
+void wc3_set_remote(const Wc3Ship *in) {
+    if (!in) {
+        g_remoteKnown = false;
+        return;
     }
-    std::string changed;
-    for (int i = 0; i < 0x100; i++) {
-        const Bit32u v = wc3_r32(kGfFlags + 4 * (Bit32u)i);
-        if (flagsKnown && v != flagsWas[i]) {
-            char one[32];
-            snprintf(one, sizeof(one), " %d=%d", i, (int)v);
-            changed += one;
-        }
-        flagsWas[i] = v;
-    }
-    flagsKnown = true;
-    if (!changed.empty()) wclog(1, "wc3 gameflow flags:%s (t=%.1f)", changed.c_str(), PIC_FullIndex() / 1000.0);
+    g_remote = *in;
+    g_remoteKnown = true;
+    g_remoteAt = PIC_FullIndex();
 }
 
 void wc3_check_hooks(Bit32u eip) {
     if (SegValue(cs) != g_cs) return;
-    if (eip == g_callPlace && g_callPlace && run_calls(eip)) return;
-    if (eip == kFnGfFrame) {
-        g_frameAt = PIC_FullIndex();
-        if (!g_callPlace && run_calls(eip)) return;
+    if (eip == kFnObjectUpdate) {
+        object_update(wc3_r32(reg_esp + 4));
+        return;
     }
-    if (eip == kFnGfExecute && !g_saved.active) {
-        const Bit32u ret = wc3_r32(reg_esp), ip = wc3_r32(reg_esp + 4);
-        if (ret == kAtGfRoomCode && ip < 0x1200 && wc3_r32(kGfCode + 4 * ip) == kGfRoomHead) {
-            const int room = (int)wc3_r32(kGfCode + 4 * (ip + 1));
-            if (room != g_room) wclog(1, "wc3: room %d entered", room);
-            g_room = room;
+    if (eip == kAtBrainCall) {
+        if (reg_esi == g_wingman && g_wingman && g_remoteKnown && wc3_session_active()) {
+            reg_eip = kAtBrainReturn;   // (the AI's think skipped: the other pilot flies it)
+            reg_eax = 1;
         }
-        bool click = false;
-        for (size_t i = 0; i < sizeof(kClickReturns) / sizeof(kClickReturns[0]); i++) click = click || ret == kClickReturns[i];
-        if (click && wc3_session_gump(g_room, (int)wc3_r32(kGfRegs + 4 * 6), ip)) {
-            reg_eip = CPU_Pop32();      // (swallowed: back to the handler as if the code had run and done nothing)
-            reg_eax = 0;
-            return;
-        }
+        return;
     }
-    if (eip == kFnGfExecute && getenv("WC3_GFCALLS")) {
-        // (research: every run of a gump's code: its index, the gump's id, the room, the caller, the first words)
-        const Bit32u ip = wc3_r32(reg_esp + 4), ret = wc3_r32(reg_esp);
-        const Bit32u room = wc3_r32(kGfCode) == kGfRoomHead ? wc3_r32(kGfCode + 4) : 0xFFFFFFFF;
-        char words[128] = "";
-        for (int i = 0; i < 8 && ip < 0x1200; i++) {
-            char one[16];
-            snprintf(one, sizeof(one), " %08x", (unsigned)wc3_r32(kGfCode + 4 * (ip + (Bit32u)i)));
-            strncat(words, one, sizeof(words) - strlen(words) - 1);
+    if (eip == kAtAfterMove) {
+        const Bit32u player = wc3_r32(kPlayerShip);
+        if (reg_esi == player && !g_launched && (Bit32s)wc3_r32(player + kObjSpeed) != 0) {
+            g_launched = true;
+            wclog(1, "wc3: launched (frame %u)", (unsigned)g_flightFrames);
         }
-        wclog(1, "wc3 exec: index %d gump %d room %d from %06x:%s (t=%.1f)", (int)ip, (int)wc3_r32(kGfRegs + 4 * 6), (int)room,
-              (unsigned)ret, words, PIC_FullIndex() / 1000.0);
+        if (reg_esi == g_wingman && g_wingman) apply_remote(reg_esi);
+        return;
     }
-    if (eip == kAtGfStatement) {
-        // (research, WC3_GFTRACE=1: every statement the gameflow runs, its index and words)
-        const Bit32u ip = reg_ecx;
-        char words[96] = "";
-        for (int i = 0; i < 6; i++) {
-            char one[16];
-            snprintf(one, sizeof(one), " %08x", (unsigned)wc3_r32(kGfCode + 4 * (ip + (Bit32u)i)));
-            strncat(words, one, sizeof(words) - strlen(words) - 1);
-        }
-        wclog(1, "wc3 gf: [%4u]%s (t=%.1f)", (unsigned)ip, words, PIC_FullIndex() / 1000.0);
-    }
+    check_hooks_inner(eip);
 }
 
 bool wc3_tracing() {
@@ -417,6 +582,15 @@ bool wc3_script_item(const std::string &item, double t) {
             }, 0);
         }
         wclog(1, "key script %.1fs: wc3 call %s", t, item.c_str() + 8);
+        return true;
+    }
+    if (item.compare(0, 7, "!w3ret=") == 0) {
+        g_retAt = (Bit32u)strtoul(item.c_str() + 7, NULL, 16);
+        size_t colon = item.find(':');
+        g_retLeft = colon == std::string::npos ? 4 : atoi(item.c_str() + colon + 1);
+        wc_net_watch32[g_retAt & 0xFFFF] = true;
+        if (g_retAt < 0x10000) wc_net_watch[g_retAt] = true;
+        wclog(1, "key script %.1fs: wc3 callers of %06x", t, (unsigned)g_retAt);
         return true;
     }
     if (item.compare(0, 8, "!w3prof=") == 0) {

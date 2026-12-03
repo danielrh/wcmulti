@@ -26,6 +26,7 @@
 #include "wc_net.h"
 #include "net_config.h"
 #include "pic.h"
+#include "keyboard.h"
 
 extern std::string incoming_text;   // the line the emulator draws over the picture (sdlmain.cpp)
 
@@ -84,6 +85,12 @@ std::deque<Follow> g_follows;       // (a guest's) the host's follows not yet ta
 Bit32u g_followTaken = 0;           // (a guest's) the last serial taken
 bool g_followRunning = false;       // (a guest's) a follow's code queued or under way
 double g_roomMoveAt = -1e9;
+// flight
+Bit32u g_lastFrameSent = 0xFFFFFFFFu;
+bool g_wasFlying = false;
+bool g_remoteLaunched = false;      // (the other pilot's ship has left the bay this flight)
+int g_launchKey = 0;                // (a guest's launch: 1 the A key down, 2 up; 0 not yet)
+double g_launchKeyAt = 0;
 
 void notice(const std::string &text) {
     incoming_text = text;
@@ -259,6 +266,27 @@ void handle(Peer *p, NetworkMessage &msg) {
         out.mutable_wc3_state()->set_player((Bit32u)seat);
         if (g_net->host) out.mutable_wc3_state()->set_callsign(p->callsign);
         relay(p, [&](Peer *to) { to->conn.send_best_effort(out); });
+    } else if (msg.has_wc3_pilot()) {
+        if (!p->hello) return;
+        const Wc3Pilot &pl = msg.wc3_pilot();
+        const int seat = g_net->host ? p->player : (int)pl.player();
+        // (two pilots: the other is our wingman's ship; more: the host's for now)
+        if (pl.pos_size() == 3 && pl.mat_size() == 9 && (g_net->host || seat == 0)) {
+            Wc3Ship s;
+            for (int i = 0; i < 3; i++) s.pos[i] = pl.pos(i);
+            for (int i = 0; i < 9; i++) s.mat[i] = pl.mat(i);
+            s.speed = pl.speed();
+            s.launched = pl.launched();
+            wc3_set_remote(&s);
+            if (s.launched && !g_remoteLaunched) {
+                g_remoteLaunched = true;
+                wclog(1, "WC3: %s launched", seat >= 0 && seat < kMaxSeats ? g_net->remotes[seat].callsign.c_str() : "a pilot");
+            }
+        }
+        NetworkMessage out;
+        *out.mutable_wc3_pilot() = pl;
+        out.mutable_wc3_pilot()->set_player((Bit32u)seat);
+        relay(p, [&](Peer *to) { to->conn.send_best_effort(out); });
     } else if (msg.has_wc3_follow()) {
         if (!p->hello || g_net->host) return;   // (the host's to send)
         const Wc3Follow &f = msg.wc3_follow();
@@ -377,6 +405,61 @@ void follow_think(double now) {
     }
 }
 
+void send_pilot(const Wc3Ship &s, Bit32u frame) {
+    NetworkMessage msg;
+    Wc3Pilot *pl = msg.mutable_wc3_pilot();
+    pl->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
+    pl->set_frame(frame);
+    for (int i = 0; i < 3; i++) pl->add_pos(s.pos[i]);
+    for (int i = 0; i < 9; i++) pl->add_mat(s.mat[i]);
+    pl->set_speed(s.speed);
+    pl->set_launched(s.launched);
+    send_all(msg, true);
+}
+
+// In flight: our ship every frame; a guest still in the bay launched (the A key) once the host's ship is out of it.
+void flight_tick(double now) {
+    const bool flying = wc3_flying();
+    if (flying != g_wasFlying) {
+        g_wasFlying = flying;
+        g_remoteLaunched = false;
+        g_launchKey = 0;
+        g_lastFrameSent = 0xFFFFFFFFu;
+        if (!flying) wc3_set_remote(NULL);
+        wclog(1, "WC3: %s", flying ? "flying" : "out of the flight");
+    }
+    if (!flying || !others()) return;
+    static double logAt = 0;
+    if (now - logAt > 2000) {
+        logAt = now;
+        Wc3Ship me, wing;
+        if (wc3_local_ship(&me) && wc3_wingman_ship(&wing)) {
+            wclog(1, "WC3 flight: frame %u me %d %d %d fwd %d %d %d speed %d | wingman %d %d %d fwd %d %d %d speed %d",
+                  (unsigned)wc3_flight_frames(), me.pos[0], me.pos[1], me.pos[2], me.mat[3], me.mat[4], me.mat[5],
+                  me.speed >> 8, wing.pos[0], wing.pos[1], wing.pos[2], wing.mat[3], wing.mat[4], wing.mat[5], wing.speed >> 8);
+        }
+    }
+    Wc3Ship s;
+    const Bit32u frame = wc3_flight_frames();
+    if (frame != g_lastFrameSent && wc3_local_ship(&s)) {
+        g_lastFrameSent = frame;
+        send_pilot(s, frame);
+    }
+    if (!g_net->host && g_remoteLaunched && wc3_local_ship(&s) && !s.launched) {
+        if (g_launchKey == 0) {
+            KEYBOARD_AddKey(KBD_a, true);
+            g_launchKey = 1;
+            g_launchKeyAt = now;
+            notice(g_net->remotes[0].callsign + " launched: launching");
+        } else if (g_launchKey == 1 && now - g_launchKeyAt > 150) {
+            KEYBOARD_AddKey(KBD_a, false);
+            g_launchKey = 2;
+        } else if (g_launchKey == 2 && now - g_launchKeyAt > 3000) {
+            g_launchKey = 0;        // (not off yet: again)
+        }
+    }
+}
+
 }  // namespace
 
 void wc3_session_tick() {
@@ -397,6 +480,7 @@ void wc3_session_tick() {
         follow_think(now);
     }
     if (now - g_stateAt >= kStateEveryMs) send_state(now);
+    flight_tick(now);
     if (g_noticeAt > 0 && now - g_noticeAt > 6000) {
         incoming_text.clear();
         g_noticeAt = -1;

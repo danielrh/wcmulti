@@ -78,9 +78,21 @@ The host's clicks on Flight Control's briefing and flight deck and any choice in
 there are swallowed.  Verified natively (`scripts/wc3net-duo.sh`): the guest, left in the hangar, walked to Flight
 Control, saw the briefing, took Hobbes and went to the flight deck with the host.
 
-## 5. Next
+## 5. Flying together (first stage)
 
-1. The launch together (the A key in the bay), the flight: each machine's wingman object is the other pilot (positions,
-   orientation, speed; its AI held), the host's other ships the guests' (puppets), shots, hits, deaths, the end.
+Each space object is updated once a frame by 0x3315C (`[esp+4]` the object's name record; ESI after the prologue):
+its brain (`[obj+0x94]`, the AI pilot: steering, guns) called at 0x3364F..0x33661 (its vtable at +0x64C, slot 1),
+then the subsystems at +0x98, the flight model at +0x9C (0x3799C, the same for every ship: velocity into position),
++0xA0, +0xA4.  The layer catalogues the objects there, and on each machine the wingman's object (named after one of
+the gameflow's wingmen: HOBBES, FLINT, VAGABOND, COBRA, MANIAC, VAQUERO, FLASH) is the other pilot's ship: its brain's
+call skipped, its position, orientation and speed written after its flight model from the other pilot's report
+(Wc3Pilot every frame, best effort; carried on along its nose between reports).  A guest still in the bay presses A
+when the host has launched.  Verified natively: the host's turn and slowdown seen in the guest's Hobbes, the guest's
+straight run in the host's (positions logged every 2 s, `WC3 flight:`).
+
+## 6. Next
+
+1. The flight: shots (the other pilot's guns fired from its ship here), hits (the shooter's game decides, the owner
+   applies), the host's other ships the guests' (puppets by name), deaths, the mission's end and landing.
 2. The campaign together: a guest takes the host's saved game (same scripts, same flags).
 3. The browser: the 1.86 GB image read on demand (not held in memory), the page's game entry, speed.

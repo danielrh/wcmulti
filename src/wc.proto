@@ -856,6 +856,7 @@ message NetworkMessage {
     optional Wc3Hello wc3_hello = 130;
     optional Wc3State wc3_state = 131;
     optional Wc3Follow wc3_follow = 132;
+    optional Wc3Pilot wc3_pilot = 133;
 }
 
 // Wing Commander III (docs/wc3.md).  A pilot says hello; the host answers with its seat.
@@ -875,6 +876,18 @@ message Wc3State {
     optional sint32 scene = 5;
     optional bool in_flight = 6;
     optional string callsign = 7;       // (the host's relays: a guest's name for the other guests)
+}
+
+// A pilot in flight, every frame (best effort): its ship as the game has it (position, 32-bit units; orientation 3 x 3
+// 8.8 fixed, rows right forward up; speed 24.8 kps), launched from the bay or not yet.  The others fly it as their
+// wingman's ship.
+message Wc3Pilot {
+    optional uint32 player = 1;
+    optional uint32 frame = 2;
+    repeated sint32 pos = 3 [packed=true];
+    repeated sint32 mat = 4 [packed=true];
+    optional sint32 speed = 5;
+    optional bool launched = 6;
 }
 
 // The host ran one of the gameflow's hotspots the others follow (the briefing, the wingman chosen, the flight deck):
