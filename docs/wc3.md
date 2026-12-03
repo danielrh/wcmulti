@@ -218,7 +218,13 @@ choice and the flight deck, launched with the host, each flying the other as its
 
 ## 7. Next
 
-1. The flight: shots (the other pilot's guns fired from its ship here), hits (the shooter's game decides, the owner
-   applies), the host's other ships the guests' (puppets by name), deaths, the mission's end and landing.
-2. The campaign together: a guest takes the host's saved game (same scripts, same flags).
-3. The browser: the 1.86 GB image read on demand (not held in memory), the page's game entry, speed.
+Done: the briefing and the launch led by the host (2), flying together, guns, missiles, the host's AI ships, hits,
+kills and deaths, the autopilot, landing together, the campaign the host's (5), the 1.86 GB image read on demand in the
+browser (6), comms in flight and the page's keys (5.4).
+
+1. A controller: a pad as the game's joystick (the registry's `joystick`, as Wing Commander 1's) wants WC3's own
+   calibration found (WC3.CFG has its input settings) so the page can write it, as for the other games.
+2. More pilots: a third seat, and missions without a wingman: the other pilot's ship made with the game's own maker
+   (make(name record), 0x31210; the mission's ships are made by 0x206F4) instead of borrowed from the wingman.
+3. Divergence: each machine's missiles home by themselves (the host's game decides the AI's ships, so a guest may see a
+   missile hit that the host's missed); the guest's copies of the AI's ships are carried on between reports.

@@ -17,7 +17,7 @@ const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27
   + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,52:!mouse=0.96:0.5,"
   + "52.5:!button=0:1,52.7:!button=0:0,92:a";
 const hostScript = [route, process.env.HOST_EXTRA || "115:a,130:!say=Form_on_me,200:!w3status=2"].filter(Boolean).join(",");
-const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || ""].filter(Boolean).join(",");
+const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || "170:!w3near=Darket#1:20000,172:!w3launch=Darket#1,180:!w3launch=Darket#1"].filter(Boolean).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
 const shotDir = process.env.SHOT_DIR || ".";
@@ -35,7 +35,7 @@ async function openPage(who, script, callsign) {
   page.on("console", (m) => {
     const t = m.text();
     logs.push(t);
-    if (/WC3:|wc3: (launched|room|a flight|the flight|object .* Darket)|lobby:|could not|Aborted|RuntimeError/.test(t) && !/key script|WC3 flight/.test(t)) {
+    if (/WC3:|wc3: (launched|room|a flight|the flight|object .* Darket|the other pilot's .* missile|hardpoint)|wc3 launch|lobby:|could not|Aborted|RuntimeError/.test(t) && !/WC3 flight/.test(t)) {
       console.log(`${stamp()} [${who}] ${t.slice(0, 190)}`);
     }
   });
@@ -89,6 +89,8 @@ check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the hos
 check(has(guest, /WC3: our autopilot \(2 of the host's 2\)/), "guest: made the host's autopilot (the launch and nav 1)");
 check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
 check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
+check(has(guest, /wc3: our IRMISS missile at Darket#1: told|wc3 launch IRMISS at Darket#1 \(there\)/) && has(host, /wc3: the other pilot's IRMISS missile launched here at Darket#1/),
+  "host: the guest's missile launched from its ship there, at the same Darket (an IRMISS: the hardpoint given them)");
 check(has(guest, /wc3: the flight ended as landed/), "guest: landed when the host did");
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
