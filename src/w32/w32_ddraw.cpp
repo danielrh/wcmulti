@@ -6,6 +6,7 @@
 #include "w32.h"
 #include "regs.h"
 #include "vga.h"
+#include "inout.h"
 #include "../ints/int10.h"
 #include <string.h>
 #include <algorithm>
@@ -92,6 +93,8 @@ static Bit16u vesa_mode(int w, int h, int bpp) {
 }
 
 static int cur_mode_w = 0, cur_mode_h = 0, cur_mode_bpp = 0;
+static Bit32u dac_now[256];
+static bool dac_valid = false;
 void W32_ScreenSize(int w, int h);
 
 void W32_DisplayMode(int w, int h, int bpp) {
@@ -99,16 +102,25 @@ void W32_DisplayMode(int w, int h, int bpp) {
 	Bit16u m = vesa_mode(w, h, bpp);
 	if (!m) { W32_Log("no VESA mode for %dx%dx%d", w, h, bpp); return; }
 	if (m < 0x100) INT10_SetVideoMode(m); else VESA_SetSVGAMode(m);
+	dac_valid = false;   // (a mode set loads the BIOS's palette)
 	cur_mode_w = w; cur_mode_h = h; cur_mode_bpp = bpp;
 	W32_ScreenSize(w, h);
 	W32_Log("display %dx%d %d bits (mode %X)", w, h, bpp, m);
 }
 
+// The palette through the DAC's ports, as a program sets it (VGA_DAC_SetEntry updates only the 16 attribute colours'
+// translation: the 256-colour picture would keep the old ones).  6 bits a colour, as the VGA has them.
 static void set_dac(const Bit32u *pal) {
+	if (dac_valid && !memcmp(dac_now, pal, sizeof dac_now)) return;
+	IO_WriteB(0x3c8, 0);
 	for (int i = 0; i < 256; i++) {
 		Bit32u e = pal[i];
-		VGA_DAC_SetEntry(i, (Bit8u)((e & 0xff) >> 2), (Bit8u)(((e >> 8) & 0xff) >> 2), (Bit8u)(((e >> 16) & 0xff) >> 2));
+		IO_WriteB(0x3c9, (Bit8u)((e & 0xff) >> 2));
+		IO_WriteB(0x3c9, (Bit8u)(((e >> 8) & 0xff) >> 2));
+		IO_WriteB(0x3c9, (Bit8u)(((e >> 16) & 0xff) >> 2));
 	}
+	memcpy(dac_now, pal, sizeof dac_now);
+	dac_valid = true;
 }
 
 static void present() {
