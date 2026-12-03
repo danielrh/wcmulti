@@ -3353,7 +3353,8 @@ const controls = initControls({
   builtIn: () => !!(gameInfo() && gameInfo().joystick),
   builtInHint: () => (isPriv()
     ? "Built in: Privateer flies this pad as the joystick on its game port, its own way (the options' JOYSTICK is picked for you as the flight starts): button 1 fires the guns, both buttons a missile; hold button 2 and move the stick to roll and change speed. At a base the stick moves the pointer and button 1 clicks. The other buttons still press their keys."
-    : isArmada() ? "Built in: calibrate JOY 1 in Armada’s Options before entering net play. The game reads the stick and trigger through its joystick port." : null),
+    : isArmada() ? "Built in: calibrate JOY 1 in Armada’s Options before entering net play. The game reads the stick and trigger through its joystick port."
+    : (gameInfo() && gameInfo().joyHint) || null),
   noneChoices: () => (isPriv()
     ? [{ value: "none", label: "Kbd + mouse (shown)", picked: privPointer === "ring" }, { value: "none-game", label: "Keyboard + mouse", picked: privPointer === "game" }]
     : isWc1()
