@@ -909,6 +909,8 @@ message Wc3Pilot {
     optional bool dead = 7;             // its ship blown up (the others blow up theirs)
     optional sint32 status = 8;         // the flight's status (0xE4638: 1 flying, 2 landed, ...)
     optional uint32 autopilots = 9;     // (the host's) its autopilots this flight: a guest makes as many
+    optional string ship_type = 10;     // its ship's type ("HELLCATP"): the others make theirs of it when the mission's
+                                        // wingman's ship is not this pilot's
 }
 
 // The host's ships besides the pilots' (the AI's: fighters, capital ships), twelve times a second (best effort): each

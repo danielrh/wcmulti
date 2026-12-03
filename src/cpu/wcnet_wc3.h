@@ -68,10 +68,16 @@ struct Wc3Ship {
 bool wc3_flying();                  // space objects updated within the last half second
 Bit32u wc3_flight_frames();         // our ship's updates since the flight began
 bool wc3_local_ship(Wc3Ship *out);  // our own (false: not flying)
-bool wc3_wingman_ship(Wc3Ship *out);    // the wingman's ship (the other pilot's) as it is here
-void wc3_set_remote(const Wc3Ship *in);  // the other pilot's latest report (NULL: none)
-// Another machine's gun fired: fired here too.  `shooter` "": the other pilot's (its ship here the wingman's; `pose`
-// where it was when it fired), else the host's AI ship of that id ("name#ordinal").
+// The other pilots, by seat (the host 0): each one's ship here is the mission's wingman's for the first of them and a
+// ship made for it (the game's own maker, its type as its pilot flies it) for the others, or for all of them in a
+// mission without a wingman.
+enum { kWc3Seats = 4 };
+bool wc3_pilot_ship(int seat, Wc3Ship *out);   // that pilot's ship as it is here (false: none yet)
+void wc3_set_pilot(int seat, const Wc3Ship &in, const std::string &type);   // its latest report (`type` its ship's)
+void wc3_pilots_reset();            // (out of the flight: the reports forgotten)
+std::string wc3_local_type();       // our ship's type ("HELLCATP": the maker's name, the cockpit's P)
+// Another machine's gun fired: fired here too.  `shooter` "@<seat>": that pilot's (its ship here; `pose` where it was
+// when it fired), else the host's AI ship of that id ("name#ordinal").
 void wc3_remote_shot(const std::string &shooter, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
 // (the host's) the AI's ships now, at most cap
 struct Wc3AiShip { std::string name; int ordinal; Wc3Ship s; };
@@ -79,7 +85,7 @@ int wc3_ai_ships(std::vector<Wc3AiShip> &out, int cap);
 // (a guest's) the host's AI ship as reported; one the host blew up
 void wc3_host_ship(const std::string &name, int ordinal, const Wc3Ship &s);
 void wc3_host_dead(const std::string &name, int ordinal);
-void wc3_remote_dead();             // the other pilot's ship blown up: ours of it too
+void wc3_pilot_dead(int seat);      // that pilot's ship blown up: ours of it too
 bool wc3_local_dead();              // our ship blown up
 int wc3_flight_status();            // 1 flying, 2 landed, others ended
 void wc3_land();                    // our flight ended as landed (the host's ended)
@@ -93,7 +99,7 @@ enum { kWc3JoyCentre = 200, kWc3JoyStep = 10, kWc3JoySteps = 16 };
 const Bit32s kWc3JoyCalibration[16] = { 40, 40, 200, 200, 360, 360, 16, 16, 10, 10, 10, 10, 201, 201, 199, 199 };
 Bit32u wc3_joy_reading(float v);
 // another machine's missile: launched from that ship's hardpoint of it (`shooter` as for shots), at `target` ("" none,
-// "@pilot" the sender's ship, "@wingman" the sender's wingman, else a ship's id)
+// "@<seat>" that pilot's ship, else a ship's id)
 void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose);
 void wc3_missile_counts(unsigned *sent, unsigned *made);
 
@@ -108,6 +114,8 @@ void wc3_session_tick();
 void wc3_session_shutdown();
 bool wc3_session_active();          // in a room with somebody
 bool wc3_session_host();
+int wc3_session_self();             // our seat (-1: none yet)
+bool wc3_session_has_seat(int seat);    // another pilot in that seat now
 bool wc3_cheat();                   // (a test aid) a callsign with CHEAT in it: our ship takes no damage
 // A click ran a gump's code in a room: told to the guests (the host's) or swallowed (true: a guest's own)
 bool wc3_session_gump(int room, int gump, Bit32u index);

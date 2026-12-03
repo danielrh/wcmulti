@@ -211,6 +211,25 @@ pad nothing changes (a Joystick in WC3.CFG is set back to the Keyboard: no port)
 JOY=1, the key script's !joystick=1 first): the stick turns the ship, centred it holds, button 1 fires; WC3_JOY=game
 leaves the port to the game.
 
+### 5.6 More pilots: ships made for them
+
+Rooms of up to four (the registry's `maxSeats`; natively WCPLAYERS=3 on the host, scripts/wc3net-duo.sh GUESTS=2).
+The other pilots are kept by seat (the host 0): each machine gives the first other pilot the mission's wingman's ship
+(Hobbes in the first mission) and makes a ship for each of the others, and for all of them in a mission without a
+wingman (WC3_NOWINGMAN=1 makes a flight behave so, for a test).  make(world 0xE461C, type, name, &position, &matrix,
+pilot record) at 0x206F4 is the mission's own maker of its ships (type by name through make(name record) 0x31210; the
+name copied into the object; put in the world at 0x206D4): called at our ship's after-move with the four buffers in
+one block on the stack (a queued call's `blobRefs`), the type the pilot's own without the cockpit's P (HELLCATP:
+HELLCAT, as the wingmen fly them; the full name on a second try), the name PILOTn, the pilot record 0 (no AI pilot's
+settings), the side ours (+0x70).  A ship's pilot loads PROFILE\<its name>.IFF (the path formatted at 0x4F200 from
+the ship's record: +0x5A4 of the pilot is its ship); the game quits to DOS on a name it does not know ("Open failed on
+file: ..\..\DATA\PROFILE\PILOT4.IFF"), so a PILOTn ship's pilot gets the player's profile (PLAYER.IFF: a pilot
+flown by a person).  Each pilot reports its ship's type (Wc3Pilot.ship_type, [ship+0x24]+0x29: a type record's name;
+its class's methods at +0x34); a pilot's ship's brain is never run (the made ones have no AI pilot), it is flown from
+the reports; shooters and missile targets are named by seat ("@n").  Checked natively with three machines: the host
+and the first guest see each other in Hobbes's ship and the third pilot in a Hellcat made for it; the third pilot's
+missile, launched from its made ship on the host, killed a Darket there, the kill on every machine.
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or
