@@ -176,7 +176,7 @@ footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px;
 <p class="prose">This was accomplished by small changes to the transformation matrix and by jumping the program counter to the render function four times per frame, saving the framebuffer between passes. Then the single-pass mode was run once. The result from each quarter was compared with the completed framebuffer, and, after all the bugs were fixed, there were no differences.</p>
 
 <h2 id="twice"><span class="n">05</span>The TIE Fighter demo and X-Wing</h2>
-<p class="prose">The TIE Fighter demo had an identical renderer, just at different addresses in the binary. That meant that all the techniques applied to both the TIE demo and the X-Wing Collector&#x27;s CD. There were a few subtle differences in constraints between the demo and the X-Wing CD. For instance, X-Wing had 16 marking layers instead of 8, sprite boxes were grown by 4 pixels instead of 2, there were at most 6Fh flat objects instead of 77h, and shaded faces stayed shaded when the near plane cut them.</p>
+<p class="prose">The TIE Fighter demo had an almost identical renderer, just at different addresses in the binary. That meant that all the techniques applied to both the TIE demo and the X-Wing Collector&#x27;s CD. There were a few subtle differences in constraints between the demo and the X-Wing CD. For instance, X-Wing had 16 marking layers instead of 8, sprite boxes were grown by 4 pixels instead of 2, there were at most 6Fh flat objects instead of 77h, and shaded faces stayed shaded when the near plane cut them.</p>
 
 <h2 id="details"><span class="n">06</span>Stars, crosshairs, and sprites</h2>
 <p class="prose">The game&#x27;s star routine is skipped entirely. Instead, the same 256 stars are drawn natively in DOSBox, one pixel each. They were found to be a bit dim, covering only a quarter of the area they had before, so they had to be brightened slightly.</p>
@@ -215,7 +215,7 @@ footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px;
 <p class="prose">The fact that the hand-written, semantically meaningful pieces gave similar results was an encouraging outcome: we could retain both performance and understandability.</p>
 <p class="prose"><a href="https://fireflyk64.github.io/dosbox/?game=xwing">Download the GOG version of the X-Wing Collector&#x27;s CD and give it a try today at a higher resolution than was possible before.</a></p>
 </main>
-<footer>Program images: X-Wing’s <code>BFLIGHT.OVL</code>, “Final V1.2 10/06/93”; the TIE demo’s <code>TIEMISS.EXE</code>, “V1.0 12/04/93”. Addresses use paragraph units. Pictures were saved from native runs using the game’s own frame numbers.</footer>
+<footer>Program images: X-Wing’s <code>BFLIGHT.OVL</code>, “Final V1.2 10/06/93”; the TIE demo’s <code>TIEMISS.EXE</code>, “V1.0 12/04/93”. Pictures were saved from native runs using the game’s own frame numbers.</footer>
 </div>
 </body>
 </html>
