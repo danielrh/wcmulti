@@ -862,6 +862,7 @@ message NetworkMessage {
     optional Wc3Dead wc3_dead = 136;
     optional Wc3Event wc3_event = 137;
     optional Wc3Save wc3_save = 138;
+    optional Wc3Missile wc3_missile = 139;
 }
 
 // The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
@@ -950,6 +951,21 @@ message Wc3Shot {
     optional uint32 ordinal = 5;
     repeated sint32 pos = 6 [packed=true];      // (a pilot's: its ship where it fired, for the copy to fire from there)
     repeated sint32 mat = 7 [packed=true];
+}
+
+// A missile launched (a pilot's, or the host's AI's): made on the others' copy of that ship from its hardpoint of those
+// missiles, aimed at the same target (wcnet_wc3.cpp: "" none, "@pilot" the sender's ship, "@wingman" the sender's
+// wingman, else a ship's name#ordinal).
+message Wc3Missile {
+    optional uint32 player = 1;
+    optional string type = 2;           // the hardpoint's missiles' name (IRMISS, ...)
+    optional sint32 hardpoint = 3;
+    optional string target = 4;
+    optional string shooter = 5;        // an AI ship's (the host's); none: the pilot's own ship
+    optional uint32 ordinal = 6;
+    repeated sint32 pos = 7 [packed=true];      // (a pilot's: its ship where it launched)
+    repeated sint32 mat = 8 [packed=true];
+    optional uint32 kind = 9;           // the hardpoint's missiles' kind (its +9 byte: the missile's +0xA4)
 }
 
 // The host ran one of the gameflow's hotspots the others follow (the briefing, the wingman chosen, the flight deck):

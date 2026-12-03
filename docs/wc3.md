@@ -155,11 +155,35 @@ Verified natively: a guest started 60 s after the host (the host had had its bri
 host's campaign in the hangar, landed in Flight Control with the host's flags, followed the host to the flight deck,
 launched, made the host's autopilot, met the same Darkets and landed when the host did.
 
+### 5.3.1 Missiles
+
+launch(hardpoint) at 0x3FFBC (the weapons system's update calls it for a launch and for each of a full salvo's): the
+hardpoint (the weapons system's +0x18, 0x30 each, as many as its type's +8) has its missiles' name at +0 (IRMISS, ...),
+how many at +0x10, its ship at +0x28 and the missile waiting on it at +0x2C, whose target (a reference, set with
+0xC92B4(&reference, object)) is at +0x8C; the launch puts the waiting missile in the world at the hardpoint and makes the
+next.  Missiles have their own class (the ship's update, 0x3315C, is the ship class's +0x24 method): they are never
+catalogued as the flight's ships.  Shared like the guns: our own launch and the host's AI's are told (Wc3Missile: the
+hardpoint's missiles and index, the target as "" none, "@pilot" the sender's ship, "@wingman" the sender's wingman, or a
+ship's id; a pilot's pose); the other pilot's ship's own and a guest's AI ships' own are skipped; the copy is launched at
+that ship's after-move from its hardpoint of those missiles (the same index; else another loaded one), its count kept
+at least 2 (the sender's game counts them), the target set first.  When the ship here has none of those missiles (the
+other pilot's ship here is the wingman's: Hobbes's rack has FFMISS where the player's Arrow has IRMISS; a torpedo must
+stay a torpedo), a hardpoint is given them: its name and kind (+9, sent as `kind`) written, make(hardpoint) at 0x31210
+(the game's own maker by name) makes the next missile, what launch sets on a next missile written (+0x80 the weapons
+system, +0x70 the side, +0xA4 the kind; set(+0x74, ship)), the target set, the launch, and the displaced missile
+destroyed by its destructor (its method table at +0x1C, +4: destructor(object, 2) frees it).  The calls after the make
+take the object it made (a call's `before` fills its arguments; run_calls reads the call again after it).  Each
+machine's copy homes by itself; hits are decided as for guns (the host's game for the AI's ships, each pilot's own ship
+on its machine): a guest's IRMISS at Darket#1 hit it on the host and the kill came back; a pilot's missile fired at
+nothing can hit the other pilot's ship (friendly fire, on that pilot's machine).  Aids: `!w3launch=<id>` launches our
+next missile at that ship (no lock to wait for; told as a launch of ours is), WC3_MSLTRACE=1 follows each missile made
+for 12 s (where, its target, how far, what it collides with).
+
 ### 5.4 From Wing Commander 1's multiplayer
 
 The 0 key's comms prompt in flight (the game's own 0 cycled the left VDU's screens, which keep their own keys S, W, C,
 D): the line goes to the room (the transport's chat channel) and shows over the game on every machine; the page's
-flight keys under the picture (the registry's `keys`); the CHEAT callsign (5.2).  Not ported: Wing Commander 1's
+flight keys under the picture (the registry's `keys`); the CHEAT callsign (5.2); missiles (5.3.1).  Not ported: Wing Commander 1's
 mission picker (WC3 has no mission jump) and its lockstep pacing (WC3's flights are each machine's, the host's AI the
 guests'); a third pilot and missions without a wingman (the other pilot needs a ship of the mission's: a spawn of the
 game's own, not yet found).

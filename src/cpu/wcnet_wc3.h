@@ -85,6 +85,10 @@ int wc3_flight_status();            // 1 flying, 2 landed, others ended
 void wc3_land();                    // our flight ended as landed (the host's ended)
 void wc3_allow_autopilot();         // (a guest's) the host engaged it: ours let through
 void wc3_shot_counts(unsigned *sent, unsigned *made);
+// another machine's missile: launched from that ship's hardpoint of it (`shooter` as for shots), at `target` ("" none,
+// "@pilot" the sender's ship, "@wingman" the sender's wingman, else a ship's id)
+void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose);
+void wc3_missile_counts(unsigned *sent, unsigned *made);
 
 // The campaign: the story flags' fingerprint; the host's game saved in slot 99 (done: the save's and the index's bytes,
 // read from C:); a guest's game loading the host's (the files written to C:, load(99) at the room's frame).
@@ -102,6 +106,8 @@ bool wc3_cheat();                   // (a test aid) a callsign with CHEAT in it:
 bool wc3_session_gump(int room, int gump, Bit32u index);
 // a gun fired: ours (`shooter` "") or the host's AI's
 void wc3_session_shot(const std::string &shooter, int ordinal, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
+// a missile launched: ours (`shooter` "") or the host's AI's
+void wc3_session_missile(const std::string &shooter, int ordinal, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose);
 void wc3_session_dead(const std::string &name, int ordinal);       // (the host's) an AI ship began to die
 void wc3_session_chat(const std::string &text);                     // a line typed at the 0 key's prompt, to the room
 void wc3_session_event(int kind, int status);                       // 1 autopilot, 2 the flight ended
