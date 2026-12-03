@@ -26,6 +26,7 @@
 #include "wcnet_priv.h"
 #include "wcnet_tie_session.h"
 #include "wcnet_tiedemo.h"
+#include "wcnet_wc3.h"
 #include "wcnet_tv.h"
 #include "wcnet_transport.h"
 #include "wcnet_lobby.h"
@@ -3911,7 +3912,10 @@ bool wc_net_chat_ready() {
         // user, 2026-11-09: "hitting shift or 0 doesn't let me chat"): in flight (its registration desk takes a typed name)
         return (wc::priv_session_active() && wc::priv_in_flight()) || (tie_session_active() && tie_in_flight())
                || (wc::tdm_session_active() && wc::tdm_in_flight())    // (the TIE Fighter demo's room: wcnet_tiedemo_session.cpp)
-               || (wc::tv_session_active() && wc::tv_in_flight());     // (Terminal Velocity's: in flight, where 0 is no key of its)
+               || (wc::tv_session_active() && wc::tv_in_flight())      // (Terminal Velocity's: in flight, where 0 is no key of its)
+               // (Wing Commander III's: in flight, where its 0 cycled the left VDU's screens, each of which has its own
+               // key: S, W, C, D)
+               || (wc::wc3_session_active() && wc::wc3_flying());
     }
     if (is_rv()) {
         return !rv_typing();
@@ -4004,6 +4008,10 @@ void wcnetSendChatMessage(const std::string &msg) {
     }
     if (!g_session && wc::tv_session_active()) {
         wc::tv_session_chat(msg);       // (Terminal Velocity's room: wcnet_tv_session.cpp)
+        return;
+    }
+    if (!g_session && wc::wc3_session_active()) {
+        wc::wc3_session_chat(msg);      // (Wing Commander III's room: wcnet_wc3_session.cpp)
         return;
     }
     // "/rocks on", "/rocks soft" and "/rocks off" in the comms prompt are a

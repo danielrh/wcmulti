@@ -364,6 +364,10 @@ void handle(Peer *p, NetworkMessage &msg) {
             wc3_land();
             notice(g_net->remotes[0].callsign + (e.status() == 2 ? " landed: landing with the host" : "'s flight is over: landing"));
         }
+    } else if (msg.has_chat()) {
+        if (!p->hello) return;
+        notice(msg.chat().callsign() + ": " + msg.chat().message());
+        relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_wc3_save()) {
         if (!p->hello || g_net->host) return;
         g_saveIn = msg.wc3_save();
@@ -412,6 +416,11 @@ void poll_peers() {
         }
         for (int n = 0; n < 64 && p->conn.is_open(); n++) {
             RecvStatus st = p->conn.poll_best_effort(msg);
+            if (!st.ok()) break;
+            handle(p, msg);
+        }
+        for (int n = 0; n < 16 && p->conn.is_open(); n++) {
+            RecvStatus st = p->conn.poll(CAT_CHAT, msg);        // (the 0 key's lines go on a channel of their own)
             if (!st.ok()) break;
             handle(p, msg);
         }
@@ -719,6 +728,17 @@ void wc3_session_shot(const std::string &shooter, int ordinal, const std::string
         for (int k = 0; k < 9; k++) sh->add_mat(pose->mat[k]);
     }
     send_all(msg, false);
+}
+
+void wc3_session_chat(const std::string &text) {
+    if (!g_net || !others()) return;
+    NetworkMessage msg;
+    Chat *chat = msg.mutable_chat();
+    chat->set_ship_id(0);
+    chat->set_message(text);
+    chat->set_callsign(g_net->callsign);
+    send_all(msg, false);
+    notice(g_net->callsign + ": " + text);
 }
 
 void wc3_session_dead(const std::string &name, int ordinal) {

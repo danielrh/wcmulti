@@ -155,6 +155,15 @@ Verified natively: a guest started 60 s after the host (the host had had its bri
 host's campaign in the hangar, landed in Flight Control with the host's flags, followed the host to the flight deck,
 launched, made the host's autopilot, met the same Darkets and landed when the host did.
 
+### 5.4 From Wing Commander 1's multiplayer
+
+The 0 key's comms prompt in flight (the game's own 0 cycled the left VDU's screens, which keep their own keys S, W, C,
+D): the line goes to the room (the transport's chat channel) and shows over the game on every machine; the page's
+flight keys under the picture (the registry's `keys`); the CHEAT callsign (5.2).  Not ported: Wing Commander 1's
+mission picker (WC3 has no mission jump) and its lockstep pacing (WC3's flights are each machine's, the host's AI the
+guests'); a third pilot and missions without a wingman (the other pilot needs a ship of the mission's: a spawn of the
+game's own, not yet found).
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or

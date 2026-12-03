@@ -103,6 +103,7 @@ bool wc3_session_gump(int room, int gump, Bit32u index);
 // a gun fired: ours (`shooter` "") or the host's AI's
 void wc3_session_shot(const std::string &shooter, int ordinal, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
 void wc3_session_dead(const std::string &name, int ordinal);       // (the host's) an AI ship began to die
+void wc3_session_chat(const std::string &text);                     // a line typed at the 0 key's prompt, to the room
 void wc3_session_event(int kind, int status);                       // 1 autopilot, 2 the flight ended
 void wc3_session_notice_autopilot();                                // (a guest's own autopilot held)
 void wc3_session_autopilot_made();                                  // (a guest's) ours made after the host's
