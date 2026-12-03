@@ -12,6 +12,7 @@
 #define WCNET_WC3_H_
 
 #include <string>
+#include <vector>
 #include "dosbox.h"
 
 namespace wc {
@@ -69,7 +70,20 @@ Bit32u wc3_flight_frames();         // our ship's updates since the flight began
 bool wc3_local_ship(Wc3Ship *out);  // our own (false: not flying)
 bool wc3_wingman_ship(Wc3Ship *out);    // the wingman's ship (the other pilot's) as it is here
 void wc3_set_remote(const Wc3Ship *in);  // the other pilot's latest report (NULL: none)
-void wc3_remote_shot(const std::string &gun, const Bit32s at[3]);   // the other pilot's gun fired: fired here too
+// Another machine's gun fired: fired here too.  `shooter` "": the other pilot's (its ship here the wingman's; `pose`
+// where it was when it fired), else the host's AI ship of that id ("name#ordinal").
+void wc3_remote_shot(const std::string &shooter, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
+// (the host's) the AI's ships now, at most cap
+struct Wc3AiShip { std::string name; int ordinal; Wc3Ship s; };
+int wc3_ai_ships(std::vector<Wc3AiShip> &out, int cap);
+// (a guest's) the host's AI ship as reported; one the host blew up
+void wc3_host_ship(const std::string &name, int ordinal, const Wc3Ship &s);
+void wc3_host_dead(const std::string &name, int ordinal);
+void wc3_remote_dead();             // the other pilot's ship blown up: ours of it too
+bool wc3_local_dead();              // our ship blown up
+int wc3_flight_status();            // 1 flying, 2 landed, others ended
+void wc3_land();                    // our flight ended as landed (the host's ended)
+void wc3_allow_autopilot();         // (a guest's) the host engaged it: ours let through
 void wc3_shot_counts(unsigned *sent, unsigned *made);
 
 // The session's (wcnet_wc3_session.cpp).
@@ -77,9 +91,15 @@ void wc3_session_tick();
 void wc3_session_shutdown();
 bool wc3_session_active();          // in a room with somebody
 bool wc3_session_host();
+bool wc3_cheat();                   // (a test aid) a callsign with CHEAT in it: our ship takes no damage
 // A click ran a gump's code in a room: told to the guests (the host's) or swallowed (true: a guest's own)
 bool wc3_session_gump(int room, int gump, Bit32u index);
-void wc3_session_shot(const std::string &gun, const Bit32s at[3]);   // our gun fired
+// a gun fired: ours (`shooter` "") or the host's AI's
+void wc3_session_shot(const std::string &shooter, int ordinal, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
+void wc3_session_dead(const std::string &name, int ordinal);       // (the host's) an AI ship began to die
+void wc3_session_event(int kind, int status);                       // 1 autopilot, 2 the flight ended
+void wc3_session_notice_autopilot();                                // (a guest's own autopilot held)
+void wc3_session_autopilot_made();                                  // (a guest's) ours made after the host's
 
 // Research aids: every instruction comes here while one is on (a write watch, the EIP profile).
 bool wc3_tracing();

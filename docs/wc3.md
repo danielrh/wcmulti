@@ -104,6 +104,36 @@ at 0x33718 just after the ship has been placed from its report.  Verified native
 guest, the bolts in the guest's memory leaving Hobbes's two hardpoints (x -184 and 112).  Test aid `!w3tail=<units>`
 (our ship that far behind the wingman's).
 
+### 5.2 The AI's ships, hits, deaths, the autopilot (host authoritative)
+
+Every ship is known across the machines by its name and its order among the flight's ships of that name (`Darket#0`,
+`Darket#1`: the mission scripts spawn the same ships in the same order on each machine).  The host reports its AI's
+ships (everything but the pilots' ships) every other frame (Wc3World, best effort); on a guest every AI ship's brain is
+skipped and the ship is placed from the host's report (carried on along its nose); one the host has not reported is
+held.  The host's AI gunfire is told like a pilot's (Wc3Shot with the shooter's id) and made from the guest's copy; a
+guest's copies never fire on their own.  A pilot's shot carries where its ship was when it fired, and the other machine
+fires its copy from there (aim kept across the link's delay).
+
+A ship is hit in collide(?, ship, other) (0x31EF0: shields 0x3AF04, then the damage system 0x44C28; a kill sets
++0x90 = 0x300 and +0x7D = 1, the player's death 0xE5274 = 1).  Only a ship's own machine runs it: a guest's game none
+but its own ship's, the host's game none for the guest's ship (each the other's wingman).  So the guest's shots kill
+the AI on the host (its copies of the guest's bolts, fired from the guest's pose), the host's death of an AI ship goes
+to the guests (Wc3Dead: their copy blown up the game's way, at once or as it spawns), each pilot's own death in its
+report (`dead`: the other's copy of its ship blown up).  The CHEAT callsign (Wing Commander 1's test aid: a callsign
+with CHEAT in it takes no damage) skips collide for our own ship.
+
+The autopilot (0x25458, called by the player's command handler 0x250A4 for commands 0xFEED00A5-A7; the bay's launch
+is one too) is the host's: each of the host's counts (`Wc3Pilot.autopilots`), a guest presses A until its game has made
+as many (once launched; its own presses are held: "the autopilot is the host's").  The flight's status 0xE4638 (1
+flying, 2 landed: the landing's scene 0x24D44 sets it; 4 the player blown up): the host's leaving 1 ends the guests'
+flights as landed (Wc3Event 2).  A guest's flight over: its reports stop and the host's wingman flies on as the AI.
+
+Verified natively (two machines, CHEAT callsigns; test aids `!w3near=<id>:<units>`, `!w3face=<id>`, `!w3kill=<id>`):
+the guest, 30 s behind, made the host's two autopilots and met the same two Darkets at nav 1; the host's kill of
+Darket#0 blew up the guest's copy as it spawned; the guest's attack on Darket#1 killed it on the host and the guest
+saw it blow up; each machine made the other's and the AI's shots (host 99, guest 183); the host blown up landed the
+guest.  Not yet: missiles (fired locally only), the AI's ships' damage shown on a guest's targeting display.
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or

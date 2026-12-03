@@ -87,6 +87,14 @@ bool g_followRunning = false;       // (a guest's) a follow's code queued or und
 double g_roomMoveAt = -1e9;
 // flight
 Bit32u g_lastFrameSent = 0xFFFFFFFFu;
+unsigned g_worldsSent = 0, g_worldsTaken = 0;
+int g_autoKey = 0;                  // (a guest's) the A key for the host's autopilot: 1 to press, 2 up next
+int g_autoWanted = 0, g_autoDone = 0;   // (a guest's) the host's autopilots this flight, ours made after them
+int g_hostAutopilots = 0;           // (the host's) its autopilots this flight
+double g_autoTryAt = -1e9;
+double g_autoKeyAt = 0;
+int g_lastStatus = 0;               // (our flight's status last seen)
+bool g_endSent = false;
 bool g_wasFlying = false;
 bool g_remoteLaunched = false;      // (the other pilot's ship has left the bay this flight)
 int g_launchKey = 0;                // (a guest's launch: 1 the A key down, 2 up; 0 not yet)
@@ -278,6 +286,8 @@ void handle(Peer *p, NetworkMessage &msg) {
             s.speed = pl.speed();
             s.launched = pl.launched();
             wc3_set_remote(&s);
+            if (pl.dead()) wc3_remote_dead();
+            if (!g_net->host && seat == 0 && pl.has_autopilots()) g_autoWanted = (int)pl.autopilots();
             if (s.launched && !g_remoteLaunched) {
                 g_remoteLaunched = true;
                 wclog(1, "WC3: %s launched", seat >= 0 && seat < kMaxSeats ? g_net->remotes[seat].callsign.c_str() : "a pilot");
@@ -293,12 +303,57 @@ void handle(Peer *p, NetworkMessage &msg) {
         const int seat = g_net->host ? p->player : (int)sh.player();
         if (sh.at_size() == 3 && (g_net->host || seat == 0) && wc3_flying()) {
             const Bit32s at[3] = { sh.at(0), sh.at(1), sh.at(2) };
-            wc3_remote_shot(sh.gun(), at);
+            if (sh.has_shooter() && !sh.shooter().empty()) {
+                char n[16];
+                snprintf(n, sizeof(n), "#%u", (unsigned)sh.ordinal());
+                wc3_remote_shot(sh.shooter() + n, sh.gun(), at, NULL);
+            } else {
+                Wc3Ship pose;
+                const bool hasPose = sh.pos_size() == 3 && sh.mat_size() == 9;
+                if (hasPose) {
+                    for (int i = 0; i < 3; i++) pose.pos[i] = sh.pos(i);
+                    for (int i = 0; i < 9; i++) pose.mat[i] = sh.mat(i);
+                    pose.speed = 0;
+                    pose.launched = true;
+                    Wc3Ship now;        // (the speed as the pilot's last report has it)
+                    if (wc3_wingman_ship(&now)) pose.speed = now.speed;
+                }
+                wc3_remote_shot("", sh.gun(), at, hasPose ? &pose : NULL);
+            }
         }
         NetworkMessage out;
         *out.mutable_wc3_shot() = sh;
         out.mutable_wc3_shot()->set_player((Bit32u)seat);
         relay(p, [&](Peer *to) { to->conn.send(out); });
+    } else if (msg.has_wc3_world()) {
+        if (!p->hello || g_net->host) return;   // (the host's to send)
+        const Wc3World &w = msg.wc3_world();
+        if (!wc3_flying()) return;
+        for (int i = 0; i < w.obj_size(); i++) {
+            const Wc3Obj &o = w.obj(i);
+            if (o.pos_size() != 3 || o.mat_size() != 9) continue;
+            Wc3Ship sh;
+            for (int k = 0; k < 3; k++) sh.pos[k] = o.pos(k);
+            for (int k = 0; k < 9; k++) sh.mat[k] = o.mat(k);
+            sh.speed = o.speed();
+            sh.launched = true;
+            wc3_host_ship(o.name(), (int)o.ordinal(), sh);
+        }
+        g_worldsTaken++;
+    } else if (msg.has_wc3_dead()) {
+        if (!p->hello || g_net->host) return;
+        if (wc3_flying()) wc3_host_dead(msg.wc3_dead().name(), (int)msg.wc3_dead().ordinal());
+    } else if (msg.has_wc3_event()) {
+        if (!p->hello) return;
+        const Wc3Event &e = msg.wc3_event();
+        if (g_net->host) return;                // (the host's own to send)
+        if (e.kind() == 1) {
+            g_autoTryAt = -1e9;                 // (ours made once launched: Wc3Pilot.autopilots counts them)
+            notice(g_net->remotes[0].callsign + " engaged the autopilot");
+        } else if (e.kind() == 2 && wc3_flying() && wc3_flight_status() == 1) {
+            wc3_land();
+            notice(g_net->remotes[0].callsign + (e.status() == 2 ? " landed: landing with the host" : "'s flight is over: landing"));
+        }
     } else if (msg.has_wc3_follow()) {
         if (!p->hello || g_net->host) return;   // (the host's to send)
         const Wc3Follow &f = msg.wc3_follow();
@@ -426,7 +481,29 @@ void send_pilot(const Wc3Ship &s, Bit32u frame) {
     for (int i = 0; i < 9; i++) pl->add_mat(s.mat[i]);
     pl->set_speed(s.speed);
     pl->set_launched(s.launched);
+    pl->set_dead(wc3_local_dead());
+    pl->set_status(wc3_flight_status());
+    if (g_net->host) pl->set_autopilots((Bit32u)g_hostAutopilots);
     send_all(msg, true);
+}
+
+// (the host's) the AI's ships, every other frame
+void send_world(Bit32u frame) {
+    std::vector<Wc3AiShip> ships;
+    wc3_ai_ships(ships, 96);
+    NetworkMessage msg;
+    Wc3World *w = msg.mutable_wc3_world();
+    w->set_frame(frame);
+    for (size_t i = 0; i < ships.size(); i++) {
+        Wc3Obj *o = w->add_obj();
+        o->set_name(ships[i].name);
+        o->set_ordinal((Bit32u)ships[i].ordinal);
+        for (int k = 0; k < 3; k++) o->add_pos(ships[i].s.pos[k]);
+        for (int k = 0; k < 9; k++) o->add_mat(ships[i].s.mat[k]);
+        o->set_speed(ships[i].s.speed);
+    }
+    send_all(msg, true);
+    g_worldsSent++;
 }
 
 // In flight: our ship every frame; a guest still in the bay launched (the A key) once the host's ship is out of it.
@@ -437,6 +514,11 @@ void flight_tick(double now) {
         g_remoteLaunched = false;
         g_launchKey = 0;
         g_lastFrameSent = 0xFFFFFFFFu;
+        g_endSent = false;
+        g_lastStatus = 0;
+        g_autoKey = 0;
+        g_autoWanted = g_autoDone = 0;
+        g_hostAutopilots = 0;
         if (!flying) wc3_set_remote(NULL);
         wclog(1, "WC3: %s", flying ? "flying" : "out of the flight");
     }
@@ -448,9 +530,10 @@ void flight_tick(double now) {
         if (wc3_local_ship(&me) && wc3_wingman_ship(&wing)) {
             unsigned sent, made;
             wc3_shot_counts(&sent, &made);
-            wclog(1, "WC3 flight: frame %u me %d %d %d fwd %d %d %d speed %d | wingman %d %d %d fwd %d %d %d speed %d | shots sent %u made %u",
+            wclog(1, "WC3 flight: frame %u me %d %d %d fwd %d %d %d speed %d | wingman %d %d %d fwd %d %d %d speed %d | shots sent %u made %u, worlds %u/%u",
                   (unsigned)wc3_flight_frames(), me.pos[0], me.pos[1], me.pos[2], me.mat[3], me.mat[4], me.mat[5],
-                  me.speed >> 8, wing.pos[0], wing.pos[1], wing.pos[2], wing.mat[3], wing.mat[4], wing.mat[5], wing.speed >> 8, sent, made);
+                  me.speed >> 8, wing.pos[0], wing.pos[1], wing.pos[2], wing.mat[3], wing.mat[4], wing.mat[5], wing.speed >> 8, sent, made,
+                  g_worldsSent, g_worldsTaken);
         }
     }
     Wc3Ship s;
@@ -458,6 +541,32 @@ void flight_tick(double now) {
     if (frame != g_lastFrameSent && wc3_local_ship(&s)) {
         g_lastFrameSent = frame;
         send_pilot(s, frame);
+        if (g_net->host && (frame & 1) == 0) send_world(frame);
+    }
+    // the host's flight over (landed, blown up, ejected): the guests land
+    const int status = wc3_flight_status();
+    if (g_net->host && !g_endSent && g_lastStatus == 1 && status != 1) {
+        g_endSent = true;
+        wc3_session_event(2, status);
+        wclog(1, "WC3: our flight ended (status %d): the guests land", status);
+    }
+    g_lastStatus = status;
+    // (a guest's) the host's autopilots: ours, once launched, until the game has made as many (it refuses one with an
+    // enemy near: tried again every 4 s)
+    if (!g_net->host && g_autoWanted > g_autoDone && g_autoKey == 0 && now - g_autoTryAt > 4000 && wc3_local_ship(&s) && s.launched &&
+        wc3_flight_frames() > 72) {
+        g_autoTryAt = now;
+        wc3_allow_autopilot();
+        g_autoKey = 1;
+        wclog(1, "WC3: the host's autopilot (%d of %d): our A key", g_autoDone + 1, g_autoWanted);
+    }
+    if (g_autoKey == 1) {
+        KEYBOARD_AddKey(KBD_a, true);
+        g_autoKey = 2;
+        g_autoKeyAt = now;
+    } else if (g_autoKey == 2 && now - g_autoKeyAt > 150) {
+        KEYBOARD_AddKey(KBD_a, false);
+        g_autoKey = 0;
     }
     if (!g_net->host && g_remoteLaunched && wc3_local_ship(&s) && !s.launched) {
         if (g_launchKey == 0) {
@@ -514,14 +623,70 @@ void wc3_session_shutdown() {
 bool wc3_session_active() { return others() > 0; }
 bool wc3_session_host() { return g_net && g_net->host; }
 
-void wc3_session_shot(const std::string &gun, const Bit32s at[3]) {
+// (a test aid as Wing Commander 1's: a callsign with CHEAT in it, our own ship takes no damage)
+bool wc3_cheat() {
+    static int cheat = -1;
+    if (cheat < 0) {
+        std::string c = own_callsign();
+        for (size_t i = 0; i < c.size(); i++) c[i] = (char)toupper((unsigned char)c[i]);
+        cheat = c.find("CHEAT") != std::string::npos ? 1 : 0;
+        if (cheat) wclog(1, "WC3: callsign %s: our ship takes no damage", own_callsign().c_str());
+    }
+    return cheat == 1;
+}
+
+void wc3_session_shot(const std::string &shooter, int ordinal, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose) {
     if (!g_net || !others()) return;
     NetworkMessage msg;
     Wc3Shot *sh = msg.mutable_wc3_shot();
     sh->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
     sh->set_gun(gun);
     for (int k = 0; k < 3; k++) sh->add_at(at[k]);
+    if (!shooter.empty()) {
+        sh->set_shooter(shooter);
+        sh->set_ordinal((Bit32u)ordinal);
+    }
+    if (pose) {
+        for (int k = 0; k < 3; k++) sh->add_pos(pose->pos[k]);
+        for (int k = 0; k < 9; k++) sh->add_mat(pose->mat[k]);
+    }
     send_all(msg, false);
+}
+
+void wc3_session_dead(const std::string &name, int ordinal) {
+    if (!g_net || !others() || !g_net->host) return;
+    NetworkMessage msg;
+    msg.mutable_wc3_dead()->set_name(name);
+    msg.mutable_wc3_dead()->set_ordinal((Bit32u)ordinal);
+    send_all(msg, false);
+    wclog(1, "WC3: %s#%d blown up: told", name.c_str(), ordinal);
+}
+
+void wc3_session_event(int kind, int status) {
+    if (!g_net) return;
+    if (kind == 1 && !others()) { g_hostAutopilots++; return; }
+    if (!others()) return;
+    NetworkMessage msg;
+    msg.mutable_wc3_event()->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
+    msg.mutable_wc3_event()->set_kind((Bit32u)kind);
+    msg.mutable_wc3_event()->set_status(status);
+    send_all(msg, false);
+    if (kind == 1) {
+        g_hostAutopilots++;
+        wclog(1, "WC3: autopilot %d: told", g_hostAutopilots);
+    }
+}
+
+void wc3_session_autopilot_made() {
+    g_autoDone++;
+    wclog(1, "WC3: our autopilot (%d of the host's %d)", g_autoDone, g_autoWanted);
+}
+
+void wc3_session_notice_autopilot() {
+    static double at = -1e9;
+    if (!g_net || PIC_FullIndex() - at < 4000) return;
+    at = PIC_FullIndex();
+    notice("The autopilot is " + g_net->remotes[0].callsign + "'s: you follow");
 }
 
 bool wc3_session_gump(int room, int gump, Bit32u index) {

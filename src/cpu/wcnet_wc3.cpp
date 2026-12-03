@@ -4,12 +4,14 @@
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "wcnet_wc3.h"
 #include "wcnet_log.h"
 #include "wc_net.h"
@@ -53,6 +55,11 @@ enum : Bit32u {
     kObjWeapons = 0x9C,         // the ship's weapons system (its guns' +0x3C)
     kGunShip = 0x24, kGunWeapons = 0x3C, kGunAt = 0x0C,     // a gun: its name at +0 (8), its ship, its weapons, hardpoint
     kObjPos = 0x28, kObjMat = 0x34, kObjSpeed = 0x5C,
+    kObjDeath = 0x90, kObjDying = 0x7D,     // a ship blown up: +0x90 0x300 (its death's countdown), +0x7D 1
+    kFnCollide = 0x31EF0,       // collide(?, ship, other): what hits a ship (a bolt, a ship), its damage and death
+    kFnAutopilot = 0x25458,     // autopilot(?, 0): the player's autopilot to the next nav point (its scene, the jump)
+    kFlightStatus = 0xE4638,    // the flight's status: 1 flying, 2 landed (the landing's scene sets it), others ended
+    kPlayerDead = 0xE5274,      // the player's ship blown up
     kGfRoomHead = 0xFACE0032,   // a room's code begins: 0xFACE0032, its id (the hangar 7, Flight Control 16, ...)
 };
 
@@ -66,8 +73,15 @@ const char *const kWingmen[] = { "HOBBES", "FLINT", "VAGAB", "COBRA", "MANIAC", 
 bool g_found = false;
 int g_room = -1;
 // flight
-struct SpaceObj { std::string name; double seen; };
+struct SpaceObj { std::string name; int ordinal; double seen; bool dying; };
 std::map<Bit32u, SpaceObj> g_objects;   // (live objects by their name record, pruned when not seen for 2 s; at most 512)
+std::map<std::string, int> g_nameCount; // (each name's ships so far this flight: the next one's ordinal)
+// (a guest's) the host's ships as the host last told them, by id "name#ordinal"; those it told dead
+struct HostObj { Wc3Ship s; double at; };
+std::map<std::string, HostObj> g_hostObjs;      // (at most 256)
+std::set<std::string> g_hostDead;               // (at most 512)
+double g_autoAllowUntil = -1e9;         // (a guest's) the autopilot let through until then (the host's)
+bool g_remoteDead = false;              // the other pilot's ship blown up (ours here too, once)
 Bit32u g_flightFrames = 0;
 double g_flightAt = -1e9;               // (an object last updated)
 Bit32u g_wingman = 0;                   // the other pilot's ship (0 none)
@@ -248,14 +262,42 @@ void write_ship(Bit32u rec, const Wc3Ship &in) {
     wc3_w32(rec + kObjSpeed, (Bit32u)in.speed);
 }
 
+std::string id_of(const SpaceObj &o) {
+    char n[16];
+    snprintf(n, sizeof(n), "#%d", o.ordinal);
+    return o.name + n;
+}
+
+// An AI's ship: neither ours nor the other pilot's (the wingman's), one of the flight's (catalogued).
+bool ai_ship(Bit32u rec) {
+    return rec && rec != wc3_r32(kPlayerShip) && rec != g_wingman && g_objects.count(rec);
+}
+
+// A ship blown up as the game does it (collide's way for a ship not the player's: its death's countdown, its flag).
+void kill_ship(Bit32u rec) {
+    wc3_w32(rec + kObjDeath, 0x300);
+    wc3_w8(rec + kObjDying, 1);
+}
+
+// The other machines' shots to make here: a pilot's (its ship the wingman's; where it was when it fired) or an AI
+// ship's (the host's, by its id), made at that ship's next update.
+struct RemoteShot { std::string shooter; std::string gun; Bit32s at[3]; bool pose; Wc3Ship s; double when; };
+std::deque<RemoteShot> g_remoteShots;
+unsigned g_shotsSent = 0, g_shotsMade = 0;
+
 // A flight's object about to be updated: catalogued; the flight's first frame starts the flight's state over.
 void object_update(Bit32u rec) {
     const double now = PIC_FullIndex();
     if (now - g_flightAt > 2000) {
         g_objects.clear();
+        g_nameCount.clear();
+        g_hostObjs.clear();
+        g_hostDead.clear();
+        g_remoteShots.clear();
         g_flightFrames = 0;
         g_wingman = 0;
         g_launched = false;
+        g_remoteDead = false;
         wclog(1, "wc3: a flight begins");
     }
     g_flightAt = now;
@@ -282,15 +324,31 @@ void object_update(Bit32u rec) {
         }
         SpaceObj o;
         o.name = object_name(rec);
+        o.ordinal = g_nameCount[o.name]++;
         o.seen = now;
-        g_objects[rec] = o;
-        wclog(1, "wc3: object %06x %s", (unsigned)rec, o.name.c_str());
+        o.dying = false;
+        it = g_objects.insert(std::make_pair(rec, o)).first;
+        wclog(1, "wc3: object %06x %s#%d", (unsigned)rec, o.name.c_str(), o.ordinal);
         if (!g_wingman && wingman_name(o.name)) {
             g_wingman = rec;
             wclog(1, "wc3: %s is the wingman's ship: the other pilot's", o.name.c_str());
         }
     } else {
         it->second.seen = now;
+    }
+    // deaths: the host's own told (its AI's ships), the host's told ones made here (a guest's)
+    if (!ai_ship(rec) || !wc3_session_active()) return;
+    SpaceObj &o = it->second;
+    const bool dying = wc3_r8(rec + kObjDying) != 0;
+    if (wc3_session_host()) {
+        if (dying && !o.dying) {
+            o.dying = true;
+            wc3_session_dead(o.name, o.ordinal);
+        }
+    } else if (!dying && g_hostDead.count(id_of(o))) {
+        kill_ship(rec);
+        o.dying = true;
+        wclog(1, "wc3: %s blown up (the host's)", id_of(o).c_str());
     }
 }
 
@@ -307,18 +365,19 @@ int ship_guns(Bit32u ship, Bit32u *out, int cap) {
     return n;
 }
 
-// The other pilot's shots to make here (their guns' names and hardpoints), made at its ship's next update.
-struct RemoteShot { std::string gun; Bit32s at[3]; };
-std::deque<RemoteShot> g_remoteShots;
-unsigned g_shotsSent = 0, g_shotsMade = 0;
-
-void make_remote_shots(Bit32u ship) {
+// This ship's shots (`shooter`: "" the other pilot's, else an AI ship's id), each fired from its gun of that weapon at
+// the nearest hardpoint (any gun nearest if none of that weapon); a pilot's from where it was when it fired.
+void make_remote_shots(Bit32u ship, const std::string &shooter) {
     if (g_remoteShots.empty()) return;
     Bit32u guns[16];
-    const int n = ship_guns(ship, guns, 16);
-    while (!g_remoteShots.empty()) {
-        const RemoteShot s = g_remoteShots.front();
-        g_remoteShots.pop_front();
+    int n = -1;
+    const double now = PIC_FullIndex();
+    for (std::deque<RemoteShot>::iterator it = g_remoteShots.begin(); it != g_remoteShots.end();) {
+        if (now - it->when > 2000) { it = g_remoteShots.erase(it); continue; }     // (its ship never came)
+        if (it->shooter != shooter) { ++it; continue; }
+        const RemoteShot s = *it;
+        it = g_remoteShots.erase(it);
+        if (n < 0) n = ship_guns(ship, guns, 16);
         // (the same weapon at the nearest hardpoint; else any gun nearest)
         Bit32u best = 0;
         double bestD = 1e30;
@@ -334,15 +393,39 @@ void make_remote_shots(Bit32u ship) {
             wclog(2, "wc3: the other pilot's %s shot: no gun on its ship here", s.gun.c_str());
             continue;
         }
+        if (s.pose) write_ship(ship, s.s);     // (fired from where the pilot was)
         const Bit32u args[1] = { best };
         wc3_queue_call_at(kAtAfterMove, kFnGunFire, 1, args, NULL, NULL, 0);
         g_shotsMade++;
     }
 }
 
+// (a guest's) an AI ship as the host has it now: its last report carried on along its nose; false: none fresh
+bool apply_host(Bit32u rec, const SpaceObj &o) {
+    std::map<std::string, HostObj>::iterator it = g_hostObjs.find(id_of(o));
+    if (it == g_hostObjs.end()) return false;
+    const double dt = (PIC_FullIndex() - it->second.at) / 1000.0;
+    if (dt > 3.0) return false;
+    Wc3Ship s = it->second.s;
+    if (dt > 0) {
+        const double units = (double)s.speed / 256.0 * 240.0 * std::min(dt, 1.0);
+        for (int i = 0; i < 3; i++) s.pos[i] += (Bit32s)(units * (double)s.mat[3 + i] / 256.0);
+    }
+    write_ship(rec, s);
+    return true;
+}
+
+// Back to the place's caller as if the function had run and done nothing (at its entry: the return address on top).
+void skip_function(Bit32u eax) {
+    reg_eip = CPU_Pop32();
+    reg_eax = eax;
+}
+
+bool remote_fresh() { return g_remoteKnown && wc3_session_active() && PIC_FullIndex() - g_remoteAt < 2000 && !g_remoteDead; }
+
 // (a remote pilot's ship: where its last report has it now, the report's speed carried on along its nose)
 void apply_remote(Bit32u rec) {
-    if (!g_remoteKnown || !wc3_session_active()) return;
+    if (!remote_fresh()) return;
     Wc3Ship s = g_remote;
     const double dt = (PIC_FullIndex() - g_remoteAt) / 1000.0;
     if (dt > 0 && dt < 1.0) {
@@ -470,7 +553,9 @@ void wc3_w32(Bit32u off, Bit32u v) { mem_writed_checked(g_base + off, v); }
 void wc3_tick() {
     const double now = PIC_FullIndex();
     if (g_found && SegValue(cs) == g_cs && getenv("WC3_GFLOG")) gameflow_watch();
-    if (g_found) wc3_session_tick();
+    // (the session reads and writes the game's memory: only while the game's own code runs, its pages mapped; in the
+    // extender's or DOS's code the same linear addresses are other memory)
+    if (g_found && SegValue(cs) == g_cs && cpu.pmode && !GETFLAG(VM)) wc3_session_tick();
     if (now < g_nextLook) return;
     g_nextLook = now + 500;
     if (g_found) {
@@ -499,6 +584,8 @@ void wc3_tick() {
     wc_net_watch32[kAtBrainCall & 0xFFFF] = true;
     wc_net_watch32[kAtAfterMove & 0xFFFF] = true;
     wc_net_watch32[kFnGunFire & 0xFFFF] = true;
+    wc_net_watch32[kFnCollide & 0xFFFF] = true;
+    wc_net_watch32[kFnAutopilot & 0xFFFF] = true;
     g_room = -1;
     if (getenv("WC3_GFCALLS")) wc_net_watch32[kFnGfExecute & 0xFFFF] = true;
     wclog(1, "wc3: Wing Commander III found, segment base %08x (CS %04x), paging %s", (unsigned)base, (unsigned)g_cs,
@@ -520,12 +607,71 @@ bool wc3_wingman_ship(Wc3Ship *out) {
     out->launched = true;
     return true;
 }
-void wc3_remote_shot(const std::string &gun, const Bit32s at[3]) {
-    if (g_remoteShots.size() >= 32) g_remoteShots.pop_front();     // (a list has a cap)
+void wc3_remote_shot(const std::string &shooter, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose) {
+    if (g_remoteShots.size() >= 64) g_remoteShots.pop_front();     // (a list has a cap)
     RemoteShot s;
+    s.shooter = shooter;
     s.gun = gun;
     for (int k = 0; k < 3; k++) s.at[k] = at[k];
+    s.pose = pose != NULL;
+    if (pose) s.s = *pose;
+    s.when = PIC_FullIndex();
     g_remoteShots.push_back(s);
+}
+
+int wc3_ai_ships(std::vector<Wc3AiShip> &out, int cap) {
+    const double now = PIC_FullIndex();
+    for (std::map<Bit32u, SpaceObj>::iterator it = g_objects.begin(); it != g_objects.end() && (int)out.size() < cap; ++it) {
+        if (!ai_ship(it->first) || it->second.dying || now - it->second.seen > 500) continue;
+        Wc3AiShip a;
+        a.name = it->second.name;
+        a.ordinal = it->second.ordinal;
+        read_ship(it->first, &a.s);
+        out.push_back(a);
+    }
+    return (int)out.size();
+}
+
+void wc3_host_ship(const std::string &name, int ordinal, const Wc3Ship &s) {
+    char n[16];
+    snprintf(n, sizeof(n), "#%d", ordinal);
+    const std::string id = name + n;
+    if (!g_hostObjs.count(id) && g_hostObjs.size() >= 256) return;     // (a list has a cap)
+    HostObj &h = g_hostObjs[id];
+    h.s = s;
+    h.at = PIC_FullIndex();
+}
+
+void wc3_host_dead(const std::string &name, int ordinal) {
+    char n[16];
+    snprintf(n, sizeof(n), "#%d", ordinal);
+    const std::string id = name + n;
+    if (g_hostDead.size() < 512) g_hostDead.insert(id);
+    for (std::map<Bit32u, SpaceObj>::iterator it = g_objects.begin(); it != g_objects.end(); ++it) {
+        if (id_of(it->second) != id || it->second.dying) continue;
+        if (wc3_r8(it->first + kObjDying) == 0) kill_ship(it->first);
+        it->second.dying = true;
+        wclog(1, "wc3: %s blown up (the host's)", id.c_str());
+    }
+}
+
+void wc3_remote_dead() {
+    if (g_remoteDead || !g_wingman) return;
+    g_remoteDead = true;
+    if (wc3_r8(g_wingman + kObjDying) == 0) kill_ship(g_wingman);
+    wclog(1, "wc3: the other pilot's ship blown up");
+}
+
+bool wc3_local_dead() { return g_found && wc3_r8(kPlayerDead) != 0; }
+int wc3_flight_status() { return g_found ? (int)wc3_r32(kFlightStatus) : 0; }
+void wc3_land() {
+    if (wc3_flying() && wc3_r32(kFlightStatus) == 1) {
+        wc3_w32(kFlightStatus, 2);
+        wclog(1, "wc3: the flight ended as landed");
+    }
+}
+void wc3_allow_autopilot() {
+    g_autoAllowUntil = PIC_FullIndex() + 3000;
 }
 void wc3_shot_counts(unsigned *sent, unsigned *made) { *sent = g_shotsSent; *made = g_shotsMade; }
 
@@ -546,9 +692,38 @@ void wc3_check_hooks(Bit32u eip) {
         return;
     }
     if (eip == kAtBrainCall) {
-        if (reg_esi == g_wingman && g_wingman && g_remoteKnown && wc3_session_active()) {
-            reg_eip = kAtBrainReturn;   // (the AI's think skipped: the other pilot flies it)
+        // the AI's think skipped: for the other pilot's ship (the pilot flies it), and on a guest for every AI ship (the
+        // host's flies it; one the host has not told of is held)
+        if ((reg_esi == g_wingman && g_wingman && remote_fresh()) ||
+            (wc3_session_active() && !wc3_session_host() && ai_ship(reg_esi))) {
+            reg_eip = kAtBrainReturn;
             reg_eax = 1;
+        }
+        return;
+    }
+    if (eip == kFnCollide) {
+        // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's the host's)
+        const Bit32u ship = wc3_r32(reg_esp + 8);
+        if (ship == wc3_r32(kPlayerShip) && wc3_cheat()) {
+            skip_function(0);       // (the CHEAT callsign)
+            return;
+        }
+        if (wc3_session_active() && wc3_flying() && !g_saved.active &&
+            (wc3_session_host() ? ship == g_wingman && g_wingman && remote_fresh() : ship != wc3_r32(kPlayerShip))) {
+            skip_function(0);
+        }
+        return;
+    }
+    if (eip == kFnAutopilot) {
+        if (!wc3_session_active() || g_saved.active) return;
+        if (wc3_session_host()) {
+            wc3_session_event(1, 0);
+        } else if (PIC_FullIndex() > g_autoAllowUntil) {
+            skip_function(0);       // (the host leads the autopilot)
+            wc3_session_notice_autopilot();
+        } else {
+            g_autoAllowUntil = -1e9;
+            wc3_session_autopilot_made();
         }
         return;
     }
@@ -563,22 +738,42 @@ void wc3_check_hooks(Bit32u eip) {
             wclog(1, "wc3: launched (frame %u)", (unsigned)g_flightFrames);
         }
         if (reg_esi == g_wingman && g_wingman) {
-            apply_remote(reg_esi);
-            if (g_remoteKnown && wc3_session_active()) {
-                make_remote_shots(reg_esi);
+            if (remote_fresh() && wc3_r8(reg_esi + kObjDying) == 0) {
+                apply_remote(reg_esi);
+                make_remote_shots(reg_esi, "");
                 run_calls(eip);     // (the other pilot's guns fired from where its ship now is)
+            }
+        } else if (wc3_session_active() && !wc3_session_host() && ai_ship(reg_esi) && wc3_r8(reg_esi + kObjDying) == 0) {
+            const SpaceObj &o = g_objects[reg_esi];
+            if (apply_host(reg_esi, o)) {
+                make_remote_shots(reg_esi, id_of(o));
+                run_calls(eip);     // (its guns fired as the host's did)
             }
         }
         return;
     }
     if (eip == kFnGunFire) {
-        // a gun fired: one of our own ship's is told to the others (not one we fire for the other pilot)
+        // a gun fired: our own ship's told to the others, the host's AI's too; on a guest an AI ship's own (not one of
+        // ours made for the host's) and the other pilot's ship's own never fire
         const Bit32u gun = wc3_r32(reg_esp + 4);
-        if (!g_saved.active && gun && wc3_r32(gun + kGunShip) == wc3_r32(kPlayerShip) && wc3_session_active()) {
-            Bit32s at[3];
-            for (int k = 0; k < 3; k++) at[k] = (Bit32s)wc3_r32(gun + kGunAt + 4 * (Bit32u)k);
-            wc3_session_shot(object_name(gun), at);
+        if (g_saved.active || !gun || !wc3_session_active()) return;
+        const Bit32u ship = wc3_r32(gun + kGunShip);
+        Bit32s at[3];
+        for (int k = 0; k < 3; k++) at[k] = (Bit32s)wc3_r32(gun + kGunAt + 4 * (Bit32u)k);
+        if (ship == wc3_r32(kPlayerShip)) {
+            Wc3Ship pose;
+            read_ship(ship, &pose);
+            wc3_session_shot("", 0, object_name(gun), at, &pose);
             g_shotsSent++;
+        } else if (ship == g_wingman && g_wingman) {
+            if (remote_fresh()) skip_function(0);
+        } else if (ai_ship(ship)) {
+            if (wc3_session_host()) {
+                const SpaceObj &o = g_objects[ship];
+                wc3_session_shot(o.name, o.ordinal, object_name(gun), at, NULL);
+            } else {
+                skip_function(0);
+            }
         }
         return;
     }
@@ -631,7 +826,7 @@ bool wc3_script_item(const std::string &item, double t) {
         std::string spec = item.substr(9);
         if (spec != "off") {
             for (size_t p = 0; p < spec.size();) {
-                size_t comma = spec.find(',', p);
+                size_t comma = spec.find(';', p);    // (ranges by ';': the key script's items are by ',')
                 std::string one = spec.substr(p, comma == std::string::npos ? std::string::npos : comma - p);
                 Watch w;
                 w.off = (Bit32u)strtoul(one.c_str(), NULL, 16);
@@ -686,6 +881,63 @@ bool wc3_script_item(const std::string &item, double t) {
             }, 0);
         }
         wclog(1, "key script %.1fs: wc3 call %s", t, item.c_str() + 8);
+        return true;
+    }
+    if (item.compare(0, 8, "!w3near=") == 0) {
+        // !w3near=<name#ordinal>:<units>: our ship put that far behind that ship, facing its way (a test aid: shots that
+        // hit; 240 units a second at 1 kps)
+        const size_t colon = item.find(':');
+        const std::string id = item.substr(8, colon == std::string::npos ? std::string::npos : colon - 8);
+        const double back = colon == std::string::npos ? 20000 : atof(item.c_str() + colon + 1);
+        Bit32u rec = 0;
+        for (std::map<Bit32u, SpaceObj>::iterator it = g_objects.begin(); it != g_objects.end(); ++it) {
+            if (id_of(it->second) == id && wc3_r8(it->first + kObjDying) == 0) rec = it->first;
+        }
+        const Bit32u me = wc3_r32(kPlayerShip);
+        if (rec && me) {
+            Wc3Ship w;
+            read_ship(rec, &w);
+            for (int k = 0; k < 3; k++) w.pos[k] -= (Bit32s)(back * w.mat[3 + k] / 256.0);
+            write_ship(me, w);
+        }
+        wclog(1, "key script %.1fs: wc3 near %s %.0f (%s)", t, id.c_str(), back, rec ? "there" : "none");
+        return true;
+    }
+    if (item.compare(0, 8, "!w3kill=") == 0 || item.compare(0, 8, "!w3face=") == 0) {
+        // !w3kill=<name#ordinal> blows that ship up (the game's way); !w3face=<name#ordinal> turns our ship towards it
+        // (test aids: a kill, a shot that hits)
+        const std::string id = item.substr(8);
+        Bit32u rec = 0;
+        for (std::map<Bit32u, SpaceObj>::iterator it = g_objects.begin(); it != g_objects.end(); ++it) {
+            if (id_of(it->second) == id && wc3_r8(it->first + kObjDying) == 0) rec = it->first;
+        }
+        const Bit32u me = wc3_r32(kPlayerShip);
+        if (rec && item[3] == 'k') {
+            kill_ship(rec);
+        } else if (rec && me) {
+            Wc3Ship a, b;
+            read_ship(me, &a);
+            read_ship(rec, &b);
+            double f[3], len = 0;
+            for (int k = 0; k < 3; k++) { f[k] = (double)b.pos[k] - a.pos[k]; len += f[k] * f[k]; }
+            len = sqrt(len);
+            if (len > 1) {
+                for (int k = 0; k < 3; k++) f[k] /= len;
+                double up[3] = { 0, 0, 1 };
+                if (fabs(f[2]) > 0.95) { up[0] = 0; up[1] = 1; up[2] = 0; }
+                double r[3] = { f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0] };
+                double rl = sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+                for (int k = 0; k < 3; k++) r[k] /= rl;
+                double u[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };
+                for (int k = 0; k < 3; k++) {
+                    a.mat[k] = (Bit32s)lround(r[k] * 256);
+                    a.mat[3 + k] = (Bit32s)lround(f[k] * 256);
+                    a.mat[6 + k] = (Bit32s)lround(u[k] * 256);
+                }
+                write_ship(me, a);
+            }
+        }
+        wclog(1, "key script %.1fs: wc3 %s %s (%s)", t, item[3] == 'k' ? "kill" : "face", id.c_str(), rec ? "there" : "none");
         return true;
     }
     if (item.compare(0, 8, "!w3tail=") == 0) {

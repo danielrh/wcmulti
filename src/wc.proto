@@ -858,6 +858,9 @@ message NetworkMessage {
     optional Wc3Follow wc3_follow = 132;
     optional Wc3Pilot wc3_pilot = 133;
     optional Wc3Shot wc3_shot = 134;
+    optional Wc3World wc3_world = 135;
+    optional Wc3Dead wc3_dead = 136;
+    optional Wc3Event wc3_event = 137;
 }
 
 // Wing Commander III (docs/wc3.md).  A pilot says hello; the host answers with its seat.
@@ -889,6 +892,38 @@ message Wc3Pilot {
     repeated sint32 mat = 4 [packed=true];
     optional sint32 speed = 5;
     optional bool launched = 6;
+    optional bool dead = 7;             // its ship blown up (the others blow up theirs)
+    optional sint32 status = 8;         // the flight's status (0xE4638: 1 flying, 2 landed, ...)
+    optional uint32 autopilots = 9;     // (the host's) its autopilots this flight: a guest makes as many
+}
+
+// The host's ships besides the pilots' (the AI's: fighters, capital ships), twelve times a second (best effort): each
+// known by its name and its order among the flight's ships of that name (two Darkets: Darket#0, Darket#1).  The guests
+// fly their copies from these (their AI's think skipped).
+message Wc3Obj {
+    optional string name = 1;
+    optional uint32 ordinal = 2;
+    repeated sint32 pos = 3 [packed=true];
+    repeated sint32 mat = 4 [packed=true];
+    optional sint32 speed = 5;
+}
+message Wc3World {
+    optional uint32 frame = 1;
+    repeated Wc3Obj obj = 2;
+}
+
+// A ship of the host's began to die (reliable): the guests blow up their copy.
+message Wc3Dead {
+    optional string name = 1;
+    optional uint32 ordinal = 2;
+}
+
+// Events (reliable): 1 the host engaged the autopilot (the guests' too), 2 the host's flight ended (`status`: the
+// guests land).
+message Wc3Event {
+    optional uint32 player = 1;
+    optional uint32 kind = 2;
+    optional sint32 status = 3;
 }
 
 // A pilot's gun fired (reliable): the gun's name (its weapon: NEUTGUN ...) and its hardpoint (the gun's offset on its
@@ -898,6 +933,10 @@ message Wc3Shot {
     optional uint32 player = 1;
     optional string gun = 2;
     repeated sint32 at = 3 [packed=true];
+    optional string shooter = 4;        // an AI ship's (the host's): its name and ordinal; none: the pilot's own ship
+    optional uint32 ordinal = 5;
+    repeated sint32 pos = 6 [packed=true];      // (a pilot's: its ship where it fired, for the copy to fire from there)
+    repeated sint32 mat = 7 [packed=true];
 }
 
 // The host ran one of the gameflow's hotspots the others follow (the briefing, the wingman chosen, the flight deck):
