@@ -857,6 +857,7 @@ message NetworkMessage {
     optional Wc3State wc3_state = 131;
     optional Wc3Follow wc3_follow = 132;
     optional Wc3Pilot wc3_pilot = 133;
+    optional Wc3Shot wc3_shot = 134;
 }
 
 // Wing Commander III (docs/wc3.md).  A pilot says hello; the host answers with its seat.
@@ -888,6 +889,15 @@ message Wc3Pilot {
     repeated sint32 mat = 4 [packed=true];
     optional sint32 speed = 5;
     optional bool launched = 6;
+}
+
+// A pilot's gun fired (reliable): the gun's name (its weapon: NEUTGUN ...) and its hardpoint (the gun's offset on its
+// ship, the game's units).  The others fire the same gun of that pilot's ship as they have it (the wingman's), the one
+// at the nearest hardpoint of that name.
+message Wc3Shot {
+    optional uint32 player = 1;
+    optional string gun = 2;
+    repeated sint32 at = 3 [packed=true];
 }
 
 // The host ran one of the gameflow's hotspots the others follow (the briefing, the wingman chosen, the flight deck):

@@ -37,6 +37,8 @@ void wc3_w32(Bit32u off, Bit32u v);
 // A call of the game's function (MetaWare: arguments on the stack) at the next hook place where calls are made; done
 // is told the function's EAX.  At most 32 waiting.
 void wc3_queue_call(Bit32u fn, int nargs, const Bit32u *args, bool (*before)(int tag), void (*done)(int tag, Bit32u eax), int tag);
+// ... made at that hook place instead (a flight's: kAtAfterMove)
+void wc3_queue_call_at(Bit32u place, Bit32u fn, int nargs, const Bit32u *args, bool (*before)(int tag), void (*done)(int tag, Bit32u eax), int tag);
 bool wc3_in_call();
 
 // The gameflow (the Victory's rooms and the scripts behind them).
@@ -67,6 +69,8 @@ Bit32u wc3_flight_frames();         // our ship's updates since the flight began
 bool wc3_local_ship(Wc3Ship *out);  // our own (false: not flying)
 bool wc3_wingman_ship(Wc3Ship *out);    // the wingman's ship (the other pilot's) as it is here
 void wc3_set_remote(const Wc3Ship *in);  // the other pilot's latest report (NULL: none)
+void wc3_remote_shot(const std::string &gun, const Bit32s at[3]);   // the other pilot's gun fired: fired here too
+void wc3_shot_counts(unsigned *sent, unsigned *made);
 
 // The session's (wcnet_wc3_session.cpp).
 void wc3_session_tick();
@@ -75,6 +79,7 @@ bool wc3_session_active();          // in a room with somebody
 bool wc3_session_host();
 // A click ran a gump's code in a room: told to the guests (the host's) or swallowed (true: a guest's own)
 bool wc3_session_gump(int room, int gump, Bit32u index);
+void wc3_session_shot(const std::string &gun, const Bit32s at[3]);   // our gun fired
 
 // Research aids: every instruction comes here while one is on (a write watch, the EIP profile).
 bool wc3_tracing();

@@ -287,6 +287,18 @@ void handle(Peer *p, NetworkMessage &msg) {
         *out.mutable_wc3_pilot() = pl;
         out.mutable_wc3_pilot()->set_player((Bit32u)seat);
         relay(p, [&](Peer *to) { to->conn.send_best_effort(out); });
+    } else if (msg.has_wc3_shot()) {
+        if (!p->hello) return;
+        const Wc3Shot &sh = msg.wc3_shot();
+        const int seat = g_net->host ? p->player : (int)sh.player();
+        if (sh.at_size() == 3 && (g_net->host || seat == 0) && wc3_flying()) {
+            const Bit32s at[3] = { sh.at(0), sh.at(1), sh.at(2) };
+            wc3_remote_shot(sh.gun(), at);
+        }
+        NetworkMessage out;
+        *out.mutable_wc3_shot() = sh;
+        out.mutable_wc3_shot()->set_player((Bit32u)seat);
+        relay(p, [&](Peer *to) { to->conn.send(out); });
     } else if (msg.has_wc3_follow()) {
         if (!p->hello || g_net->host) return;   // (the host's to send)
         const Wc3Follow &f = msg.wc3_follow();
@@ -434,9 +446,11 @@ void flight_tick(double now) {
         logAt = now;
         Wc3Ship me, wing;
         if (wc3_local_ship(&me) && wc3_wingman_ship(&wing)) {
-            wclog(1, "WC3 flight: frame %u me %d %d %d fwd %d %d %d speed %d | wingman %d %d %d fwd %d %d %d speed %d",
+            unsigned sent, made;
+            wc3_shot_counts(&sent, &made);
+            wclog(1, "WC3 flight: frame %u me %d %d %d fwd %d %d %d speed %d | wingman %d %d %d fwd %d %d %d speed %d | shots sent %u made %u",
                   (unsigned)wc3_flight_frames(), me.pos[0], me.pos[1], me.pos[2], me.mat[3], me.mat[4], me.mat[5],
-                  me.speed >> 8, wing.pos[0], wing.pos[1], wing.pos[2], wing.mat[3], wing.mat[4], wing.mat[5], wing.speed >> 8);
+                  me.speed >> 8, wing.pos[0], wing.pos[1], wing.pos[2], wing.mat[3], wing.mat[4], wing.mat[5], wing.speed >> 8, sent, made);
         }
     }
     Wc3Ship s;
@@ -499,6 +513,16 @@ void wc3_session_shutdown() {
 
 bool wc3_session_active() { return others() > 0; }
 bool wc3_session_host() { return g_net && g_net->host; }
+
+void wc3_session_shot(const std::string &gun, const Bit32s at[3]) {
+    if (!g_net || !others()) return;
+    NetworkMessage msg;
+    Wc3Shot *sh = msg.mutable_wc3_shot();
+    sh->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
+    sh->set_gun(gun);
+    for (int k = 0; k < 3; k++) sh->add_at(at[k]);
+    send_all(msg, false);
+}
 
 bool wc3_session_gump(int room, int gump, Bit32u index) {
     if (!g_net || !others()) return false;

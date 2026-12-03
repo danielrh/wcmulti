@@ -90,6 +90,20 @@ call skipped, its position, orientation and speed written after its flight model
 when the host has launched.  Verified natively: the host's turn and slowdown seen in the guest's Hobbes, the guest's
 straight run in the host's (positions logged every 2 s, `WC3 flight:`).
 
+### 5.1 Guns
+
+A ship's weapons system is `[ship+0x9C]` (its update fires the guns; it returns at 0x33718, after the flight model
+`[ship+0x98]`).  A gun is a record of its own (its weapon's name at +0, NEUTGUN for the Arrow's neutron guns; its
+hardpoint, the offset on its ship, at +0x0C; its ship at +0x24; its weapons system at +0x3C); fire(gun) is 0x3E5A8: a
+bolt from 0x31210 (a record like a ship's: its name, position +0x28, orientation +0x34, speed +0x58), aimed (towards
+the weapons system's target within a cone, else along the ship's nose), placed at the hardpoint and put in the world
+(0xC80F4 on the list at 0x11B098).  Our own gun firing (its ship ours) is told (Wc3Shot: the weapon's name and the
+hardpoint, reliable); the other machines find that pilot's ship's guns (records within 64 KB of its weapons system whose
+ship and weapons say so), take the one of that name at the nearest hardpoint and call fire(gun) through the trampoline
+at 0x33718 just after the ship has been placed from its report.  Verified natively: the host's 48 shots made on the
+guest, the bolts in the guest's memory leaving Hobbes's two hardpoints (x -184 and 112).  Test aid `!w3tail=<units>`
+(our ship that far behind the wingman's).
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or
