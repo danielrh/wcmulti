@@ -90,7 +90,35 @@ call skipped, its position, orientation and speed written after its flight model
 when the host has launched.  Verified natively: the host's turn and slowdown seen in the guest's Hobbes, the guest's
 straight run in the host's (positions logged every 2 s, `WC3 flight:`).
 
-## 6. Next
+## 6. In the browser
+
+The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or
+dropped together (`handleFiles` in web/wc.js pairs an .exe with its `<name>-N.bin` slices) and the worker mounts each
+under its own name (innoextract's `--gog` finds the slices by name).  The registry's `stream: ["DATA.DAT"]` sends that
+file, as innoextract unpacks it, to the browser's own file storage (OPFS: `navigator.storage.getDirectory()`,
+directory `wc-big`, a synchronous access handle in the worker; `FS.open` is patched so the file's writes go to the
+handle, never to memory): the decompression is the same (LZMA: the whole stream once, ~78 s in headless Chrome here),
+the memory not.  The game's record keeps `{ opfs: <name>, size }` for it (gamefiles.js `OpfsBytes` in a file's `data`:
+the page's copies of file lists carry it along), and forgetting the game removes it.
+
+At a launch the image is a placeholder in the emulator's file system (its size only, for `stat`), the OPFS file is
+opened as a File, and DOSBox's CD image reader (src/dos/cdrom_image.cpp `BinaryFile`) asks the page for each read
+(`Module.wcLazyOpen/Size/Read`, `EM_ASYNC_JS`: awaited through Asyncify; a DOS read runs from the main loop, never
+inside the CPU core): web/lazyfile.js reads a megabyte at a time, keeps the last 64 and reads the next two ahead.
+Measured in headless Chrome: JS heap 54 MB before the launch, ~110 MB in flight; the flight 24 frames a second (the
+game's own rate, as natively) with the emulator at 100% of real time at ~48,000-52,000 automatic cycles (limit
+60,000).  Web Workers and OPFS need no special headers (GitHub Pages serves none): only SharedArrayBuffer would.
+
+The registry's `wc3` entry: detected by `WC3.CON` (a text file: `build: { plain }` makes it a game the hooks know),
+`gather` puts DATA.DAT and OBJECTS.TRE beside it, `prepare` copies WC3.CFG and WC3.CON into `C:\WC3` (where the game
+reads them) and writes `WC3GO.BAT` (`d:`, `wc3`), `image: "DATA.DAT"` mounted as D.  Rooms of two (`WC3-1234`).
+
+Tests: `scripts/web-wc3.mjs PAGE SETUP.EXE SETUP-1.BIN` (one page: unpacked, kept, flown from boot to the launch; with
+`USER_DATA=<profile>` the profile keeps the game, `KEEP=1` reuses it: "WC3 PAGE OK"); `scripts/web-wc3duo.mjs PAGE
+LOBBY ROOM` (two pages in that profile, a room of a local lobby server: the guest led into the briefing, the wingman's
+choice and the flight deck, launched with the host, each flying the other as its wingman: "WC3 DUO OK").
+
+## 7. Next
 
 1. The flight: shots (the other pilot's guns fired from its ship here), hits (the shooter's game decides, the owner
    applies), the host's other ships the guests' (puppets by name), deaths, the mission's end and landing.

@@ -154,6 +154,7 @@ private:
 	private:
 		BinaryFile();
 		std::ifstream *file;
+		int lazy;	// (the browser: an image read from the page's storage as the game asks, -1 none; see below)
 	};
 	
 	#if defined(C_SDL_SOUND)

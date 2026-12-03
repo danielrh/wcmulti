@@ -19,6 +19,7 @@
 #include "cpu.h"
 #include "pic.h"
 #include "lazyflags.h"
+#include "wcnet_perf.h"
 
 namespace wc {
 
@@ -249,7 +250,19 @@ void object_update(Bit32u rec) {
         wclog(1, "wc3: a flight begins");
     }
     g_flightAt = now;
-    if (rec == wc3_r32(kPlayerShip)) g_flightFrames++;
+    if (rec == wc3_r32(kPlayerShip)) {
+        g_flightFrames++;
+        // (the flight's pace, every 5 emulated seconds: frames a second, the emulator against real time, its cycles)
+        static double markAt = 0, markReal = 0;
+        static Bit32u markFrames = 0;
+        if (g_flightFrames == 1 || now < markAt) { markAt = now; markReal = perf_now_ms(); markFrames = g_flightFrames; }
+        else if (now - markAt >= 5000) {
+            const double real = perf_now_ms();
+            wclog(1, "wc3: flight %.1f frames/s, emulator at %.0f%% of real time, %d cycles", (g_flightFrames - markFrames) * 1000.0 / (now - markAt),
+                  100.0 * (now - markAt) / std::max(1.0, real - markReal), (int)CPU_CycleMax);
+            markAt = now; markReal = real; markFrames = g_flightFrames;
+        }
+    }
     std::map<Bit32u, SpaceObj>::iterator it = g_objects.find(rec);
     if (it == g_objects.end()) {
         if (g_objects.size() >= 512) {

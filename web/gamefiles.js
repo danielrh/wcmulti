@@ -84,6 +84,8 @@
 // `prepare(FS, root)`: the game's own settings made fit for the browser after its files are installed (the copy in
 // the emulator's memory only; what it did, for the log).
 
+import { OpfsBytes, isOpfs, opfsRemove } from "./lazyfile.js";
+export { OpfsBytes, isOpfs };
 import { unpackPvm } from "./pvm.js";
 
 // Wing Commander's Vega campaign: series 1.. and mission 0.. within the
@@ -462,6 +464,23 @@ function tfIconsFromDisc(FS, root) {
   }
   return got.length ? `TIE Fighter: ${got.join(" and ")} copied from the disc (the map's icons, missing from this browser's copy)` : "";
 }
+// Wing Commander III's hard disk as GOG's DOSBox has it (docs/wc3.md): the game reads C:\WC3\WC3.CFG and WC3.CON
+// (the files' own folder in the installer, put at the game's top by identifyGame), runs from the disc (D:, DATA.DAT: the
+// four CDs in one image, WC3.CON naming the same image for each), WC3GO.BAT the two commands.
+function wc3Prepare(FS, root) {
+  const said = [];
+  try { FS.mkdir(`${root}/WC3`); } catch (e) { /* there */ }
+  for (const name of ["WC3.CFG", "WC3.CON"]) {
+    try {
+      const bytes = FS.readFile(`${root}/${name}`);
+      FS.writeFile(`${root}/WC3/${name}`, bytes);
+      said.push(`${name} in C:\\WC3`);
+    } catch (e) { /* already in WC3 or none */ }
+  }
+  FS.writeFile(`${root}/WC3GO.BAT`, new TextEncoder().encode("@echo off\r\nd:\r\nwc3\r\n"));
+  return said.join(", ");
+}
+
 function tfPrepare(FS, root) {
   return [tfMusicOnFm(FS, root), tfIconsFromDisc(FS, root)].filter(Boolean).join("; ");
 }
@@ -630,7 +649,7 @@ function xwDisc(files) {
   const images = [];
   for (const f of files) {
     const depth = f.path.split("/").length;
-    if (f.data) {
+    if (f.data && !isOpfs(f.data)) {
       if (f.data.length < 10e6) continue;
       const iso = isoOfBytes(f.data);
       if (!iso) continue;
@@ -916,6 +935,21 @@ export const GAMES = [
     // the flight's controls as the emulator gives them (src/cpu/wcnet_tie_controls.cpp; the "Flight" choice beside Controller)
     keys: "<b>TIE Fighter in flight:</b> the arrow keys steer (a tap turns a little, held they build to the full turn in a third of a second; <kbd>Shift</kbd> with an arrow turns at full at once; <kbd>Up</kbd> dives as a stick pushed forward), the keypad's <kbd>Ins</kbd> and <kbd>Del</kbd> roll. The mouse, as the <b>Flight</b> choice beside Controller has it: <i>point to aim</i> (a ring shows the pointer; the middle is still, the further the pointer the faster the turn, as in Wing Commander and RetroVega; the craft turns and climbs without banking, and the right button held with the mouse moved across rolls), <i>point to aim, banking</i> (the same with the game's own bank into each turn), <i>drag to steer</i> (the game's own, 1994), or nothing (the keyboard alone, or a joystick: a controller picked above, which also rolls and fires); <kbd>F12</kbd> in flight switches between the first four. <kbd>Space</kbd> or the left button fires (Space is still the game's when it asks for it: <kbd>Shift</kbd>+<kbd>S</kbd> then <kbd>Space</kbd> calls reinforcements); <kbd>0</kbd> opens the comms prompt in flight, <kbd>Enter</kbd> sends; <kbd>W</kbd> (held a moment) changes weapon, <kbd>Backspace</kbd> full throttle, <kbd>\\</kbd> none, <kbd>[</kbd> and <kbd>]</kbd> a third and two thirds; <kbd>T</kbd> and <kbd>R</kbd> target; <kbd>Esc</kbd> the game's options.",
     dosbox: "[dosbox]\nmachine=svga_s3\nmemsize=16\n[dos]\nxms=true\nems=true\numb=true\n[sblaster]\nsbtype=sb16\nirq=7\ndma=1\nhdma=5\n" },
+  // Wing Commander III: Heart of the Tiger (Origin, 1994: GOG's 1.4, its four CDs in one image, DATA.DAT, 1.86 GB).  The
+  // installer is two files (the .exe and its -1.bin, chosen or dropped together); the image goes to the browser's own
+  // file storage as it is unpacked (`stream`, web/lazyfile.js) and is read from there as the game asks (never held
+  // in memory); the installer's WC3\ (the settings) and the two big files beside it (`bigOutside`, `gather`) make the
+  // game.  WC3.EXE is a 32-bit program (Origin's own DPMI loader, JEMM): the multiplayer hooks find it in memory
+  // (src/cpu/wcnet_wc3.cpp, docs/wc3.md).  Two pilots: the host leads the guest into the briefing and the launch, the
+  // guest flies the wingman the host chose.
+  { id: "wc3", tag: "WC3", title: "Wing Commander III: Heart of the Tiger", short: "Wing Commander III",
+    detect: ["WC3.CON"], run: "wc3go", multiplayer: true, maxSeats: 2,
+    image: "DATA.DAT", bigOutside: true, stream: ["DATA.DAT"],
+    gather: [{ name: /^DATA\.DAT$/i }, { name: /^OBJECTS\.TRE$/i }],
+    cycles: 60000, cyclesAuto: true, noRoomOptions: true, screen: [640, 480], prepare: wc3Prepare,
+    build: { plain: true, text: "cd1movie.tre" },
+    help: "Wing Commander III flown together by two pilots. Load GOG's installer: choose (or drop) both of its files together, the .exe and the -1.bin beside it (1.8 GB: your browser unpacks it once and keeps the game in its own storage, so it may take a few minutes the first time). In a room the host leads: when the host attends the briefing in Flight Control, the guest's game walks to Flight Control and plays the same briefing, takes the wingman the host chose and follows the host to the flight deck; a guest still in the launch bay launches when the host does. In flight each pilot sees the other as the wingman (Hobbes in the first mission). Esc skips a movie. What is done and what comes next: docs/wc3.md.",
+    dosbox: "[dosbox]\nmachine=svga_s3\nmemsize=32\n[dos]\nxms=true\nems=true\numb=true\n[sblaster]\nsbtype=sb16\nirq=5\ndma=1\nhdma=5\n" },
   // Armada uses NetBIOS over IPX. GOG includes Novell's DOS driver beside both programs.
   { ...armadaMachine, id: "armada", tag: "ARM", title: "Wing Commander: Armada", short: "Armada",
     detect: ["ARMADA.EXE"], build: { text: "Loading Wing Commander Armada...." }, run: "armada", maxSeats: 2,
@@ -1073,6 +1107,8 @@ export function knownBuild(game, files) {
   if (!sig) return false;
   const exe = files.find((f) => !f.path.includes("/") && game.detect.includes(f.path.toUpperCase()));
   const d = exe && exe.data;
+  // (a game known by a text file of its, not a program: Wing Commander III's WC3.CON, the CDs' list)
+  if (sig.plain) return !!d && !isOpfs(d) && new TextDecoder().decode(d.subarray(0, 4096)).toLowerCase().includes(sig.text.toLowerCase());
   if (!d || d.length < 28 || d[0] !== 0x4d || d[1] !== 0x5a) return false;
   if (sig.para === undefined && !sig.rvhook) {
     // (no data segment to go by: the words anywhere in the file)
@@ -1198,21 +1234,27 @@ export function looksLikeInstaller(bytes) {
   return bytes.length > 2 && bytes[0] === 0x4d && bytes[1] === 0x5a; // "MZ"
 }
 
-// (the installer: a File, read by the worker where it is, or its bytes)
+// (the installer: a File, read by the worker where it is, or its bytes; or several Files, the installer and its slices
+// beside it: GOG's setup_....exe and setup_....-1.bin, the .exe first)
 export function extractInstaller(file, onLog) {
-  const blob = file instanceof Blob ? file : new Blob([file]);
+  const list = Array.isArray(file) ? file : [file];
+  const blobs = list.map((f, i) => ({ name: f.name || (i ? `setup-${i}.bin` : "setup.exe"), blob: f instanceof Blob ? f : new Blob([f]) }));
   const detect = [...new Set(GAMES.filter((g) => !g.partOf).flatMap((g) => g.detect))];
-  const discs = [...new Set(GAMES.filter((g) => g.disc).flatMap((g) => g.detect))];
+  const discs = [...new Set(GAMES.filter((g) => g.disc || g.bigOutside).flatMap((g) => g.detect))];
+  const stream = [...new Set(GAMES.flatMap((g) => g.stream || []))];
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./inno-worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === "log") onLog?.(m.line);
-      else if (m.type === "done") { worker.terminate(); resolve(m.files.map((f) => ({ path: f.path, data: new Uint8Array(f.data) }))); }
+      else if (m.type === "done") {
+        worker.terminate();
+        resolve(m.files.map((f) => ({ path: f.path, data: f.opfs ? new OpfsBytes(f.opfs, f.size) : new Uint8Array(f.data) })));
+      }
       else if (m.type === "error") { worker.terminate(); reject(new Error(m.message)); }
     };
     worker.onerror = (e) => { worker.terminate(); reject(new Error("installer extraction failed: " + (e.message || e))); };
-    worker.postMessage({ type: "extract", blob, detect, discs });
+    worker.postMessage({ type: "extract", blobs, detect, discs, stream });
   });
 }
 
@@ -1365,7 +1407,7 @@ export function expandCdImages(files) {
   if (files.some((f) => known.has(base(f.path.replace(/\\/g, "/")).toUpperCase()))) return files;
   let out = files;
   for (const f of files) {
-    if (!f.data || f.data.length < 2e6) continue;
+    if (!f.data || isOpfs(f.data) || f.data.length < 2e6) continue;
     const iso = isoOfBytes(f.data);
     if (!iso) continue;
     const top = iso.list(iso.root).filter((e) => !e.dir && e.name.length > 1);
@@ -1389,11 +1431,21 @@ export function installFiles(FS, root, files) {
     made.add(path);
   };
   mkdirp(root);
+  const lazy = [];
   for (const f of files) {
     const parent = dir(f.path);
     if (parent) mkdirp(root + "/" + parent);
-    FS.writeFile(root + "/" + f.path, f.data);
+    if (isOpfs(f.data)) {
+      // (a file kept in the browser's storage, read by the emulator as it asks: here only its name and size, for
+      // DOSBox's stat; web/lazyfile.js)
+      FS.writeFile(root + "/" + f.path, new Uint8Array(0));
+      FS.lookupPath(root + "/" + f.path).node.usedBytes = f.data.length;
+      lazy.push({ path: root + "/" + f.path, opfs: f.data.opfs, size: f.data.length });
+    } else {
+      FS.writeFile(root + "/" + f.path, f.data);
+    }
   }
+  return lazy;
 }
 
 // -- IndexedDB cache ---------------------------------------------------------
@@ -1441,7 +1493,9 @@ export async function saveGame(record) {
     const files = [], parts = [];
     for (const f of record.files) {
       const size = f.data.byteLength;
-      if (size >= PART_FROM || inline + size > INLINE_BUDGET) {
+      if (isOpfs(f.data)) {
+        files.push({ path: f.path, opfs: f.data.opfs, size });     // (in the browser's file storage already)
+      } else if (size >= PART_FROM || inline + size > INLINE_BUDGET) {
         let n = 0;
         for (let at = 0; at < size; at += PART_SIZE, n++) parts.push({ id: partKey(record.id, f.path, n), data: f.data.slice(at, Math.min(size, at + PART_SIZE)) });
         files.push({ path: f.path, parts: n, size });
@@ -1464,11 +1518,12 @@ export async function loadGames() {
     const db = await openDb();
     const all = (await tx(db, "readonly", (s) => s.getAll())) || [];
     for (const g of all) {
+      g.files = g.files.map((f) => (f.opfs ? { path: f.path, data: new OpfsBytes(f.opfs, f.size) } : f));
       if (!g.files.some((f) => f.parts)) continue;
       const parts = (await tx(db, "readonly", (s) => s.getAll(partRange(g.id)), ["parts"])) || [];
       const byId = new Map(parts.map((p) => [p.id, p.data]));
       g.files = g.files.map((f) => {
-        if (!f.parts) return f;
+        if (!f.parts || isOpfs(f.data)) return f;
         const data = new Uint8Array(f.size);
         let at = 0;
         for (let n = 0; n < f.parts; n++) {
@@ -1486,6 +1541,9 @@ export async function loadGames() {
 export async function forgetGame(id) {
   try {
     const db = await openDb();
+    // (its files in the browser's file storage go with it)
+    const g = await tx(db, "readonly", (s) => s.get(id));
+    for (const f of (g && g.files) || []) if (f.opfs) await opfsRemove(f.opfs);
     await tx(db, "readwrite", (games, parts) => { parts.delete(partRange(id)); games.delete(id); }, ["games", "parts"]);
     db.close();
   } catch (e) { /* ignore */ }

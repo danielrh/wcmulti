@@ -11,6 +11,7 @@
 // instead of joining the room a second time.  Lobby chat and presence
 // travel as reliable messages tagged with a 4-byte prefix that the game
 // protocol never produces, so the transport filters them out.
+import { attachLazy, opfsFile, opfsAvailable } from "./lazyfile.js";
 import { P2PGame } from "./p2p-client.js";
 import { initControls, KEY, stepped } from "./gamepad.js";
 import { initTouch } from "./touch.js";
@@ -473,6 +474,7 @@ function renderPrograms() {
 // The public lobby is for a pilot with a game to fly: the page connects to
 // it only while one is loaded that the hooks know.
 const lobbyReady = () => !!(source && source.known);
+let lazyStats = null;    // (the big files' reads from the browser's storage: web/lazyfile.js)
 $("program").addEventListener("change", () => {
   if (running) return;
   const id = $("program").value;
@@ -544,7 +546,23 @@ async function isCdImage(file) {
   return false;
 }
 
-async function handleFile(file) {
+// Several files chosen or dropped together: a GOG installer in pieces (setup_....exe and its setup_....-1.bin, -2.bin
+// beside it: Wing Commander III's is 0.8 MB and 1.8 GB) is unpacked as one; anything else, the first file as before.
+async function handleFiles(list) {
+  const files = Array.from(list || []).filter(Boolean);
+  if (files.length <= 1) return handleFile(files[0]);
+  const bins = files.filter((f) => /-\d+\.bin$/i.test(f.name));
+  const exe = files.find((f) => /\.exe$/i.test(f.name));
+  if (!exe || !bins.length) return handleFile(files[0]);
+  const stem = exe.name.replace(/\.exe$/i, "").toLowerCase();
+  const slices = bins.filter((b) => b.name.toLowerCase().startsWith(stem + "-"))
+    .sort((a, b) => Number(/-(\d+)\.bin$/i.exec(a.name)[1]) - Number(/-(\d+)\.bin$/i.exec(b.name)[1]));
+  if (!slices.length) return handleFile(exe);
+  return handleFile(exe, slices);
+}
+
+async function handleFile(file, slices = []) {
+  if (!file) return;
   try {
     sourceButtons(false);
     sourceStatus(`Reading ${file.name} (${mb(file.size)})…`, "busy");
@@ -555,8 +573,20 @@ async function handleFile(file) {
       files = await readZip(new Uint8Array(await file.arrayBuffer()));
       log(`read ${files.length} files from ${file.name}`);
     } else if (looksLikeInstaller(head)) {
-      sourceStatus(`Unpacking the installer ${file.name} in your browser… (innoextract)`);
-      files = await extractInstaller(file, log);
+      const total = [file, ...slices].reduce((n, f) => n + f.size, 0);
+      sourceStatus(`Unpacking the installer ${file.name}${slices.length ? ` and ${slices.map((f) => f.name).join(", ")}` : ""} in your browser… (innoextract, ${mb(total)}${total > 512 * 1048576 ? ": a few minutes" : ""})`);
+      if (total > 512 * 1048576 && navigator.storage && navigator.storage.persist) {
+        try { await navigator.storage.persist(); } catch (e) { /* asked */ }
+      }
+      try {
+        files = await extractInstaller(slices.length ? [file, ...slices] : file, log);
+      } catch (e) {
+        // (an installer in pieces given alone: its slices by name)
+        if (!slices.length && /\.bin|slice/i.test(String(e && e.message))) {
+          throw new Error(`${e.message}. This installer comes in pieces: choose (or drop) ${file.name} together with the .bin file(s) beside it (${file.name.replace(/\.exe$/i, "")}-1.bin)`);
+        }
+        throw e;
+      }
     } else if (await isCdImage(file)) {
       // (a CD's image by itself: X-Wing's .iso.  Its top's files are the game's: expandCdImages)
       files = [{ path: file.name.replace(/[^A-Za-z0-9._-]/g, "_"), data: new Uint8Array(await file.arrayBuffer()) }];
@@ -673,6 +703,7 @@ async function initSources() {
   for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); });
   // (files the pilot brings are a pick, as the menu's are)
   const brought = (f) => { if (f) void handleFile(f).then(() => { if (source) rememberPick(source.game.id); }); };
+  const broughtAll = (list) => { if (list && list.length) void handleFiles(list).then(() => { if (source) rememberPick(source.game.id); }); };
   // A file dragged over the page lights the box; dropped anywhere on the page (the box too) it is taken as the box
   // takes it -- a drop that missed the box would have the browser open the file in the page's place.  Not once the
   // game runs (the box's input is disabled then: the drop is only kept from the browser).
@@ -686,10 +717,10 @@ async function initSources() {
     if (!hasFiles(e)) return;
     e.preventDefault();
     dragEnd();
-    if (!$("gamefile").disabled) brought(e.dataTransfer.files && e.dataTransfer.files[0]);
+    if (!$("gamefile").disabled) broughtAll(e.dataTransfer.files);
   });
   $("gamefileButton").addEventListener("click", () => $("gamefile").click());
-  $("gamefile").addEventListener("change", (e) => { brought(e.target.files && e.target.files[0]); e.target.value = ""; });
+  $("gamefile").addEventListener("change", (e) => { broughtAll(e.target.files); e.target.value = ""; });
 
   $("useServer").addEventListener("click", async () => {
     try {
@@ -2963,8 +2994,18 @@ async function start(fromGesture) {
       log(`fetched ${source.files.length} files of ${source.game.title} (${mb(totalSize(source.files))}) from this site`);
     }
     status(`Installing ${source.game.title} (${source.files.length} files)…`);
-    installFiles(Module.FS, GAME_ROOT, source.files);
+    const lazy = installFiles(Module.FS, GAME_ROOT, source.files);
     log(`installed ${source.files.length} files of ${source.game.title} under ${GAME_ROOT}`);
+    // (the files kept in the browser's own storage, read by the emulator as it asks: web/lazyfile.js)
+    if (lazy && lazy.length) {
+      const opened = [];
+      for (const l of lazy) {
+        try { opened.push({ path: l.path, file: await opfsFile(l.opfs) }); }
+        catch (e) { throw new Error(`${l.path.slice(GAME_ROOT.length + 1)} is no longer in this browser's storage (${e.message}): load the game's files again`); }
+      }
+      lazyStats = attachLazy(Module, opened);
+      log(`${opened.map((o) => `${o.path.slice(GAME_ROOT.length + 1)} (${mb(o.file.size)})`).join(", ")}: read from this browser's storage as the game asks`);
+    }
     // (a game's own settings made fit for the browser: the registry's `prepare`, TIE Fighter's music)
     if (gameInfo() && gameInfo().prepare) {
       try {

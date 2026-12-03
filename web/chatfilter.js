@@ -30,7 +30,7 @@ export const MAX_NAME = 16;
 // Special Operations), RV (RetroVega, built into the page), TF (TIE Fighter), PRV and PRF (Privateer and Righteous Fire), PRC and RFC (the two as one ship, crewed), TV (Terminal Velocity), RAP (Raptor), TFD (the TIE Fighter demo).  "WC" alone is
 // a code made before any game files were loaded, or an older one: it says
 // nothing. ARM and PG are Armada and Proving Grounds.
-export const GAME_TAGS = ["WC1", "WC2", "SM2", "SO1", "SO2", "SO3", "RV", "TF", "PRV", "PRF", "PRC", "RFC", "TV", "RAP", "TFD", "ARM", "PG"];
+export const GAME_TAGS = ["WC1", "WC2", "SM2", "SO1", "SO2", "SO3", "RV", "TF", "PRV", "PRF", "PRC", "RFC", "TV", "RAP", "TFD", "ARM", "PG", "WC3"];
 const PREFIX = [...GAME_TAGS, "WC"].join("|");
 const CODE_IN_TEXT = new RegExp(`(^|[^A-Za-z0-9_-])((${PREFIX})-[A-Za-z0-9_-]{1,60})`, "gi");
 

@@ -67,8 +67,36 @@ using namespace std;
 }
 #endif
 
+#ifdef __EMSCRIPTEN__
+// The browser: a disc image too big to hold in memory (Wing Commander III's 1.86 GB) is kept by the page in the
+// browser's own file storage (OPFS) and read as the emulated machine asks for it: the page's Module.wcLazyOpen knows
+// the images it keeps that way (an id, or -1: an ordinary file of the memory file system), wcLazyRead hands a piece
+// of one, awaited (Asyncify: a DOS read runs from the main loop, never inside the CPU core).  web/lazyfile.js.
+#include <emscripten.h>
+EM_JS(int, wc_lazy_open, (const char *path), {
+	return Module.wcLazyOpen ? Module.wcLazyOpen(UTF8ToString(path)) : -1;
+});
+EM_JS(int, wc_lazy_size, (int id), {
+	return Module.wcLazySize(id);
+});
+EM_ASYNC_JS(int, wc_lazy_read, (int id, Bit8u *buffer, int at, int count), {
+	const bytes = await Module.wcLazyRead(id, at, count);
+	HEAPU8.set(bytes, buffer);
+	return bytes.length;
+});
+#endif
+
 CDROM_Interface_Image::BinaryFile::BinaryFile(const char *filename, bool &error)
 {
+	lazy = -1;
+	file = NULL;
+#ifdef __EMSCRIPTEN__
+	lazy = wc_lazy_open(filename);
+	if (lazy >= 0) {
+		error = false;
+		return;
+	}
+#endif
 	file = new ifstream(filename, ios::in | ios::binary);
 	error = (file == NULL) || (file->fail());
 }
@@ -80,6 +108,9 @@ CDROM_Interface_Image::BinaryFile::~BinaryFile()
 
 bool CDROM_Interface_Image::BinaryFile::read(Bit8u *buffer, int seek, int count)
 {
+#ifdef __EMSCRIPTEN__
+	if (lazy >= 0) return count <= 0 || wc_lazy_read(lazy, buffer, seek, count) == count;
+#endif
 	file->seekg(seek, ios::beg);
 	file->read((char*)buffer, count);
 	return !(file->fail());
@@ -87,6 +118,9 @@ bool CDROM_Interface_Image::BinaryFile::read(Bit8u *buffer, int seek, int count)
 
 int CDROM_Interface_Image::BinaryFile::getLength()
 {
+#ifdef __EMSCRIPTEN__
+	if (lazy >= 0) return wc_lazy_size(lazy);
+#endif
 	file->seekg(0, ios::end);
 	int length = (int)file->tellg();
 	if (file->fail()) return -1;
