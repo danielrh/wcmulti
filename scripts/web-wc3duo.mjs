@@ -12,11 +12,11 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
 
-const [pageUrl, lobbyUrl, room, secondsArg = "220"] = process.argv.slice(2);
+const [pageUrl, lobbyUrl, room, secondsArg = "290"] = process.argv.slice(2);
 const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27:!mouse=0.12:0.45,27.5:!button=0:1,"
   + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,52:!mouse=0.96:0.5,"
   + "52.5:!button=0:1,52.7:!button=0:0,92:a";
-const hostScript = [route, process.env.HOST_EXTRA || "130:+left,131:-left"].filter(Boolean).join(",");
+const hostScript = [route, process.env.HOST_EXTRA || "115:a,130:!say=Form_on_me,200:!w3status=2"].filter(Boolean).join(",");
 const guestScript = ["6:esc,10:esc,44:esc,46:esc", process.env.GUEST_EXTRA || ""].filter(Boolean).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
@@ -35,7 +35,7 @@ async function openPage(who, script, callsign) {
   page.on("console", (m) => {
     const t = m.text();
     logs.push(t);
-    if (/WC3:|wc3: (launched|room|a flight)|lobby:|could not|Aborted|RuntimeError/.test(t) && !/key script|WC3 flight/.test(t)) {
+    if (/WC3:|wc3: (launched|room|a flight|the flight|object .* Darket)|lobby:|could not|Aborted|RuntimeError/.test(t) && !/key script|WC3 flight/.test(t)) {
       console.log(`${stamp()} [${who}] ${t.slice(0, 190)}`);
     }
   });
@@ -60,11 +60,11 @@ async function openPage(who, script, callsign) {
   return { page, logs, who };
 }
 
-const host = await openPage("host", hostScript, "HOSTPILOT");
+const host = await openPage("host", hostScript, "HOSTCHEAT");
 await host.page.waitForFunction(() => !document.getElementById("lobby").hidden && document.getElementById("roster").children.length > 0, null, { timeout: 60000 })
   .catch(() => console.log(`${stamp()} host: no roster`));
 await new Promise((r) => setTimeout(r, 2000));
-const guest = await openPage("guest", guestScript, "GUESTPILOT");
+const guest = await openPage("guest", guestScript, "GUESTCHEAT");
 await guest.page.waitForFunction(() => document.getElementById("roster").children.length > 1, null, { timeout: 60000 }).catch(() => {});
 await host.page.waitForFunction(() => document.getElementById("roster").children.length > 1, null, { timeout: 60000 }).catch(() => {});
 for (const p of [host, guest]) {
@@ -80,12 +80,16 @@ for (let t = 10; t <= seconds; t += 10) {
 }
 const has = (p, re) => p.logs.some((l) => re.test(l));
 check(has(host, /WC3: HOST at room/), "host: the room's host");
-check(has(host, /GUESTPILOT joined as pilot 2/), "host: the guest joined");
+check(has(host, /GUESTCHEAT joined as pilot 2/), "host: the guest joined");
 check(has(guest, /WC3: following the host: gump 4's code/), "guest: followed the host into the briefing");
 check(has(guest, /WC3: following the host: gump 5's code/), "guest: took the wingman the host chose");
 check(has(guest, /WC3: following the host: gump 19's code/), "guest: followed the host to the flight deck");
 check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both launched");
-check(has(guest, /HOSTPILOT launched: launching/), "guest: launched when the host did");
+check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the host did");
+check(has(guest, /WC3: our autopilot \(2 of the host's 2\)/), "guest: made the host's autopilot (the launch and nav 1)");
+check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
+check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
+check(has(guest, /wc3: the flight ended as landed/), "guest: landed when the host did");
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
 for (const p of [host, guest]) {
