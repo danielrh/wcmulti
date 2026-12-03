@@ -593,9 +593,14 @@ void W32_Block(W32Call &c, W32Wait why, Bit32u on, double until) {
 	// the same thread picked again: run the call again at once
 }
 
-void W32_Yield() {
+void W32_Yield(W32Call *c) {
 	int n = pick_next(cur);
-	if (n >= 0 && n != cur) switch_to(n);
+	if (n < 0 || n == cur) return;
+	if (c) {   // the call's result in the registers saved with the thread (api_entry writes nothing more)
+		reg_eax = c->ret; reg_edx = c->ret_edx;
+		c->jumped = true;
+	}
+	switch_to(n);
 }
 
 void W32_Wake(W32Wait why, Bit32u on) { (void)why; (void)on; /* runnable() looks at the condition itself */ }

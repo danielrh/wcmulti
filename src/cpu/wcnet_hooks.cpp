@@ -2529,6 +2529,32 @@ static void dos_call_trace() {
 // Debugging aid: WCNET_WATCH=<hex offset>:<length> logs every change of that
 // part of the data segment with the instruction that follows the write.
 static void memory_watch() {
+    // W32WATCH=<hex linear address>[:<bytes>]: a Windows program's memory (src/w32), where the writer is (its EIP)
+    static int wlen = -1;
+    static Bit32u woff = 0;
+    static Bit8u wseen[64];
+    if (wlen < 0) {
+        const char *env = getenv("W32WATCH");
+        wlen = 0;
+        if (env && env[0]) {
+            woff = (Bit32u)strtoul(env, NULL, 16);
+            const char *colon = strchr(env, ':');
+            wlen = colon ? atoi(colon + 1) : 4;
+            if (wlen > (int)sizeof(wseen)) wlen = sizeof(wseen);
+            for (int i = 0; i < wlen; i++) wseen[i] = mem_readb(woff + i);
+        }
+    }
+    if (wlen > 0) {
+        if (!::W32_Active()) return;
+        for (int i = 0; i < wlen; i++) {
+            Bit8u now = mem_readb(woff + i);
+            if (now != wseen[i]) {
+                ::wclog(0, "watch: %08X %02x -> %02x before %08X", woff + i, wseen[i], now, (unsigned)reg_eip);
+                wseen[i] = now;
+            }
+        }
+        return;
+    }
     dos_call_trace();
     static int len = -1;
     static Bit16u off = 0;
@@ -2911,7 +2937,8 @@ void wc_net_check_cpu_hooks() {
     static int watching = -1;
     if (watching < 0) {
         const char *env = getenv("WCNET_WATCH");
-        watching = (env && env[0]) ? 1 : 0;
+        const char *w32 = getenv("W32WATCH");
+        watching = ((env && env[0]) || (w32 && w32[0])) ? 1 : 0;
     }
     bool tick = false;
     if (lab_per_instruction()) {

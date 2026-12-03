@@ -22,12 +22,11 @@ extern "C" {
 
 Bit32u *W32_GdiPixels(int &w, int &h);
 void W32_GdiDirty();
-DOS_File *W32_OpenDosFile(const std::string &winpath);
 
 struct Rect { Bit32s l, t, r, b; };
 
 static struct Movie {
-	DOS_File *f;
+	W32Reader *f;
 	std::string name;
 	bool open, playing, eof, user_break, shown;
 	mpeg2dec_t *dec;
@@ -54,9 +53,19 @@ static void movie_mix(Bitu len) {
 
 static bool read_pack() {
 	if (!mv.f || mv.eof) return false;
-	mv.pack.resize(2048);
-	Bit16u n = 2048;
-	if (!mv.f->Read(&mv.pack[0], &n) || n < 2048) { mv.eof = true; if (!n) return false; mv.pack.resize(n); }
+	// (32 packs at a time: a read from the browser's storage is a round trip)
+	static std::vector<Bit8u> chunk;
+	static size_t at = 0;
+	if (at >= chunk.size()) {
+		chunk.resize(2048 * 32);
+		Bit32u got = 0;
+		if (!mv.f->Read(&chunk[0], (Bit32u)chunk.size(), &got) || !got) { mv.eof = true; chunk.clear(); at = 0; return false; }
+		chunk.resize(got); at = 0;
+	}
+	size_t n = std::min<size_t>(2048, chunk.size() - at);
+	mv.pack.assign(chunk.begin() + at, chunk.begin() + at + n);
+	at += n;
+	if (at >= chunk.size()) { chunk.clear(); at = 0; }
 	return true;
 }
 
@@ -176,7 +185,7 @@ static bool next_picture(bool show) {
 static void movie_close() {
 	if (mv.dec) { mpeg2_close(mv.dec); mv.dec = 0; }
 	if (mv.a52) { a52_free(mv.a52); mv.a52 = 0; }
-	if (mv.f) { mv.f->Close(); delete mv.f; mv.f = 0; }
+	if (mv.f) { delete mv.f; mv.f = 0; }
 	mv.open = mv.playing = false;
 	maudio.clear();
 }
@@ -205,7 +214,7 @@ void W32_MovieTick() {
 static void m_openMovie(W32Call &c) {
 	movie_close();
 	mv.name = W32_ReadStr(ARG(1));
-	mv.f = W32_OpenDosFile(mv.name);
+	mv.f = W32Reader::Open(mv.name);
 	mv.user_break = false; mv.eof = false;
 	mv.abuf.clear();
 	if (!mv.f) { W32_Log("MPEG openMovie %s: no such file", mv.name.c_str()); c.ret = 0; return; }

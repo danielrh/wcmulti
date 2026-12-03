@@ -66,6 +66,26 @@ export function attachLazy(Module, entries) {
     return id;
   };
   Module.wcLazySize = (id) => files[id].file.size;
+  // (the same without waiting: the bytes if every block of them is read already, else null; the Win32 layer's many
+  // small reads of the TRE files take this way and only wait, through wcLazyRead, for a block not there yet)
+  Module.wcLazyReadNow = (id, at, len) => {
+    const f = files[id].file;
+    const end = Math.min(f.size, at + len);
+    const first = Math.floor(at / BLOCK), last = Math.floor(Math.max(at, end - 1) / BLOCK);
+    for (let n = first; n <= last && end > at; n++) if (!cache.has(id + ":" + n)) return null;
+    stats.reads++;
+    stats.bytes += len;
+    const out = new Uint8Array(Math.max(0, end - at));
+    for (let n = first; n <= last && end > at; n++) {
+      const b = block(id, n);
+      const from = Math.max(at, n * BLOCK), to = Math.min(end, (n + 1) * BLOCK);
+      out.set(b.subarray(from - n * BLOCK, to - n * BLOCK), from - at);
+    }
+    for (let n = last + 1; n <= last + AHEAD && n * BLOCK < f.size; n++) {
+      if (!cache.has(id + ":" + n)) fetchBlock(id, n).catch(() => {});
+    }
+    return out;
+  };
   Module.wcLazyRead = async (id, at, len) => {
     const f = files[id].file;
     stats.reads++;

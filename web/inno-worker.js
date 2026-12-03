@@ -97,7 +97,7 @@ function streamWrites(FS, targets) {
 }
 
 self.onmessage = async (ev) => {
-  const { type, detect = [], discs = [], stream = [] } = ev.data;
+  const { type, detect = [], discs = [], stream = [], streams = [] } = ev.data;
   if (type !== "extract") return;
   const blobs = ev.data.blobs || [{ name: "setup.exe", blob: ev.data.blob }];
   const blob = blobs[0].blob;
@@ -141,15 +141,20 @@ self.onmessage = async (ev) => {
     if (dirs.length) log(`${paths.length} files in the installer: unpacking only ${dirs.join(", ")}${big.length ? ` and ${big.join(", ")}` : ""}`);
     // (the files to go to OPFS: those named by the page that are to be unpacked)
     const wanted = new Set(stream.map((n) => n.toUpperCase()));
+    // (and the patterns of the games this installer holds: Wing Commander IV's movies and TRE files)
+    const base = (p) => p.slice(p.lastIndexOf("/") + 1).toUpperCase();
+    const names = new Set(paths.map(base));
+    const patterns = streams.filter((g) => g.detect.some((d) => names.has(d.toUpperCase()))).flatMap((g) => g.stream);
+    const wantedName = (n) => wanted.has(n.toUpperCase()) || patterns.some((r) => r.test(n));
     const under = (p, d) => p.toLowerCase() === d.toLowerCase() || p.toLowerCase().startsWith(d.toLowerCase() + "/");
     const included = (p) => !dirs.length || [...dirs, ...big].some((d) => under(p, d));
     const targets = new Map();
-    if (wanted.size) {
+    if (wanted.size || patterns.length) {
       const root = await navigator.storage.getDirectory();
       const dir = await root.getDirectoryHandle(OPFS_DIR, { create: true });
       for (const p of paths) {
         const name = p.slice(p.lastIndexOf("/") + 1);
-        if (!wanted.has(name.toUpperCase()) || !included(p)) continue;
+        if (!wantedName(name) || !included(p)) continue;
         const opfs = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${safe(name)}`;
         const fh = await dir.getFileHandle(opfs, { create: true });
         const handle = await fh.createSyncAccessHandle();

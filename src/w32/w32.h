@@ -116,7 +116,7 @@ W32Thread *W32_Current();
 W32Thread *W32_ThreadById(Bit32u id);
 W32Thread *W32_NewThread(Bit32u start, Bit32u param, Bit32u stack_bytes, bool suspended);
 void W32_Block(W32Call &c, W32Wait why, Bit32u on = 0, double until = 0);
-void W32_Yield();
+void W32_Yield(W32Call *c = 0);   // (from a call: its result set first, the thread resumed after it)
 void W32_ExitThread(Bit32u code);
 void W32_ExitProcess(Bit32u code);
 void W32_Wake(W32Wait why, Bit32u on);
@@ -166,6 +166,17 @@ void W32_WinmmTick();
 
 // Files: a DOS path made from a Windows one.
 std::string W32_DosPath(const std::string &win);
+// A file the layer reads: a drive's, or (in the browser) one the page keeps in its own storage (OPFS, web/lazyfile.js)
+// and hands over as it is read.
+class W32Reader {
+public:
+	static W32Reader *Open(const std::string &winpath);   // 0: no such file
+	virtual bool Read(Bit8u *buf, Bit32u n, Bit32u *got) = 0;
+	virtual bool Seek(Bit32u *pos, Bit32u type) = 0;      // DOS_SEEK_SET/CUR/END; *pos the new position
+	virtual Bit32u Size() = 0;
+	virtual bool Lazy() = 0;
+	virtual ~W32Reader() {}
+};
 
 // Logging: W32LOG=1 every call, W32LOG=2 also returns.
 extern int w32_log;

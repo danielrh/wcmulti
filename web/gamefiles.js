@@ -511,6 +511,14 @@ function wc3Prepare(FS, root, opts = {}) {
   return said.join(", ");
 }
 
+// Wing Commander IV (GOG's DVD edition, a Windows 95 program): run by the emulator's Win32 layer (W32.COM, src/w32), from
+// the game's folder as GOG installs it (the TRE files, vob\ with the movies kept in the browser's storage: `stream`).
+// WC4GO.BAT the one command.  The game writes WC4.CFG and its saved games (*.WSG) beside it.
+function wc4Prepare(FS, root) {
+  FS.writeFile(`${root}/WC4GO.BAT`, new TextEncoder().encode("@echo off\r\nc:\r\nw32 wc4dvd.exe\r\n"));
+  return "";
+}
+
 function tfPrepare(FS, root) {
   return [tfMusicOnFm(FS, root), tfIconsFromDisc(FS, root)].filter(Boolean).join("; ");
 }
@@ -983,6 +991,19 @@ export const GAMES = [
     keys: "<b>Wing Commander III in flight:</b> the mouse, the arrow keys or a joystick steer (a pad picked <b>Built in</b> under Controller before Fly is the game's own joystick, calibrated already: the trigger fires, both buttons a missile); <kbd>Space</kbd> (or the left button, the trigger) fires the active guns, <kbd>Enter</kbd> (or both buttons) the active missile; <kbd>G</kbd> changes the gun, <kbd>F</kbd> all guns at once, <kbd>M</kbd> the missiles (<kbd>]</kbd> the type, <kbd>[</kbd> arms it), <kbd>B</kbd> a full salvo; <kbd>+</kbd> and <kbd>-</kbd> set the speed, <kbd>Backspace</kbd> stops, <kbd>\\</kbd> full speed, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks it; <kbd>A</kbd> the autopilot (the host's in a room: a guest's game follows it), <kbd>N</kbd> the nav map; <kbd>C</kbd> the comms (a number for the receiver, then for the message; <kbd>Esc</kbd> cancels), <kbd>Alt</kbd>+<kbd>B</kbd> break and attack, <kbd>Alt</kbd>+<kbd>F</kbd> form on my wing, <kbd>Alt</kbd>+<kbd>H</kbd> help me out, <kbd>Alt</kbd>+<kbd>A</kbd> attack my target, <kbd>Alt</kbd>+<kbd>D</kbd> status, <kbd>Alt</kbd>+<kbd>T</kbd> taunt; the left VDU: <kbd>S</kbd> shields and armour, <kbd>W</kbd> weapons, <kbd>D</kbd> damage; <kbd>F1</kbd> the cockpit, <kbd>F2</kbd>/<kbd>F3</kbd>/<kbd>F4</kbd> left, right, rear, <kbd>F5</kbd> chase, <kbd>F6</kbd> other ships, <kbd>F10</kbd> track; <kbd>Alt</kbd>+<kbd>O</kbd> the options, <kbd>Alt</kbd>+<kbd>P</kbd> pause, <kbd>Alt</kbd>+<kbd>X</kbd> quits. Flying with others, <kbd>0</kbd> opens the comms prompt (the game's own 0 cycled the left VDU's screens: <kbd>S</kbd>, <kbd>W</kbd>, <kbd>C</kbd> and <kbd>D</kbd> are theirs), <kbd>Enter</kbd> sends the line to the room.",
     help: "Wing Commander III flown together by two pilots. Load GOG's installer: choose (or drop) both of its files together, the .exe and the -1.bin beside it (1.8 GB: your browser unpacks it once and keeps the game in its own storage, so it may take a few minutes the first time). In a room the host leads: when the host attends the briefing in Flight Control, the guest's game walks to Flight Control and plays the same briefing, takes the wingman the host chose and follows the host to the flight deck; a guest still in the launch bay launches when the host does. In flight each pilot sees the other as the wingman (Hobbes in the first mission); the host's game flies the enemy and every other ship, the guest's copies follow it, each pilot's shots are seen and count on the host's game, kills and deaths are everybody's, and the host's autopilot and landing take the guest along. The campaign is the host's: a guest at another point of the story takes the host's game (saved in slot 99, MULTIPLAYER) when both stand in the Victory's rooms. A callsign with CHEAT in it takes no damage (for tests). Esc skips a movie. What is done and what comes next: docs/wc3.md.",
     dosbox: "[dosbox]\nmachine=svga_s3\nmemsize=32\n[dos]\nxms=true\nems=true\numb=true\n[sblaster]\nsbtype=sb16\nirq=5\ndma=1\nhdma=5\n" },
+  // Wing Commander IV: The Price of Freedom (Origin, 1996; GOG's 3.0.1 is the 1997 DVD edition for Windows 95:
+  // wc4dvd.exe, its movies MPEG-2 VOBs).  The installer is three files (the .exe, -1.bin and -2.bin, 6.9 GB) chosen or
+  // dropped together; the movies and the TRE files go to the browser's own storage as they are unpacked (`stream`) and
+  // are read from there as the game asks.  The emulator runs the Windows program itself (W32.COM: the Win32 layer,
+  // src/w32, docs/wc4.md): DirectDraw, DirectSound, the movies decoded by libmpeg2 and liba52.
+  { id: "wc4", tag: "WC4", title: "Wing Commander IV: The Price of Freedom", short: "Wing Commander IV",
+    detect: ["WC4DVD.EXE"], run: "wc4go", multiplayer: false, maxSeats: 1,
+    stream: [/\.VOB$/i, /\.TRE$/i], saves: ["*.WSG"],
+    cycles: 60000, cyclesAuto: true, noRoomOptions: true, screen: [640, 480], prepare: wc4Prepare,
+    build: { text: "Wing Commander IV" },
+    keys: "<b>Wing Commander IV:</b> in the movies, <kbd>Up</kbd>/<kbd>Down</kbd> (or the mouse) pick a line and <kbd>Enter</kbd> says it, <kbd>Esc</kbd> skips a movie. In flight the mouse, the arrow keys or a joystick steer; <kbd>Space</kbd> (or the left button) fires the guns, <kbd>Enter</kbd> a missile; <kbd>G</kbd> changes the gun, <kbd>M</kbd> the missile; <kbd>+</kbd> and <kbd>-</kbd> the speed, <kbd>Backspace</kbd> stops, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks; <kbd>A</kbd> the autopilot, <kbd>N</kbd> the nav map; <kbd>C</kbd> the comms; <kbd>Alt</kbd>+<kbd>O</kbd> the options, <kbd>Alt</kbd>+<kbd>X</kbd> quits.",
+    help: "Wing Commander IV, GOG's DVD edition (the Windows 95 program, run by the emulator's own Windows layer). Load GOG's installer: choose (or drop) its three files together, the .exe and the -1.bin and -2.bin beside it (6.9 GB: your browser unpacks it once and keeps the game in its own storage, so it takes a while the first time and needs the room). Esc skips a movie; in a movie's choices Up/Down pick and Enter answers. Multiplayer is next. What is done and what comes next: docs/wc4.md.",
+    dosbox: "[dosbox]\nmachine=svga_s3\nmemsize=63\nvmemsize=4\n[dos]\nxms=true\nems=false\numb=true\n" },
   // Armada uses NetBIOS over IPX. GOG includes Novell's DOS driver beside both programs.
   { ...armadaMachine, id: "armada", tag: "ARM", title: "Wing Commander: Armada", short: "Armada",
     detect: ["ARMADA.EXE"], build: { text: "Loading Wing Commander Armada...." }, run: "armada", maxSeats: 2,
@@ -1274,7 +1295,11 @@ export function extractInstaller(file, onLog) {
   const blobs = list.map((f, i) => ({ name: f.name || (i ? `setup-${i}.bin` : "setup.exe"), blob: f instanceof Blob ? f : new Blob([f]) }));
   const detect = [...new Set(GAMES.filter((g) => !g.partOf).flatMap((g) => g.detect))];
   const discs = [...new Set(GAMES.filter((g) => g.disc || g.bigOutside).flatMap((g) => g.detect))];
-  const stream = [...new Set(GAMES.flatMap((g) => g.stream || []))];
+  const stream = [...new Set(GAMES.flatMap((g) => (g.stream || []).filter((n) => typeof n === "string")))];
+  // (patterns, a game's own: applied only when the installer holds that game, by its detect files: Wing Commander IV's
+  // *.TRE must not take Wing Commander III's OBJECTS.TRE, which its DOS program reads from the disk)
+  const streams = GAMES.filter((g) => (g.stream || []).some((n) => n instanceof RegExp))
+    .map((g) => ({ detect: g.detect, stream: g.stream.filter((n) => n instanceof RegExp) }));
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./inno-worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (ev) => {
@@ -1287,7 +1312,7 @@ export function extractInstaller(file, onLog) {
       else if (m.type === "error") { worker.terminate(); reject(new Error(m.message)); }
     };
     worker.onerror = (e) => { worker.terminate(); reject(new Error("installer extraction failed: " + (e.message || e))); };
-    worker.postMessage({ type: "extract", blobs, detect, discs, stream });
+    worker.postMessage({ type: "extract", blobs, detect, discs, stream, streams });
   });
 }
 

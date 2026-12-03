@@ -53,6 +53,7 @@ void W32_MousePos(int &x, int &y) { x = mouse_x; y = mouse_y; }
 
 void W32_PostMessage(Bit32u hwnd, Bit32u msg, Bit32u wparam, Bit32u lparam) {
 	if (queue.size() > 2000) return;
+	if (msg == 6 || msg == 7 || msg == 8 || msg == 0x1C) W32_Log("post %X %X %X", msg, wparam, lparam);
 	if (msg == WM_MOUSEMOVE && !queue.empty() && queue.back().msg == WM_MOUSEMOVE) {
 		queue.back().wparam = wparam; queue.back().lparam = lparam; return;
 	}
@@ -240,6 +241,7 @@ static void PostMessageA(W32Call &c) {
 	c.ret = 1;
 }
 static void SendMessageA(W32Call &c) {
+	if (ARG(1) == 6 || ARG(1) == 7 || ARG(1) == 8 || ARG(1) == 0x1C) W32_Log("SendMessage %X %X %X from %08X", ARG(1), ARG(2), ARG(3), mem_readd(c.esp));
 	Wnd *w = wnd_of(ARG(0));
 	if (!w || !w->proc) { c.ret = 0; return; }
 	Bit32u a[4] = { ARG(0), ARG(1), ARG(2), ARG(3) };
@@ -287,7 +289,7 @@ static void PeekMessageA(W32Call &c) {
 	c.ret = 0;
 	// (a program that only peeks spins: give the other threads their turn now and then)
 	static int spins = 0;
-	if (++spins >= 8) { spins = 0; W32_Yield(); }
+	if (++spins >= 8) { spins = 0; W32_Yield(&c); }
 }
 
 static void DispatchMessageA(W32Call &c) {

@@ -20,10 +20,97 @@ enum { ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3, ERROR_ACCESS_DENIED =
 // ---------------------------------------------------------------- files
 
 struct W32File {
-	DOS_File *f;
+	DOS_File *f;        // a file opened for writing (and the console's: none)
+	W32Reader *rd;      // a file opened for reading only
 	std::string path;
 	int console;    // 0 a file, 1 stdin, 2 stdout, 3 stderr
 };
+
+#ifdef EMSCRIPTEN
+#include <emscripten.h>
+EM_JS(int, w32_lazy_open_js, (const char *path), {
+	return Module.wcLazyOpen ? Module.wcLazyOpen(UTF8ToString(path)) : -1;
+});
+EM_JS(int, w32_lazy_size_js, (int id), {
+	return Module.wcLazySize(id);
+});
+EM_JS(int, w32_lazy_read_now_js, (int id, Bit8u *buffer, int at, int count), {
+	const bytes = Module.wcLazyReadNow ? Module.wcLazyReadNow(id, at, count) : null;
+	if (!bytes) return -1;
+	HEAPU8.set(bytes, buffer);
+	return bytes.length;
+});
+EM_ASYNC_JS(int, w32_lazy_read_js, (int id, Bit8u *buffer, int at, int count), {
+	const bytes = await Module.wcLazyRead(id, at, count);
+	HEAPU8.set(bytes, buffer);
+	return bytes.length;
+});
+#endif
+
+class DosReader : public W32Reader {
+public:
+	DOS_File *f;
+	explicit DosReader(DOS_File *file) : f(file) {}
+	bool Read(Bit8u *buf, Bit32u n, Bit32u *got) {
+		*got = 0;
+		while (*got < n) {
+			Bit16u want = (Bit16u)std::min<Bit32u>(0xfff0, n - *got), have = want;
+			if (!f->Read(buf + *got, &have)) return *got > 0;
+			*got += have;
+			if (have < want) break;
+		}
+		return true;
+	}
+	bool Seek(Bit32u *pos, Bit32u type) { return f->Seek(pos, type); }
+	Bit32u Size() { Bit32u here = 0, end = 0; f->Seek(&here, DOS_SEEK_CUR); f->Seek(&end, DOS_SEEK_END); f->Seek(&here, DOS_SEEK_SET); return end; }
+	bool Lazy() { return false; }
+	~DosReader() { if (f->RemoveRef() <= 0) { f->Close(); delete f; } }
+};
+
+#ifdef EMSCRIPTEN
+class LazyReader : public W32Reader {
+public:
+	int id; Bit32u pos, size;
+	LazyReader(int i) : id(i), pos(0) { size = (Bit32u)w32_lazy_size_js(i); }
+	bool Read(Bit8u *buf, Bit32u n, Bit32u *got) {
+		*got = 0;
+		if (pos >= size) return true;
+		n = std::min(n, size - pos);
+		int r = w32_lazy_read_now_js(id, buf, (int)pos, (int)n);
+		if (r < 0) r = w32_lazy_read_js(id, buf, (int)pos, (int)n);
+		if (r < 0) return false;
+		*got = (Bit32u)r; pos += (Bit32u)r;
+		return true;
+	}
+	bool Seek(Bit32u *p, Bit32u type) {
+		Bit32s off = (Bit32s)*p;
+		Bit64s np = type == DOS_SEEK_SET ? (Bit64s)(Bit32u)*p : type == DOS_SEEK_CUR ? (Bit64s)pos + off : (Bit64s)size + off;
+		if (np < 0) np = 0;
+		pos = (Bit32u)np; *p = pos;
+		return true;
+	}
+	Bit32u Size() { return size; }
+	bool Lazy() { return true; }
+};
+#endif
+
+static bool dos_name(const std::string &win, char *full, Bit8u &drive);
+
+W32Reader *W32Reader::Open(const std::string &winpath) {
+	char full[DOS_PATHLENGTH]; Bit8u drive;
+	if (!dos_name(winpath, full, drive) || !Drives[drive] || !Drives[drive]->FileExists(full)) return 0;
+#ifdef EMSCRIPTEN
+	std::string rel = full;
+	for (size_t i = 0; i < rel.size(); i++) if (rel[i] == '\\') rel[i] = '/';
+	int id = w32_lazy_open_js(rel.c_str());
+	if (id >= 0) return new LazyReader(id);
+#endif
+	DOS_File *f = 0;
+	if (!Drives[drive]->FileOpen(&f, full, OPEN_READ)) return 0;
+	f->AddRef();
+	f->SetDrive(drive);
+	return new DosReader(f);
+}
 static Bit32u std_handles[3];
 
 std::string W32_DosPath(const std::string &win) {
@@ -43,16 +130,6 @@ static W32File *file_of(Bit32u h) {
 	return (W32File *)W32_HandleObj(h);
 }
 
-// A file opened for the layer's own reading (the movies): the drive's object, closed and deleted by the caller.
-DOS_File *W32_OpenDosFile(const std::string &winpath) {
-	char full[DOS_PATHLENGTH]; Bit8u drive;
-	if (!dos_name(winpath, full, drive) || !Drives[drive] || !Drives[drive]->FileExists(full)) return 0;
-	DOS_File *f = 0;
-	if (!Drives[drive]->FileOpen(&f, full, OPEN_READ)) return 0;
-	f->AddRef();
-	return f;
-}
-
 static void CreateFileA(W32Call &c) {
 	std::string name = W32_ReadStr(ARG(0));
 	Bit32u access = ARG(1), disp = ARG(4);
@@ -61,6 +138,17 @@ static void CreateFileA(W32Call &c) {
 	if (name == "CONIN$" || name == "CONOUT$") { W32_SetLastError(ERROR_FILE_NOT_FOUND); return; }
 	if (!dos_name(name, full, drive) || !Drives[drive]) { W32_SetLastError(ERROR_PATH_NOT_FOUND); if (w32_log) W32_Log("CreateFile %s: bad path", name.c_str()); return; }
 	bool exists = Drives[drive]->FileExists(full);
+	if (exists && !(access & 0x40000000) && (disp == 3 || disp == 4)) {
+		W32Reader *rd = W32Reader::Open(name);
+		if (rd) {
+			W32File *wf = new W32File;
+			wf->f = 0; wf->rd = rd; wf->path = name; wf->console = 0;
+			c.ret = W32_NewHandle(W32H_FILE, wf);
+			W32_SetLastError(0);
+			if (w32_log) W32_Log("CreateFile %s -> %X%s", name.c_str(), c.ret, rd->Lazy() ? " (the browser's storage)" : "");
+			return;
+		}
+	}
 	DOS_File *f = 0;
 	Bit32u mode = (access & 0x40000000) ? ((access & 0x80000000) ? OPEN_READWRITE : OPEN_WRITE) : OPEN_READ;
 	switch (disp) {
@@ -90,7 +178,7 @@ static void CreateFileA(W32Call &c) {
 	f->AddRef();
 	f->SetDrive(drive);
 	W32File *wf = new W32File;
-	wf->f = f; wf->path = name; wf->console = 0;
+	wf->f = f; wf->rd = 0; wf->path = name; wf->console = 0;
 	c.ret = W32_NewHandle(W32H_FILE, wf);
 	W32_SetLastError(exists && (disp == 2 || disp == 4) ? ERROR_ALREADY_EXISTS : 0);
 	if (w32_log) W32_Log("CreateFile %s -> %X", name.c_str(), c.ret);
@@ -100,13 +188,14 @@ static void ReadFile(W32Call &c) {
 	W32File *wf = file_of(ARG(0));
 	Bit32u buf = ARG(1), n = ARG(2), pread = ARG(3);
 	if (pread) mem_writed(pread, 0);
-	if (!wf || !wf->f) { W32_SetLastError(ERROR_INVALID_HANDLE); c.ret = 0; return; }
-	static Bit8u tmp[0xfff0];
+	if (!wf || (!wf->f && !wf->rd)) { W32_SetLastError(ERROR_INVALID_HANDLE); c.ret = 0; return; }
+	static Bit8u tmp[0x40000];
 	Bit32u done = 0;
 	while (done < n) {
-		Bit16u want = (Bit16u)std::min<Bit32u>(sizeof tmp, n - done);
-		Bit16u got = want;
-		if (!wf->f->Read(tmp, &got)) break;
+		Bit32u want = std::min<Bit32u>(wf->rd ? sizeof tmp : 0xfff0, n - done);
+		Bit32u got = 0;
+		if (wf->rd) { if (!wf->rd->Read(tmp, want, &got)) break; }
+		else { Bit16u g = (Bit16u)want; if (!wf->f->Read(tmp, &g)) break; got = g; }
 		MEM_BlockWrite(buf + done, tmp, got);
 		done += got;
 		if (got < want) break;
@@ -143,10 +232,10 @@ static void WriteFile(W32Call &c) {
 
 static void SetFilePointer(W32Call &c) {
 	W32File *wf = file_of(ARG(0));
-	if (!wf || !wf->f) { c.ret = 0xffffffff; W32_SetLastError(ERROR_INVALID_HANDLE); return; }
+	if (!wf || (!wf->f && !wf->rd)) { c.ret = 0xffffffff; W32_SetLastError(ERROR_INVALID_HANDLE); return; }
 	Bit32u pos = ARG(1), method = ARG(3);
 	if (ARG(2)) mem_writed(ARG(2), 0);
-	if (!wf->f->Seek(&pos, method)) { c.ret = 0xffffffff; return; }
+	if (!(wf->rd ? wf->rd->Seek(&pos, method) : wf->f->Seek(&pos, method))) { c.ret = 0xffffffff; return; }
 	c.ret = pos;
 }
 
@@ -166,6 +255,7 @@ static void CloseHandle(W32Call &c) {
 	if (k == W32H_FILE) {
 		W32File *wf = (W32File *)W32_HandleObj(h);
 		if (wf->f) { if (wf->f->RemoveRef() <= 0) { wf->f->Close(); delete wf->f; } }
+		delete wf->rd;
 		delete wf;
 		W32_CloseHandle(h);
 	} else if (k == W32H_THREAD || k == W32H_MUTEX || k == W32H_OTHER) {
@@ -184,7 +274,7 @@ static void GetStdHandle(W32Call &c) {
 	int i = n == 0xfffffff6 ? 0 : n == 0xfffffff5 ? 1 : n == 0xfffffff4 ? 2 : -1;
 	if (i < 0) { c.ret = 0xffffffff; return; }
 	if (!std_handles[i] || W32_HandleKind(std_handles[i]) != W32H_CONSOLE) {
-		W32File *wf = new W32File; wf->f = 0; wf->console = i + 1;
+		W32File *wf = new W32File; wf->f = 0; wf->rd = 0; wf->console = i + 1;
 		std_handles[i] = W32_NewHandle(W32H_CONSOLE, wf);
 	}
 	c.ret = std_handles[i];
@@ -358,9 +448,8 @@ static void Sleep(W32Call &c) {
 	Bit32u ms = ARG(0);
 	if (ms == 0) {
 		// a yield: the call returns, another thread runs first if one can
-		Bit32u ret = reg_eip;   // (after the callback: the thunk's ret)
-		(void)ret;
-		W32_Yield();
+		c.ret = 0;
+		W32_Yield(&c);
 		return;
 	}
 	t->sleep_pending = true;
