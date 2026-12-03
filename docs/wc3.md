@@ -203,8 +203,10 @@ dword at 0x48 (0 Joystick, 1 Thrustmaster, 2 Flightstick Pro, 3 Keyboard as GOG 
 turns a joystick on by itself: with Joystick chosen it reads nothing until the options' calibration has run in that
 session (that marks x and y answered and fills the calibration; nothing at startup loads JOY0.DAT).  So with the pad
 built in: the page writes WC3.CFG's device 0 and JOY0.DAT (the readings' numbers, no band of the game's: the page's
-dead zone is the one), and the hooks make the game calibrated with those numbers (joy_ready, half a second into each
-run and again if undone).  The options' calibration still recalibrates (with the exact readings).  Without a built-in
+dead zone is the one), and the game is made calibrated with those numbers: the hooks' first exact reading marks x and y
+answered, and the game's startup then loads JOY0.DAT itself (0xBDD8: load(stick 1) when both answered); if that first
+reading came before the hooks found the game (natively), joy_ready writes the calibration and the axes (half a second
+into each run, and again if undone).  The options' calibration still recalibrates (with the exact readings).  Without a built-in
 pad nothing changes (a Joystick in WC3.CFG is set back to the Keyboard: no port).  Checked natively (scripts/wc3run.sh
 JOY=1, the key script's !joystick=1 first): the stick turns the ship, centred it holds, button 1 fires; WC3_JOY=game
 leaves the port to the game.

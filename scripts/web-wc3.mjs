@@ -116,7 +116,9 @@ if (PAD) {
   const headings = logs.filter((l) => /our heading/.test(l)).map((l) => l.replace(/^.*our heading /, ""));
   console.log(`${stamp()} headings: ${headings.join(" | ")}`);
   check(logs.some((l) => /JOY0\.DAT calibrated for the page's port/.test(l)), "the page: WC3.CFG's device the joystick, JOY0.DAT written");
-  check(logs.some((l) => /wc3: the built-in joystick made ready/.test(l)), "the game made calibrated (the hooks)");
+  // (calibrated either way: the hooks' first exact reading marks the axes answered, so the game loads the page's
+  // JOY0.DAT itself at startup; when that reading came before the hooks found the game, they make it calibrated)
+  console.log(`${stamp()} calibrated by ${logs.some((l) => /wc3: the built-in joystick made ready/.test(l)) ? "the hooks" : "the game (JOY0.DAT)"}`);
   check(logs.some((l) => /wc3: the joystick's readings exact/.test(l)), "the game reads the stick (exact readings)");
   check(new Set(headings).size >= 3, "the stick turned the ship (its heading changed in flight)");
   check(headings.length >= 2 && headings[headings.length - 1] === headings[headings.length - 2], "centred, the heading holds");
