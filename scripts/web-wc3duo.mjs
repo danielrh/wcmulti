@@ -4,7 +4,9 @@
 // intro skipped, Flight Control, the briefing, Hobbes, the flight deck, the launch); the guest's skips the intro and
 // its briefing and is led by the host.  Checked: the guest joined, the guest followed the host into the briefing, the
 // wingman's choice and the flight deck, launched when the host did, each flies the other as its wingman (positions
-// from reports).  The canvases every 10 s in SHOT_DIR.  Ends "WC3 DUO OK".
+// from reports).  Voice (VOICE=0: not): both pages opt in before Fly (Chrome's fake microphone) and, the games
+// flying, the voice links are up both ways with sound coming in.  PAGES=3: a third pilot too (a ship made for it on
+// each of the others' games, docs/wc3.md 5.6).  The canvases every 10 s in SHOT_DIR.  Ends "WC3 DUO OK".
 //
 //   node scripts/web-wc3duo.mjs PAGE_URL LOBBY_URL ROOM [seconds]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, USER_DATA (the profile), HOST_EXTRA, GUEST_EXTRA, PAGE_ENV
@@ -23,26 +25,29 @@ const { chromium } = require("playwright");
 const shotDir = process.env.SHOT_DIR || ".";
 const context = await chromium.launchPersistentContext(process.env.USER_DATA || "/tmp/wc3web-profile", {
   headless: true, executablePath: process.env.CHROME || "/usr/bin/google-chrome",
-  args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"], viewport: { width: 1280, height: 1100 } });
+  args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  viewport: { width: 1280, height: 1100 } });
+const VOICE = process.env.VOICE !== "0";
+const PAGES = Number(process.env.PAGES || "2");
 const t0 = Date.now();
 const stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
 let failed = 0;
 const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${what}`); if (!ok) failed++; };
 
-async function openPage(who, script, callsign) {
+async function openPage(who, script, callsign, makeRoom = 0) {
   const page = await context.newPage();
   const logs = [];
   page.on("console", (m) => {
     const t = m.text();
     logs.push(t);
-    if (/WC3:|wc3: (launched|room|a flight|the flight|object .* Darket|the other pilot's .* missile|hardpoint)|wc3 launch|lobby:|could not|Aborted|RuntimeError/.test(t) && !/WC3 flight/.test(t)) {
+    if (/WC3:|wc3: (launched|room|a flight|the flight|object .* Darket|@\d's .* missile|our .* missile|hardpoint|pilot \d|missile \d)|wc3 launch|lobby:|could not|Aborted|RuntimeError/.test(t) && !/WC3 flight/.test(t)) {
       console.log(`${stamp()} [${who}] ${t.slice(0, 190)}`);
     }
   });
   page.on("pageerror", (e) => console.log(`${stamp()} [${who}] PAGE ERROR: ${e.message}`));
   page.on("crash", () => console.log(`${stamp()} [${who}] PAGE CRASHED`));
   const u = new URL(pageUrl);
-  u.searchParams.set("room", room);
+  if (!makeRoom) u.searchParams.set("room", room);
   u.searchParams.set("server", lobbyUrl);
   u.searchParams.set("callsign", callsign);
   u.searchParams.set("env.WCNET_KEYSCRIPT", script);
@@ -57,26 +62,52 @@ async function openPage(who, script, callsign) {
   if (await page.inputValue("#program") !== "wc3") await page.selectOption("#program", "wc3").catch(() => {});
   await page.waitForTimeout(2000);
   check(await page.inputValue("#program") === "wc3", `${who}: Wing Commander III from this browser's keeping`);
+  if (makeRoom) {
+    // (a room of more than two: made by the host's page, its Players box)
+    await page.fill("#room", room);
+    await page.fill("#seats", String(makeRoom));
+    await page.dispatchEvent("#seats", "change");
+    await page.click("#join");
+  }
   return { page, logs, who };
 }
 
-const host = await openPage("host", hostScript, "HOSTCHEAT");
+const host = await openPage("host", hostScript, "HOSTCHEAT", PAGES > 2 ? PAGES : 0);
 await host.page.waitForFunction(() => !document.getElementById("lobby").hidden && document.getElementById("roster").children.length > 0, null, { timeout: 60000 })
   .catch(() => console.log(`${stamp()} host: no roster`));
 await new Promise((r) => setTimeout(r, 2000));
 const guest = await openPage("guest", guestScript, "GUESTCHEAT");
-await guest.page.waitForFunction(() => document.getElementById("roster").children.length > 1, null, { timeout: 60000 }).catch(() => {});
-await host.page.waitForFunction(() => document.getElementById("roster").children.length > 1, null, { timeout: 60000 }).catch(() => {});
-for (const p of [host, guest]) {
+const third = PAGES >= 3 ? await openPage("third", ["6:esc,10:esc,44:esc,46:esc", process.env.THIRD_EXTRA || ""].filter(Boolean).join(","), "THIRDCHEAT") : null;
+const pages = [host, guest, third].filter(Boolean);
+for (const p of pages) {
+  await p.page.waitForFunction((n) => document.getElementById("roster").children.length >= n, PAGES, { timeout: 60000 }).catch(() => {});
+}
+for (const p of pages) {
   await p.page.evaluate(() => { const b = document.getElementById("fullStart"); if (b && b.checked) b.click(); });
+  if (VOICE) await p.page.selectOption("#voice", "on").catch((e) => console.log(`${stamp()} [${p.who}] no voice control: ${e.message}`));
 }
 await host.page.click("#fly");
 await new Promise((r) => setTimeout(r, 2000));
-if (await guest.page.$eval("#fly", (b) => !b.disabled)) await guest.page.click("#fly");
+for (const p of pages.slice(1)) if (await p.page.$eval("#fly", (b) => !b.disabled)) await p.page.click("#fly");
 const seconds = Number(secondsArg);
+let voiceSeen = null;
 for (let t = 10; t <= seconds; t += 10) {
   await new Promise((r) => setTimeout(r, 10000));
-  for (const p of [host, guest]) await p.page.locator("#canvas").screenshot({ path: path.join(shotDir, `duo-${p.who}-${t}.png`) }).catch(() => {});
+  for (const p of pages) await p.page.locator("#canvas").screenshot({ path: path.join(shotDir, `duo-${p.who}-${t}.png`) }).catch(() => {});
+  // (the voice, once both games fly: the links up both ways, sound coming in)
+  if (VOICE && !voiceSeen && t >= 150) {
+    const seen = [];
+    for (const p of pages) {
+      const links = await p.page.evaluate(() => window.__wcVoiceLinks()).catch(() => ({}));
+      const report = await p.page.evaluate(() => window.__wcVoiceReport()).catch(() => ({ peers: [] }));
+      const up = Object.values(links).filter((l) => l.state === "connected").length;
+      const sound = report.peers.filter((x) => x.receivedEnergy > 0 && x.playback === "playing").length;
+      const flying = p.logs.some((l) => /wc3: launched/.test(l));
+      seen.push({ who: p.who, up, sound, flying });
+    }
+    voiceSeen = seen;
+    console.log(`${stamp()} voice: ${JSON.stringify(seen)}`);
+  }
 }
 const has = (p, re) => p.logs.some((l) => re.test(l));
 check(has(host, /WC3: HOST at room/), "host: the room's host");
@@ -89,12 +120,22 @@ check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the hos
 check(has(guest, /WC3: our autopilot \(2 of the host's 2\)/), "guest: made the host's autopilot (the launch and nav 1)");
 check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
 check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
-check(has(guest, /wc3: our IRMISS missile at Darket#1: told|wc3 launch IRMISS at Darket#1 \(there\)/) && has(host, /wc3: the other pilot's IRMISS missile launched here at Darket#1/),
+check(has(guest, /wc3: our IRMISS missile at Darket#1: told/) && has(host, /wc3: @1's IRMISS missile launched here at Darket#1/),
   "host: the guest's missile launched from its ship there, at the same Darket (an IRMISS: the hardpoint given them)");
 check(has(guest, /wc3: the flight ended as landed/), "guest: landed when the host did");
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
-for (const p of [host, guest]) {
+if (VOICE) {
+  check(!!voiceSeen && voiceSeen.every((v) => v.up >= PAGES - 1 && v.sound >= PAGES - 1 && v.flying),
+    `voice: every page's links up with sound coming in while the games fly (${JSON.stringify(voiceSeen)})`);
+}
+if (third) {
+  check(has(host, /THIRDCHEAT joined as pilot 3/), "host: the third pilot joined");
+  check(has(third, /wc3: launched/), "third: launched");
+  check(has(host, /wc3: pilot 3's ship made here/) && has(guest, /wc3: pilot 3's ship made here/), "host and guest: a ship made for the third pilot");
+  check(has(third, /wc3: pilot 2's ship made here/) && has(third, /wc3: pilot 1 flies the wingman's ship here/), "third: the host in the wingman's ship, a ship made for the guest");
+}
+for (const p of pages) {
   console.log(`${stamp()} [${p.who}] ${flights(p).slice(-2).map((l) => l.replace(/^.*WC3 flight: /, "")).join(" || ")}`);
   fs.writeFileSync(path.join(shotDir, `duo-${p.who}.log`), p.logs.join("\n") + "\n");
 }

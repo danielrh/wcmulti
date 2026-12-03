@@ -863,6 +863,7 @@ message NetworkMessage {
     optional Wc3Event wc3_event = 137;
     optional Wc3Save wc3_save = 138;
     optional Wc3Missile wc3_missile = 139;
+    optional Wc3MissileGone wc3_missile_gone = 140;
 }
 
 // The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
@@ -909,6 +910,9 @@ message Wc3Pilot {
     optional bool dead = 7;             // its ship blown up (the others blow up theirs)
     optional sint32 status = 8;         // the flight's status (0xE4638: 1 flying, 2 landed, ...)
     optional uint32 autopilots = 9;     // (the host's) its autopilots this flight: a guest makes as many
+    optional string ship_type = 10;     // its ship's type ("HELLCATP"): the others make theirs of it when the mission's
+                                        // wingman's ship is not this pilot's
+    repeated Wc3MslState msl = 11;      // (a guest's) its own missiles to decide (those aimed at it)
 }
 
 // The host's ships besides the pilots' (the AI's: fighters, capital ships), twelve times a second (best effort): each
@@ -924,6 +928,7 @@ message Wc3Obj {
 message Wc3World {
     optional uint32 frame = 1;
     repeated Wc3Obj obj = 2;
+    repeated Wc3MslState msl = 3;       // the host's own missiles to decide
 }
 
 // A ship of the host's began to die (reliable): the guests blow up their copy.
@@ -966,6 +971,23 @@ message Wc3Missile {
     repeated sint32 pos = 7 [packed=true];      // (a pilot's: its ship where it launched)
     repeated sint32 mat = 8 [packed=true];
     optional uint32 kind = 9;           // the hardpoint's missiles' kind (its +9 byte: the missile's +0xA4)
+    optional uint32 serial = 10;        // its id: the launching machine's seat (player) and this serial
+    optional sint32 authority = 11;     // the seat whose game decides it (its target's pilot's, else the host's 0)
+}
+
+// A shared missile where its authority's game has it (Wc3World's, the host's; Wc3Pilot's, a guest's own).
+message Wc3MslState {
+    optional uint32 seat = 1;
+    optional uint32 serial = 2;
+    repeated sint32 pos = 3 [packed=true];
+    repeated sint32 mat = 4 [packed=true];
+}
+
+// A shared missile's authority's copy is gone (it hit, or its life ran out): the others end theirs.
+message Wc3MissileGone {
+    optional uint32 player = 1;
+    optional uint32 seat = 2;
+    optional uint32 serial = 3;
 }
 
 // The host ran one of the gameflow's hotspots the others follow (the briefing, the wingman chosen, the flight deck):

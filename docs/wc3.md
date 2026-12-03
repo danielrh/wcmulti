@@ -179,6 +179,25 @@ nothing can hit the other pilot's ship (friendly fire, on that pilot's machine).
 next missile at that ship (no lock to wait for; told as a launch of ours is), WC3_MSLTRACE=1 follows each missile made
 for 12 s (where, its target, how far, what it collides with).
 
+### 5.3.2 Missiles agree: one game decides each
+
+Each machine's missile homes by itself, so two screens could disagree (a hit on one, a miss on the other).  So each
+shared missile has an id (the launching machine's seat and its serial there, Wc3Missile.serial) and an authority (the
+seat whose game decides it: the pilot whose ship it was aimed at, else the host; Wc3Missile.authority).  The
+authority's copy flies, hits and ends as the game has it; where it is goes to the others (Wc3MslState: the host's in
+Wc3World, a guest's in its Wc3Pilot), and when it is taken out of the world (the missile's destructor at 0x413B4) a
+Wc3MissileGone.  Everybody else's copy is put where those reports have it at its update (0x409DC; its life +0x7C kept
+up), hits nothing (its type's "hits?" at 0x40754, the slot of a ship's collide, skipped; a ship's collide with it
+skipped), and ends when told (its life set to 0: the game blows it up where it is at its next update; three seconds
+without a report: ended too).  A launch the authority has not made yet is dropped when its gone comes first.  Checked
+natively with WC3_MSLTRACE: a guest's IRMISS at Darket#1 flew on the guest where the host's was (the same positions)
+and ended when the host's hit; the host's missile at nothing ran its twelve seconds on both, the guest's copy where the
+host's was though its own homing had picked a Darket; a Darket's heat seeker at the guest (`!w3face=@1:Darket#0`,
+`!w3launch=@1:Darket#0` on the host) hit the guest's ship on the guest's game and passed through it on the host's.
+
+A hook at the entry of a function that our queued calls enter is not run (the core does not look again after a hook
+moved EIP), so the launch aid's launch is told by its call's `before` (missile_launching, the hook's own code).
+
 ### 5.4 From Wing Commander 1's multiplayer
 
 The 0 key's comms prompt in flight (the game's own 0 cycled the left VDU's screens, which keep their own keys S, W, C,
@@ -210,6 +229,25 @@ into each run, and again if undone).  The options' calibration still recalibrate
 pad nothing changes (a Joystick in WC3.CFG is set back to the Keyboard: no port).  Checked natively (scripts/wc3run.sh
 JOY=1, the key script's !joystick=1 first): the stick turns the ship, centred it holds, button 1 fires; WC3_JOY=game
 leaves the port to the game.
+
+### 5.6 More pilots: ships made for them
+
+Rooms of up to four (the registry's `maxSeats`; natively WCPLAYERS=3 on the host, scripts/wc3net-duo.sh GUESTS=2).
+The other pilots are kept by seat (the host 0): each machine gives the first other pilot the mission's wingman's ship
+(Hobbes in the first mission) and makes a ship for each of the others, and for all of them in a mission without a
+wingman (WC3_NOWINGMAN=1 makes a flight behave so, for a test).  make(world 0xE461C, type, name, &position, &matrix,
+pilot record) at 0x206F4 is the mission's own maker of its ships (type by name through make(name record) 0x31210; the
+name copied into the object; put in the world at 0x206D4): called at our ship's after-move with the four buffers in
+one block on the stack (a queued call's `blobRefs`), the type the pilot's own without the cockpit's P (HELLCATP:
+HELLCAT, as the wingmen fly them; the full name on a second try), the name PILOTn, the pilot record 0 (no AI pilot's
+settings), the side ours (+0x70).  A ship's pilot loads PROFILE\<its name>.IFF (the path formatted at 0x4F200 from
+the ship's record: +0x5A4 of the pilot is its ship); the game quits to DOS on a name it does not know ("Open failed on
+file: ..\..\DATA\PROFILE\PILOT4.IFF"), so a PILOTn ship's pilot gets the player's profile (PLAYER.IFF: a pilot
+flown by a person).  Each pilot reports its ship's type (Wc3Pilot.ship_type, [ship+0x24]+0x29: a type record's name;
+its class's methods at +0x34); a pilot's ship's brain is never run (the made ones have no AI pilot), it is flown from
+the reports; shooters and missile targets are named by seat ("@n").  Checked natively with three machines: the host
+and the first guest see each other in Hobbes's ship and the third pilot in a Hellcat made for it; the third pilot's
+missile, launched from its made ship on the host, killed a Darket there, the kill on every machine.
 
 ## 6. In the browser
 
