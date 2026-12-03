@@ -467,7 +467,21 @@ function tfIconsFromDisc(FS, root) {
 // Wing Commander III's hard disk as GOG's DOSBox has it (docs/wc3.md): the game reads C:\WC3\WC3.CFG and WC3.CON
 // (the files' own folder in the installer, put at the game's top by identifyGame), runs from the disc (D:, DATA.DAT: the
 // four CDs in one image, WC3.CON naming the same image for each), WC3GO.BAT the two commands.
-function wc3Prepare(FS, root) {
+// Wing Commander III's joystick (a pad picked "Built in"): WC3.CFG's input device (the dword at 0x48: 0 Joystick,
+// 1 Thrustmaster, 2 Flightstick Pro, 3 Keyboard as GOG installs it, 4 Mouse) made 0, and C:\WC3\JOY0.DAT (the game's
+// calibration, 16 little-endian dwords: x, y lowest; x, y centre; x, y highest; the steps a side, x, y (16); each step's
+// size, x above, x below, y above, y below; the band's top x, y; its bottom x, y) written for the readings the hooks
+// give it (src/cpu/wcnet_wc3.cpp wc3_joy_reading: the centre 200, 10 a step), no band of the game's (its own
+// calibration makes one of 10% a side; the page's dead zone is the one).  Without a built-in pad the device is
+// whatever the game's own WC3.CFG says (a Joystick there is set back to the Keyboard: no port, no stick).
+const WC3_JOY0 = (() => {
+  const words = [40, 40, 200, 200, 360, 360, 16, 16, 10, 10, 10, 10, 201, 201, 199, 199];
+  const bytes = new Uint8Array(64);
+  const view = new DataView(bytes.buffer);
+  words.forEach((w, i) => view.setInt32(4 * i, w, true));
+  return bytes;
+})();
+function wc3Prepare(FS, root, opts = {}) {
   const said = [];
   try { FS.mkdir(`${root}/WC3`); } catch (e) { /* there */ }
   for (const name of ["WC3.CFG", "WC3.CON"]) {
@@ -477,6 +491,22 @@ function wc3Prepare(FS, root) {
       said.push(`${name} in C:\\WC3`);
     } catch (e) { /* already in WC3 or none */ }
   }
+  try {
+    const cfg = FS.readFile(`${root}/WC3/WC3.CFG`);
+    if (cfg.length >= 0x4c) {
+      const view = new DataView(cfg.buffer, cfg.byteOffset, cfg.length);
+      const device = view.getInt32(0x48, true);
+      const want = opts.joystick ? 0 : (device === 0 ? 3 : device);
+      if (want !== device) {
+        view.setInt32(0x48, want, true);
+        FS.writeFile(`${root}/WC3/WC3.CFG`, cfg);
+      }
+      if (opts.joystick) {
+        FS.writeFile(`${root}/WC3/JOY0.DAT`, WC3_JOY0);
+        said.push("the built-in stick: WC3.CFG's device the joystick, JOY0.DAT calibrated for the page's port (no calibrating in the game)");
+      }
+    }
+  } catch (e) { /* no WC3.CFG: the game asks */ }
   FS.writeFile(`${root}/WC3GO.BAT`, new TextEncoder().encode("@echo off\r\nd:\r\nwc3\r\n"));
   return said.join(", ");
 }
@@ -948,7 +978,8 @@ export const GAMES = [
     gather: [{ name: /^DATA\.DAT$/i }, { name: /^OBJECTS\.TRE$/i }],
     cycles: 60000, cyclesAuto: true, noRoomOptions: true, screen: [640, 480], prepare: wc3Prepare,
     build: { plain: true, text: "cd1movie.tre" },
-    keys: "<b>Wing Commander III in flight:</b> the mouse, the arrow keys or a joystick steer; <kbd>Space</kbd> (or the left button, the trigger) fires the active guns, <kbd>Enter</kbd> (or both buttons) the active missile; <kbd>G</kbd> changes the gun, <kbd>F</kbd> all guns at once, <kbd>M</kbd> the missiles (<kbd>]</kbd> the type, <kbd>[</kbd> arms it), <kbd>B</kbd> a full salvo; <kbd>+</kbd> and <kbd>-</kbd> set the speed, <kbd>Backspace</kbd> stops, <kbd>\\</kbd> full speed, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks it; <kbd>A</kbd> the autopilot (the host's in a room: a guest's game follows it), <kbd>N</kbd> the nav map; <kbd>C</kbd> the comms (a number for the receiver, then for the message; <kbd>Esc</kbd> cancels), <kbd>Alt</kbd>+<kbd>B</kbd> break and attack, <kbd>Alt</kbd>+<kbd>F</kbd> form on my wing, <kbd>Alt</kbd>+<kbd>H</kbd> help me out, <kbd>Alt</kbd>+<kbd>A</kbd> attack my target, <kbd>Alt</kbd>+<kbd>D</kbd> status, <kbd>Alt</kbd>+<kbd>T</kbd> taunt; the left VDU: <kbd>S</kbd> shields and armour, <kbd>W</kbd> weapons, <kbd>D</kbd> damage; <kbd>F1</kbd> the cockpit, <kbd>F2</kbd>/<kbd>F3</kbd>/<kbd>F4</kbd> left, right, rear, <kbd>F5</kbd> chase, <kbd>F6</kbd> other ships, <kbd>F10</kbd> track; <kbd>Alt</kbd>+<kbd>O</kbd> the options, <kbd>Alt</kbd>+<kbd>P</kbd> pause, <kbd>Alt</kbd>+<kbd>X</kbd> quits. Flying with others, <kbd>0</kbd> opens the comms prompt (the game's own 0 cycled the left VDU's screens: <kbd>S</kbd>, <kbd>W</kbd>, <kbd>C</kbd> and <kbd>D</kbd> are theirs), <kbd>Enter</kbd> sends the line to the room.",
+    joystick: true,
+    keys: "<b>Wing Commander III in flight:</b> the mouse, the arrow keys or a joystick steer (a pad picked <b>Built in</b> under Controller before Fly is the game's own joystick, calibrated already: the trigger fires, both buttons a missile); <kbd>Space</kbd> (or the left button, the trigger) fires the active guns, <kbd>Enter</kbd> (or both buttons) the active missile; <kbd>G</kbd> changes the gun, <kbd>F</kbd> all guns at once, <kbd>M</kbd> the missiles (<kbd>]</kbd> the type, <kbd>[</kbd> arms it), <kbd>B</kbd> a full salvo; <kbd>+</kbd> and <kbd>-</kbd> set the speed, <kbd>Backspace</kbd> stops, <kbd>\\</kbd> full speed, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks it; <kbd>A</kbd> the autopilot (the host's in a room: a guest's game follows it), <kbd>N</kbd> the nav map; <kbd>C</kbd> the comms (a number for the receiver, then for the message; <kbd>Esc</kbd> cancels), <kbd>Alt</kbd>+<kbd>B</kbd> break and attack, <kbd>Alt</kbd>+<kbd>F</kbd> form on my wing, <kbd>Alt</kbd>+<kbd>H</kbd> help me out, <kbd>Alt</kbd>+<kbd>A</kbd> attack my target, <kbd>Alt</kbd>+<kbd>D</kbd> status, <kbd>Alt</kbd>+<kbd>T</kbd> taunt; the left VDU: <kbd>S</kbd> shields and armour, <kbd>W</kbd> weapons, <kbd>D</kbd> damage; <kbd>F1</kbd> the cockpit, <kbd>F2</kbd>/<kbd>F3</kbd>/<kbd>F4</kbd> left, right, rear, <kbd>F5</kbd> chase, <kbd>F6</kbd> other ships, <kbd>F10</kbd> track; <kbd>Alt</kbd>+<kbd>O</kbd> the options, <kbd>Alt</kbd>+<kbd>P</kbd> pause, <kbd>Alt</kbd>+<kbd>X</kbd> quits. Flying with others, <kbd>0</kbd> opens the comms prompt (the game's own 0 cycled the left VDU's screens: <kbd>S</kbd>, <kbd>W</kbd>, <kbd>C</kbd> and <kbd>D</kbd> are theirs), <kbd>Enter</kbd> sends the line to the room.",
     help: "Wing Commander III flown together by two pilots. Load GOG's installer: choose (or drop) both of its files together, the .exe and the -1.bin beside it (1.8 GB: your browser unpacks it once and keeps the game in its own storage, so it may take a few minutes the first time). In a room the host leads: when the host attends the briefing in Flight Control, the guest's game walks to Flight Control and plays the same briefing, takes the wingman the host chose and follows the host to the flight deck; a guest still in the launch bay launches when the host does. In flight each pilot sees the other as the wingman (Hobbes in the first mission); the host's game flies the enemy and every other ship, the guest's copies follow it, each pilot's shots are seen and count on the host's game, kills and deaths are everybody's, and the host's autopilot and landing take the guest along. The campaign is the host's: a guest at another point of the story takes the host's game (saved in slot 99, MULTIPLAYER) when both stand in the Victory's rooms. A callsign with CHEAT in it takes no damage (for tests). Esc skips a movie. What is done and what comes next: docs/wc3.md.",
     dosbox: "[dosbox]\nmachine=svga_s3\nmemsize=32\n[dos]\nxms=true\nems=true\numb=true\n[sblaster]\nsbtype=sb16\nirq=5\ndma=1\nhdma=5\n" },
   // Armada uses NetBIOS over IPX. GOG includes Novell's DOS driver beside both programs.

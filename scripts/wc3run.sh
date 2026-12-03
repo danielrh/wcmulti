@@ -12,6 +12,8 @@
 #   ENV=        more of the environment ("WCPORT=7400", "WCLAB=/tmp/lab")
 #   COPY=1      the hard-disk files copied into $OUT/c first (each machine its own saves and WC3.CFG)
 #   ARGS=       the program's arguments
+#   JOY=1       stick A on the port (the key script's !joystick=1 puts it in; !joy=x:y moves it), WC3.CFG's device the
+#               joystick and C:\WC3\JOY0.DAT as the page writes them (needs COPY=1)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT=${OUT:-/tmp/wc3run}; mkdir -p $OUT; rm -f $OUT/*.ppm $OUT/*.txt
 DUR=${1:-90}; SCRIPT=${2:-}
@@ -22,6 +24,19 @@ CDIR=$WC3DIR/c
 if [ -n "${COPY:-}" ]; then
   rm -rf $OUT/c; mkdir -p $OUT/c; cp -a "$WC3DIR"/c/. $OUT/c/; CDIR=$OUT/c
 fi
+JOYCONF=""
+if [ -n "${JOY:-}" ]; then
+  [ -n "${COPY:-}" ] || { echo "JOY=1 needs COPY=1"; exit 2; }
+  python3 - "$OUT/c/WC3" <<'PY'
+import struct, sys
+d = sys.argv[1]
+cfg = bytearray(open(d + "/WC3.CFG", "rb").read())
+cfg[0x48:0x4c] = struct.pack("<i", 0)
+open(d + "/WC3.CFG", "wb").write(cfg)
+open(d + "/JOY0.DAT", "wb").write(struct.pack("<16i", 40, 40, 200, 200, 360, 360, 16, 16, 10, 10, 10, 10, 201, 201, 199, 199))
+PY
+  JOYCONF=$'[joystick]\njoysticktype=none\ntimed=false'
+fi
 cat > $OUT/wc3.conf <<CONF
 [sdl]
 output=surface
@@ -31,6 +46,7 @@ memsize=32
 [cpu]
 core=normal
 cycles=fixed ${CYCLES:-60000}
+${JOYCONF}
 [sblaster]
 sbtype=sb16
 irq=5

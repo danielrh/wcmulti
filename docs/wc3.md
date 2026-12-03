@@ -188,6 +188,27 @@ mission picker (WC3 has no mission jump) and its lockstep pacing (WC3's flights 
 guests'); a third pilot and missions without a wingman (the other pilot needs a ship of the mission's: a spawn of the
 game's own, not yet found).
 
+### 5.5 A controller as the game's joystick
+
+A pad picked "Built in" under Controller (the registry's `joystick`, as for Wing Commander 1, Armada, Privateer) is
+stick A of the game port.  WC3 times the port (read() at 0xBCA90: the PIT's channel 0 around each axis's bit, so its
+readings grow with the emulator's speed) into x 0xF9A9C, y 0xF9AA0 (throttle, rudder after), the pressed buttons
+0xF9AAC, and keeps the axes that answered in 0xF9AAD (a timed-out axis taken out; none: no reading at all).  The hook
+at read() gives it exact readings instead (src/cpu/wcnet_wc3.cpp wc3_joy_reading: the centre 200, n of 16 steps of 10
+half a step inside the n-th, as Armada's).  The calibration is 16 dwords at 0x124BF8 (C:\WC3\JOY0.DAT: x, y lowest;
+centre; highest; the steps a side (16); each step's size, x above, x below, y above, y below; the dead band's top x, y;
+its bottom x, y): a reading above the top makes ceil((reading - top) / step) steps, below the bottom floor((reading -
+bottom) / step), none between; the game's own calibration makes the band 10% a side.  WC3.CFG's input device is the
+dword at 0x48 (0 Joystick, 1 Thrustmaster, 2 Flightstick Pro, 3 Keyboard as GOG installs it, 4 Mouse).  The game never
+turns a joystick on by itself: with Joystick chosen it reads nothing until the options' calibration has run in that
+session (that marks x and y answered and fills the calibration; nothing at startup loads JOY0.DAT).  So with the pad
+built in: the page writes WC3.CFG's device 0 and JOY0.DAT (the readings' numbers, no band of the game's: the page's
+dead zone is the one), and the hooks make the game calibrated with those numbers (joy_ready, half a second into each
+run and again if undone).  The options' calibration still recalibrates (with the exact readings).  Without a built-in
+pad nothing changes (a Joystick in WC3.CFG is set back to the Keyboard: no port).  Checked natively (scripts/wc3run.sh
+JOY=1, the key script's !joystick=1 first): the stick turns the ship, centred it holds, button 1 fires; WC3_JOY=game
+leaves the port to the game.
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or
@@ -220,11 +241,9 @@ choice and the flight deck, launched with the host, each flying the other as its
 
 Done: the briefing and the launch led by the host (2), flying together, guns, missiles, the host's AI ships, hits,
 kills and deaths, the autopilot, landing together, the campaign the host's (5), the 1.86 GB image read on demand in the
-browser (6), comms in flight and the page's keys (5.4).
+browser (6), comms in flight and the page's keys (5.4), a controller as the game's joystick (5.5).
 
-1. A controller: a pad as the game's joystick (the registry's `joystick`, as Wing Commander 1's) wants WC3's own
-   calibration found (WC3.CFG has its input settings) so the page can write it, as for the other games.
-2. More pilots: a third seat, and missions without a wingman: the other pilot's ship made with the game's own maker
+1. More pilots: a third seat, and missions without a wingman: the other pilot's ship made with the game's own maker
    (make(name record), 0x31210; the mission's ships are made by 0x206F4) instead of borrowed from the wingman.
-3. Divergence: each machine's missiles home by themselves (the host's game decides the AI's ships, so a guest may see a
+2. Divergence: each machine's missiles home by themselves (the host's game decides the AI's ships, so a guest may see a
    missile hit that the host's missed); the guest's copies of the AI's ships are carried on between reports.

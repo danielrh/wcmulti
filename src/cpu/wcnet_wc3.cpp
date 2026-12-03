@@ -24,6 +24,7 @@
 #include "wcnet_perf.h"
 #include "dos_inc.h"
 #include "../dos/drives.h"
+#include "joystick.h"
 
 namespace wc {
 
@@ -68,6 +69,12 @@ enum : Bit32u {
     kMslOwner = 0x74, kMslWeapons = 0x80, kMslSide = 0x70, kMslKind = 0xA4,     // (as launch sets the next missile's)
     kHpWeapons = 0x24, kObjSide = 0x70,
     kObjMethods = 0x1C,         // a world object's method table: +4 its destructor(object, 2: freed)
+    // the joystick: read() times the game port (the PIT's channel 0 around each axis's bit: readings that grow with
+    // the emulator's speed) into x, y, throttle, rudder (dwords) and the buttons (pressed bits) and keeps which axes
+    // answered; the calibration (C:\WC3\JOY0.DAT, 16 dwords at 0x124BF8) makes steps of the readings
+    kFnJoyRead = 0xBCA90,
+    kJoyX = 0xF9A9C, kJoyY = 0xF9AA0, kJoyButtons = 0xF9AAC, kJoyAxes = 0xF9AAD,
+    kJoyCalibration = 0x124BF8,
     kGunShip = 0x24, kGunWeapons = 0x3C, kGunAt = 0x0C,     // a gun: its name at +0 (8), its ship, its weapons, hardpoint
     kObjPos = 0x28, kObjMat = 0x34, kObjSpeed = 0x5C,
     kObjDeath = 0x90, kObjDying = 0x7D,     // a ship blown up: +0x90 0x300 (its death's countdown), +0x7D 1
@@ -104,6 +111,8 @@ Bit32u g_flightFrames = 0;
 double g_flightAt = -1e9;               // (an object last updated)
 Bit32u g_wingman = 0;                   // the other pilot's ship (0 none)
 bool g_launched = false;                // (our ship has moved since the flight began)
+int g_joyTold = 0;                      // (the joystick's exact readings told once)
+double g_joyCheckAt = 0;
 Wc3Ship g_remote;
 bool g_remoteKnown = false;
 double g_remoteAt = -1e9;
@@ -817,6 +826,7 @@ void wc3_tick() {
     wc_net_watch32[kAtAfterMove & 0xFFFF] = true;
     wc_net_watch32[kFnGunFire & 0xFFFF] = true;
     wc_net_watch32[kFnMissileLaunch & 0xFFFF] = true;
+    wc_net_watch32[kFnJoyRead & 0xFFFF] = true;
     wc_net_watch32[kFnCollide & 0xFFFF] = true;
     wc_net_watch32[kFnAutopilot & 0xFFFF] = true;
     g_room = -1;
@@ -907,6 +917,18 @@ void wc3_allow_autopilot() {
     g_autoAllowUntil = PIC_FullIndex() + 3000;
 }
 void wc3_shot_counts(unsigned *sent, unsigned *made) { *sent = g_shotsSent; *made = g_shotsMade; }
+
+// A stick's position as the reading the page's JOY0.DAT calibrates: the centre for none, else n of the 16 steps
+// (ceil, at least 1) half a step inside the n-th: the game's ceil((reading - top) / step) above the band's top (centre
+// + 1), floor((reading - bottom) / step) below its bottom (centre - 1), none between.
+Bit32u wc3_joy_reading(float v) {
+    if (v == 0) return kWc3JoyCentre;
+    const float m = fabsf(v) > 1 ? 1 : fabsf(v);
+    int n = (int)ceilf(m * kWc3JoySteps - 1e-4f);
+    n = n < 1 ? 1 : n > kWc3JoySteps ? kWc3JoySteps : n;
+    const int d = n * kWc3JoyStep - kWc3JoyStep / 2;
+    return (Bit32u)(v > 0 ? kWc3JoyCentre + 1 + d : kWc3JoyCentre - 1 - d);
+}
 void wc3_missile_counts(unsigned *sent, unsigned *made) { *sent = g_missilesSent; *made = g_missilesMade; }
 void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose) {
     if (g_remoteMissiles.size() >= 32) g_remoteMissiles.pop_front();     // (a list has a cap)
@@ -1016,8 +1038,30 @@ bool wc3_load_campaign(const std::string &save, const std::string &index) {
     return true;
 }
 
+// A built-in pad on the port: the game made calibrated (its axes answered, the calibration the page's JOY0.DAT's).  The
+// game never turns a joystick on by itself: WC3.CFG's Joystick reads nothing until the options' calibration has run in
+// that session (it marks x and y answered, 0xF9AAD, and fills 0x124BF8; nothing at startup loads JOY0.DAT), so the hooks
+// do that half a second into each (and again whenever it is undone: a calibration started and given up).
+void joy_ready() {
+    if (!JOYSTICK_IsEnabled(0) || JOYSTICK_IsEnabled(1)) return;
+    const double now = PIC_FullIndex();
+    if (now < g_joyCheckAt) return;
+    g_joyCheckAt = now + 500;
+    const char *mode = getenv("WC3_JOY");
+    if (mode && strcmp(mode, "game") == 0) return;
+    const bool axes = (wc3_r8(kJoyAxes) & 3) == 3;
+    const bool calibrated = wc3_r32(kJoyCalibration + 0x10) != 0 && wc3_r32(kJoyCalibration + 0x20) != 0;
+    if (axes && calibrated) return;
+    if (!calibrated) {
+        for (int i = 0; i < 16; i++) wc3_w32(kJoyCalibration + 4 * (Bit32u)i, (Bit32u)kWc3JoyCalibration[i]);
+    }
+    wc3_w8(kJoyAxes, (Bit8u)(wc3_r8(kJoyAxes) | 3));
+    wclog(1, "wc3: the built-in joystick made ready (%s)", calibrated ? "its axes" : "calibrated as JOY0.DAT, its axes");
+}
+
 void wc3_check_hooks(Bit32u eip) {
     if (SegValue(cs) != g_cs) return;
+    joy_ready();
     if (eip == kFnObjectUpdate) {
         if (!g_traced.empty()) trace_missiles();
         object_update(wc3_r32(reg_esp + 4));
@@ -1099,6 +1143,24 @@ void wc3_check_hooks(Bit32u eip) {
                 run_calls(eip);     // (its guns fired as the host's did)
             }
         }
+        return;
+    }
+    if (eip == kFnJoyRead) {
+        // a built-in pad on the port (the page's, or !joystick=1): the readings given exact, as the page's JOY0.DAT
+        // has them (WC3_JOY=game: the game's own timing of the port)
+        if (!JOYSTICK_IsEnabled(0) || JOYSTICK_IsEnabled(1)) return;
+        const char *mode = getenv("WC3_JOY");
+        if (mode && strcmp(mode, "game") == 0) return;
+        wc3_w32(kJoyX, wc3_joy_reading(JOYSTICK_GetMove_X(0)));
+        wc3_w32(kJoyY, wc3_joy_reading(JOYSTICK_GetMove_Y(0)));
+        wc3_w8(kJoyButtons, (Bit8u)((JOYSTICK_GetButton(0, 0) ? 1 : 0) | (JOYSTICK_GetButton(0, 1) ? 2 : 0)));
+        wc3_w8(kJoyAxes, (Bit8u)(wc3_r8(kJoyAxes) | 3));
+        if (!g_joyTold) {
+            g_joyTold = 1;
+            wclog(1, "wc3: the joystick's readings exact (centre %d, %d a step, %d steps either way)", kWc3JoyCentre,
+                  kWc3JoyStep, kWc3JoySteps);
+        }
+        skip_function(0);
         return;
     }
     if (eip == kFnMissileLaunch) {

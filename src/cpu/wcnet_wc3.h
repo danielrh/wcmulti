@@ -85,6 +85,13 @@ int wc3_flight_status();            // 1 flying, 2 landed, others ended
 void wc3_land();                    // our flight ended as landed (the host's ended)
 void wc3_allow_autopilot();         // (a guest's) the host engaged it: ours let through
 void wc3_shot_counts(unsigned *sent, unsigned *made);
+// The joystick (a built-in pad): the hooks give the game its readings; web/gamefiles.js WC3_JOY0 calibrates them (the
+// same numbers: 40 to 360, the centre 200, 16 steps of 10 a side, no band of the game's).
+enum { kWc3JoyCentre = 200, kWc3JoyStep = 10, kWc3JoySteps = 16 };
+// (JOY0.DAT's 16 dwords: x, y lowest; centre; highest; the steps a side; each step, x above, x below, y above, y below;
+// the band's top x, y; its bottom x, y)
+const Bit32s kWc3JoyCalibration[16] = { 40, 40, 200, 200, 360, 360, 16, 16, 10, 10, 10, 10, 201, 201, 199, 199 };
+Bit32u wc3_joy_reading(float v);
 // another machine's missile: launched from that ship's hardpoint of it (`shooter` as for shots), at `target` ("" none,
 // "@pilot" the sender's ship, "@wingman" the sender's wingman, else a ship's id)
 void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose);
