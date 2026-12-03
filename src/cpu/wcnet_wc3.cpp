@@ -389,8 +389,9 @@ void object_update(Bit32u rec) {
         if (g_flightFrames == 1 || now < markAt) { markAt = now; markReal = perf_now_ms(); markFrames = g_flightFrames; }
         else if (now - markAt >= 5000) {
             const double real = perf_now_ms();
-            wclog(1, "wc3: flight %.1f frames/s, emulator at %.0f%% of real time, %d cycles", (g_flightFrames - markFrames) * 1000.0 / (now - markAt),
-                  100.0 * (now - markAt) / std::max(1.0, real - markReal), (int)CPU_CycleMax);
+            wclog(1, "wc3: flight %.1f frames/s, emulator at %.0f%% of real time, %d cycles; our heading %d %d %d", (g_flightFrames - markFrames) * 1000.0 / (now - markAt),
+                  100.0 * (now - markAt) / std::max(1.0, real - markReal), (int)CPU_CycleMax, (int)(Bit32s)wc3_r32(rec + kObjMat + 12),
+                  (int)(Bit32s)wc3_r32(rec + kObjMat + 16), (int)(Bit32s)wc3_r32(rec + kObjMat + 20));
             markAt = now; markReal = real; markFrames = g_flightFrames;
         }
     }

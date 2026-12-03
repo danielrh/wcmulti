@@ -4,7 +4,10 @@
 // from boot by the route's keys and clicks (scripts/wc3run.sh's: the intro skipped, Flight Control, the briefing
 // skipped, Hobbes, the flight deck, the launch), the image read from the storage as the game asks (never in memory).
 // The canvas every 10 s in SHOT_DIR.  Ends "WC3 PAGE OK".  A second run with KEEP=1 reuses the kept game (no installer:
-// the page's saved copy, by the Game menu).
+// the page's saved copy, by the Game menu).  PAD=1: a pad (navigator.getGamepads mocked: a standard pad) picked Built in
+// before Fly is the game's joystick (docs/wc3.md 5.5): the page's JOY0.DAT and WC3.CFG, the game made calibrated, the
+// readings exact; in flight the stick held right turns the ship (our heading, logged every 5 s, changes), centred it
+// holds, the trigger fires.
 //
 //   node scripts/web-wc3.mjs PAGE_URL SETUP.EXE SETUP-1.BIN [seconds] [extra key script]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, PAGE_ENV ("KEY=value ..." for the emulator), USER_DATA (a profile kept
@@ -17,7 +20,10 @@ const [pageUrl, exe, bin, secondsArg = "150", extra] = process.argv.slice(2);
 const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27:!mouse=0.12:0.45,27.5:!button=0:1,"
   + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,52:!mouse=0.96:0.5,"
   + "52.5:!button=0:1,52.7:!button=0:0,92:a";
-const script = [process.env.ROUTE === "0" ? "" : route, extra || ""].filter(Boolean).join(",");
+const PAD = process.env.PAD === "1";
+const padMarks = PAD ? "104:!frame=padright,111:!frame=padcentre,122:!frame=padfire,124:!frame=padend" : "";
+const script = [process.env.ROUTE === "0" ? "" : route, padMarks, extra || ""].filter(Boolean).join(",")
+  .split(",").sort((a, b) => parseFloat(a) - parseFloat(b)).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
 const shotDir = process.env.SHOT_DIR || ".";
@@ -30,6 +36,14 @@ const stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
 let failed = 0;
 const check = (ok, what) => { console.log(`${stamp()} ${ok ? "OK  " : "FAIL"} ${what}`); if (!ok) failed++; };
 const page = await context.newPage();
+if (PAD) {
+  await page.addInitScript(() => {
+    window.__pad = { id: "Mock Pad (STANDARD GAMEPAD)", index: 0, connected: true, mapping: "standard", timestamp: 0,
+      axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
+    navigator.getGamepads = () => [window.__pad];
+    sessionStorage.setItem("wcpad:choice", "joy|0:Mock Pad (STANDARD GAMEPAD)");
+  });
+}
 const logs = [];
 page.on("console", (m) => {
   const t = m.text();
@@ -81,7 +95,33 @@ await page.click("#join").catch(() => {});
 await page.waitForTimeout(1500);
 await page.click("#fly");
 const seconds = Number(secondsArg);
-for (let t = 10; t <= seconds; t += 10) {
+if (PAD) {
+  const at = (time) => page.waitForFunction((line) => document.querySelector("#log").textContent.includes(line),
+    `key script ${time.toFixed(1)}s`, { timeout: 600000, polling: 500 });
+  const pad = (x, y, button) => page.evaluate(([x, y, button]) => {
+    window.__pad.axes = [x, y, 0, 0];
+    window.__pad.buttons[0] = { pressed: button, touched: button, value: button ? 1 : 0 };
+    window.__pad.timestamp++;
+  }, [x, y, button]);
+  await at(104);
+  await pad(1, 0, false);
+  await page.locator("#canvas").screenshot({ path: path.join(shotDir, "pad-right.png") }).catch(() => {});
+  await at(111);
+  await pad(0, 0, false);
+  await at(122);
+  await pad(0, 0, true);
+  await at(124);
+  await pad(0, 0, false);
+  await page.waitForTimeout(8000);
+  const headings = logs.filter((l) => /our heading/.test(l)).map((l) => l.replace(/^.*our heading /, ""));
+  console.log(`${stamp()} headings: ${headings.join(" | ")}`);
+  check(logs.some((l) => /JOY0\.DAT calibrated for the page's port/.test(l)), "the page: WC3.CFG's device the joystick, JOY0.DAT written");
+  check(logs.some((l) => /wc3: the built-in joystick made ready/.test(l)), "the game made calibrated (the hooks)");
+  check(logs.some((l) => /wc3: the joystick's readings exact/.test(l)), "the game reads the stick (exact readings)");
+  check(new Set(headings).size >= 3, "the stick turned the ship (its heading changed in flight)");
+  check(headings.length >= 2 && headings[headings.length - 1] === headings[headings.length - 2], "centred, the heading holds");
+}
+for (let t = 10; t <= (PAD ? 0 : seconds); t += 10) {
   await page.waitForTimeout(10000);
   await page.locator("#canvas").screenshot({ path: path.join(shotDir, `wc3-${t}.png`) }).catch(() => {});
 }
