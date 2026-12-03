@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Twice the Pixels: X-Wing at 640x400</title>
-<meta name="description" content="How 1993's X-Wing (and the TIE Fighter demo) got a 640x400 flight view without changing the game: its own renderer run once at twice the scale, its lower half replayed by hand in four quarters, proved pixel for pixel, and faster than the original.">
+<title>X-Wing at 640x400</title>
+<meta name="description" content="The original X-Wing game had no back buffer. Instead, the higher-resolution renderer was placed in DOSBox, where it manipulates linear memory directly.">
 <meta name="author" content="danielrh">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <link rel="canonical" href="https://fireflyk64.github.io/makingxwing/">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://fireflyk64.github.io/makingxwing/">
-<meta property="og:title" content="Twice the Pixels: X-Wing at 640x400">
-<meta property="og:description" content="How 1993's X-Wing (and the TIE Fighter demo) got a 640x400 flight view without changing the game: its own renderer run once at twice the scale, its lower half replayed by hand in four quarters, proved pixel for pixel, and faster than the original.">
+<meta property="og:title" content="X-Wing at 640x400">
+<meta property="og:description" content="The original X-Wing game had no back buffer. Instead, the higher-resolution renderer was placed in DOSBox, where it manipulates linear memory directly.">
 <meta property="og:image" content="https://fireflyk64.github.io/makingxwing/img-share.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1280">
@@ -19,8 +19,8 @@
 <meta property="og:image:alt" content="X-Wing's Death Star trench at the original 320x200 beside the same frame at 640x400">
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Twice the Pixels: X-Wing at 640x400">
-<meta name="twitter:description" content="How 1993's X-Wing (and the TIE Fighter demo) got a 640x400 flight view without changing the game: its own renderer run once at twice the scale, its lower half replayed by hand in four quarters, proved pixel for pixel, and faster than the original.">
+<meta name="twitter:title" content="X-Wing at 640x400">
+<meta name="twitter:description" content="The original X-Wing game had no back buffer. Instead, the higher-resolution renderer was placed in DOSBox, where it manipulates linear memory directly.">
 <meta name="twitter:image" content="https://fireflyk64.github.io/makingxwing/img-share.jpg">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
@@ -50,6 +50,7 @@ ul.facts li { margin: 6px 0; max-width: 76ch; }
 ul.facts ul { padding-left: 20px; margin: 4px 0; }
 ul.lede li { font-size: 17.5px; color: var(--muted); }
 ul.lede li b { color: var(--fg); font-weight: 600; }
+p.prose { max-width: 76ch; margin: 12px 0 18px; }
 nav.toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 20px; font-size: 14px; margin-top: 18px; }
 nav.toc a { color: var(--fg); text-decoration: none; border-bottom: 1px dotted var(--line); }
 nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); }
@@ -99,16 +100,16 @@ footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px;
 <div class="wrap">
 <header class="top">
 <div class="eyebrow">dosbox3d · the multiplayer layer · November 2026</div>
-<h1>Twice the Pixels: X-Wing at 640x400</h1>
+<h1>X-Wing at 640x400</h1>
 <a class="related" href="https://fireflyk64.github.io/makingtf/">
   <img src="tf-coop-thumb.webp" width="128" height="80" alt="">
   <span>
     <span class="related-kicker">Follows: TIE Fighter co-op</span>
     <span class="related-title">TIE Us Together: TIE Fighter Co-op</span>
-    <span class="related-dek">How the same layer put two pilots in one TIE Fighter battle.</span>
+    <span class="related-dek">After TIE Fighter co-op was done, the next step was to give X-Wing the same treatment.</span>
   </span>
 </a>
-<p class="playnow"><a href="https://fireflyk64.github.io/dosbox/?game=xwing">Fly it in your browser (bring your X-Wing CD or the GOG installer)</a></p>
+<p class="playnow"><a href="https://fireflyk64.github.io/dosbox/?game=xwing">Try X-Wing at the higher resolution (bring your X-Wing CD or the GOG installer)</a></p>
 </header>
 
 <main>
@@ -120,44 +121,30 @@ footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px;
 <figcaption>The same frames of one flight, recorded twice: the game's own 320x200 (left, each pixel shown as four) and 640x400 (right).</figcaption>
 </figure>
 
-<ul class="facts lede">
-  <li>A follow-up to <a href="https://fireflyk64.github.io/makingtf/">TIE Fighter co-op</a>: once X-Wing (1993) flew co-op too, its flight got a 640x400 picture, on by default.</li>
-  <li>It started with the TIE Fighter demo, so nobody would think the full game is "trapped at 320x200".</li>
-  <li>The game's code never changes. Its own renderer draws the scene at twice the scale, and the emulator assembles the bigger picture.</li>
-  <li>Every frame matches, pixel for pixel, what the game's own code draws when it's made to render each quarter of the screen itself.</li>
-  <li>And it runs faster than the original 320x200.</li>
-</ul>
+<p class="prose">After <a href="https://fireflyk64.github.io/makingtf/">TIE Fighter co-op</a> was done, I wanted to play with my son. But as he had just watched the original movies, he decided he&#x27;d prefer to play as the Rebels and asked if there was a game where we could be the good guys for once.</p>
+<p class="prose">I loaded up the X-Wing Collector&#x27;s CD and said, “Why don&#x27;t you try it on your own for a bit and tell me if you like it?” While he had been enamored with the charming, pixelated bitmap graphics of Wing Commander, he did not like the aesthetics of X-Wing&#x27;s polygon renderer. He thought it was too low in resolution.</p>
+<p class="prose">This immediately led me to wonder, since polygons are infinitely scalable, whether the polygon renderer in X-Wing could simply be upscaled to allow for 640x400 resolution without actually changing any of the game data. Drawing a bigger triangle might need only a small adjustment to the math. This did not prove entirely correct, because the rasterizer was so optimized for 320x200. But the general idea still held, and here&#x27;s how we got to the higher-resolution version.</p>
+<p class="prose">The X-Wing Collector&#x27;s CD never had the higher-resolution upgrade that TIE Fighter got when it came out on CD. It always seemed like a sore spot to me. It was unfortunate that playing for the Rebel Alliance as the heroes required people to endure very low-resolution polygon graphics, which could make it difficult to discern the difference between a star and a distant TIE fighter that needed to be aimed at.</p>
 
 <h2>Requirements</h2>
-<ul class="facts lede">
-  <li>The game's code must not be altered</li>
-  <li>The same pixels the game would draw at the higher resolution, not a filter</li>
-  <li>Stars as single fine pixels, not "smudges on the lens"</li>
-  <li>No craft popping in that a finer screen should have shown sooner</li>
-  <li>At least as fast as the original, measured as the slowest second</li>
-  <li>Co-op keeps working</li>
-</ul>
+<p class="prose">The requirements were the same as for the other projects on this website: the original code must not change. Its own renderer needed to produce the pixels for the 640x400 output. If this agreed pixel for pixel with a high-performing 640x400 renderer, the job would be complete, and X-Wing would be playable at the higher resolution without compromising the original look.</p>
+<p class="prose">The stars needed to be single fine pixels, craft needed to become visible sooner, and co-op needed to keep working. The game also needed to be at least as fast as the original, measured by the slowest second.</p>
 
 <h2>Sections</h2>
 <nav class="toc" aria-label="Sections">
-  <a href="#why">01 · Why the picture can't just grow</a>
-  <a href="#layers">02 · Four layers make a frame</a>
+  <a href="#why">01 · The original X-Wing renderer</a>
+  <a href="#layers">02 · The rendering steps</a>
   <a href="#quarters">03 · One pass, four quarters</a>
   <a href="#proof">04 · Proving it pixel for pixel</a>
-  <a href="#twice">05 · One source, built twice</a>
-  <a href="#cut">06 · The cut line</a>
-  <a href="#details">07 · Stars, the sight and sprites</a>
-  <a href="#speed">08 · Faster than the original</a>
-  <a href="#end">09 · Conclusion</a>
+  <a href="#twice">05 · The TIE Fighter demo and X-Wing</a>
+  <a href="#details">06 · Stars, crosshairs, and sprites</a>
+  <a href="#speed">07 · Faster at the higher resolution</a>
+  <a href="#end">08 · The higher-resolution version</a>
 </nav>
 
-<h2 id="why"><span class="n">01</span>Why the picture can't just grow</h2>
-<ul class="facts">
-  <li>X-Wing draws with no back buffer. Its hand-written renderer turns polygons into runs for each scanline, compares them with the last frame's, and writes only the changed runs straight into the VGA's 320x200 memory.</li>
-  <li>Everything is sized for that screen. A run's length is a byte, the edge tables have a row for each of 200 lines, and the row offsets are a table of 320s.</li>
-  <li>A 640x400 picture would be 256,000 bytes, four of real mode's 64 KB segments.</li>
-  <li>So the game keeps its 320x200, and the emulator builds the 640x400 next to it.</li>
-</ul>
+<h2 id="why"><span class="n">01</span>The original X-Wing renderer</h2>
+<p class="prose">The original X-Wing DOS game had no back buffer. Instead, each scanline is built in memory as a series of runs, and the game compares them with the last frame&#x27;s. If a run is different, it is written into the 320x200 memory.</p>
+<p class="prose">There are many in-game constants that are sized specifically for a 320x200 screen. For instance, a run&#x27;s length is a single byte, with a second byte only for runs of 256 pixels or more. The edge table has 200 rows, and the row offsets are a table of multiples of 320. Additionally, the addressing mode would require a 640x400 picture to occupy four 64 KiB DOS segments. This would complicate addressing. Instead, the higher-resolution renderer was placed in DOSBox, where it manipulates linear memory directly.</p>
 <figure id="fig-trench" class="wide">
 <picture>
   <source media="(max-width: 640px)" srcset="trench-tall.gif">
@@ -166,15 +153,9 @@ footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px;
 <figcaption>Over the Death Star, the same frames at both resolutions. The cockpit's own art is doubled in both; the scene is redrawn.</figcaption>
 </figure>
 
-<h2 id="layers"><span class="n">02</span>Four layers make a frame</h2>
-<ul class="facts">
-  <li><b>1.</b> The game's own 320x200: the cockpit, the instruments, the text. The window where the scene goes is left at the background colour, because the scene is no longer drawn there.</li>
-  <li><b>2.</b> The game's own mask of that window, read every frame from its run tables.</li>
-  <li><b>3.</b> The scene at twice the window, 640x378, drawn by the game's renderer (sections 03 and 04).</li>
-  <li><b>4.</b> The frame: the cockpit doubled, the scene showing through the window.</li>
-  <li>The scene layer is black behind the dashboard: the renderer only fills the runs the mask leaves open, so nothing hidden is ever drawn.</li>
-  <li>The cockpit's edge is smoothed. A 320 edge is a staircase of runs; each run gives its last quarter to the next step, so the struts end in one-pixel steps at the fine grid. (Scale2x's corner rule was tried first; it just moves the staircase.)</li>
-</ul>
+<h2 id="layers"><span class="n">02</span>The rendering steps</h2>
+<p class="prose">The game renders the cockpit, instruments, and text at 320x200. The emulator reads the mask showing which pixels are outside the cockpit area and must be drawn using the DOSBox space renderer. The scene is rendered by DOSBox itself at 640x378.</p>
+<p class="prose">The cockpit is doubled, and its edges are smoothed to avoid 320x200 stairstepping when the cockpit is finally drawn over the high-resolution scene. The cockpit struts needed to have single-pixel steps at 640x400.</p>
 <div class="two steps">
 <figure><img class="px" src="layers-1.png" width="640" height="400" alt="Layer 1: X-Wing's cockpit as the game draws it, the window in the middle left at a flat background colour" loading="lazy"><figcaption>1 · The game's own picture: cockpit drawn, the scene's window left empty.</figcaption></figure>
 <figure><img class="px" src="layers-2.png" width="640" height="400" alt="Layer 2: the window mask, white where the scene shows, black where the cockpit is" loading="lazy"><figcaption>2 · The game's mask of the window.</figcaption></figure>
@@ -183,68 +164,24 @@ footer { margin-top: 70px; border-top: 1px solid var(--line); padding-top: 16px;
 </div>
 
 <h2 id="quarters"><span class="n">03</span>One pass, four quarters</h2>
-<ul class="facts">
-  <li>The renderer's upper half (camera, objects, projection) runs once per frame, with the scale and centre doubled and the window set to 640x378.</li>
-  <li>Its lower half can't hold anything wider than 320: an x is 9 bits packed with the light, a row is a byte. And there's no list of polygons to take over, because faces are traced straight into per-row lists.</li>
-  <li>So every call into the lower half is written down with its arguments and returned from at once.</li>
-  <li>Then, for each quarter of the picture, those calls are replayed by hand-written tracers and a hand-written scanline pass, on a copy of the game's memory as that quarter's own pass would have had it.</li>
-  <li>The first fast version was a 3 MB machine translation of the game's code. It was thrown away for hand-written routines, one per job.</li>
-</ul>
+<p class="prose">The game&#x27;s normal mathematics, including the camera, objects, and projections, had high enough precision that the scale and center could simply be doubled and the window bounds set to 640x378.</p>
+<p class="prose">However, once these parts of the renderer called into lower-level, highly tuned sections, the remainder of the original game code had too many optimizations to be easily translated to high resolution. For instance, 9 bits were used to store positions from 0 to 320 on the screen, and faces were rasterized directly into the per-row lists. Instead of altering the original code, we stored the function arguments to the edge lists in call lists in the DOSBox process. Then, in native DOSBox code, these were replayed all at once with a newly written row tracer, targeting the larger framebuffer in DOSBox memory.</p>
 <figure id="fig-quarters">
 <img class="px" src="quarters.png" width="640" height="400" alt="The scene layer, 640 by 378 pixels of the Death Star surface, divided into four numbered 320 by 189 quarters" loading="lazy">
 <figcaption>The scene at 640x378, cut into the four 320x189 quarters the replay draws, each the size of the game's own window.</figcaption>
 </figure>
 
 <h2 id="proof"><span class="n">04</span>Proving it pixel for pixel</h2>
-<ul class="facts">
-  <li>A check mode draws every frame twice. First the slow way: the game's own code renders each quarter, four times the work. Then the fast way. It compares the pictures and the game's memory.</li>
-  <li>For X-Wing: 1,863 frames (sprites drawn the game's way for the check), and not one pixel or byte of game state differed.</li>
-  <li>The hand-written tracers are checked call by call against the game's, on a copy of memory: the face tracer agreed in 26,446 of 26,446 calls, the line tracer in 68,246 of 68,246.</li>
-  <li>Two of the original renderer's own bugs change pixels, so the replacements copy them: an edge stepper missing its segment prefix, and a component number read 80h bytes too far.</li>
-</ul>
+<p class="prose">To ensure that the scene was rendered exactly, the original renderer was run in a special “checker mode.” The game needed to be convinced to render the scene four times, each slightly shifted from the others. The original game had no trouble drawing a larger window if the viewport was shifted so that only a quarter of it was drawn at a time. In this manner, we could establish a source of truth for what a higher-resolution X-Wing would look like.</p>
+<p class="prose">This was accomplished by small changes to the transformation matrix and by jumping the program counter to the render function four times per frame, saving the framebuffer between passes. Then the single-pass mode was run once. The result from each quarter was compared with the completed framebuffer, and, after all the bugs were fixed, there were no differences.</p>
 
-<h2 id="twice"><span class="n">05</span>One source, built twice</h2>
-<ul class="facts">
-  <li>We did the TIE demo first. X-Wing's flight engine (dated October 1993, two months older than the demo's) turned out to hold the same renderer at other addresses.</li>
-  <li>An aligner lined the two programs up instruction by instruction: 16,025 instructions paired and 478 variables matched.</li>
-  <li>So there's one set of sources, compiled once for each game. Every address is written <code>XA(tie, xwing)</code>.</li>
-  <li>Listing the aligned instructions whose constants differ turned up X-Wing's own ways: 16 marking layers instead of 8, sprite boxes grown by 4 pixels instead of 2, at most 6Fh flat objects instead of 77h, and shaded faces that stay shaded when the near plane cuts them.</li>
-</ul>
-<pre class="data"><span class="c">// one name, two games (wcnet_tie640.cpp, compiled for the TIE demo and again for X-Wing)</span>
-kSceneTop  = XA(0x0B1A, 0x0AD8),   <span class="c">// the scene section's start</span>
-kBackColour = XA(0x48BC, 0x541A),  <span class="c">// the window's background colour</span>
-kWide = XA(0x48C5, 0x5423),        <span class="c">// the window, 320 x 189</span></pre>
+<h2 id="twice"><span class="n">05</span>The TIE Fighter demo and X-Wing</h2>
+<p class="prose">The TIE Fighter demo had an almost identical renderer, just at different addresses in the binary. That meant that all the techniques applied to both the TIE demo and the X-Wing Collector&#x27;s CD. There were a few subtle differences in constraints between the demo and the X-Wing CD. For instance, X-Wing had 16 marking layers instead of 8, sprite boxes were grown by 4 pixels instead of 2, there were at most 6Fh flat objects instead of 77h, and shaded faces stayed shaded when the near plane cut them.</p>
 
-<h2 id="cut"><span class="n">06</span>The cut line</h2>
-<ul class="facts">
-  <li>X-Wing's first 640 frames had a seam where the quarters meet.</li>
-  <li>The tracers matched the game's instruction for instruction. The difference was in a helper they call: the TIE demo's division rounds, and X-Wing's truncates.</li>
-  <li>So an edge coming in from just beside a quarter came in one row off.</li>
-  <li>It was found by a face whose two edge lists differed by one record at x = the window's width.</li>
-  <li>The lesson: when aligned code is "identical" but results differ, compare the far calls it makes.</li>
-</ul>
-<pre class="data"><span class="c">; the TIE demo's division (1CCA:F59D): the quotient rounded</span>
-div  bx          <span class="c">; ax = quotient, dx = remainder</span>
-xchg cx, dx      <span class="c">; cx = remainder</span>
-shr  bx, 1       <span class="c">; half the divisor</span>
-sub  bx, cx      <span class="c">; borrows when the remainder is more than half...</span>
-<span class="h">adc  ax, 0       ; ...and rounds up</span>
-retf
-
-<span class="c">; X-Wing's (23CF:F875): truncated</span>
-or   ecx, ecx
-jz   skip
-<span class="h">div  ecx         ; the remainder is dropped</span>
-skip: shld edx, eax, 16
-retf</pre>
-
-<h2 id="details"><span class="n">07</span>Stars, the sight and sprites</h2>
-<ul class="facts">
-  <li>Stars: the game's star routine is skipped, and its 256 stars are plotted natively as one fine pixel each, a little brighter so they still read.</li>
-  <li>The gunsight: the game draws it with one-pixel strokes, which came out two fine pixels wide. The mask's patches that aren't cockpit are redrawn at the fine grid, one fine pixel per stroke.</li>
-  <li>Sprites (explosions, distant craft) are the game's own 320 art, each pixel drawn as four. The art was made for that scale, and it's far cheaper.</li>
-  <li>Pop-in: the distance at which a craft is too small to draw is pushed out, so a finer screen shows things sooner.</li>
-</ul>
+<h2 id="details"><span class="n">06</span>Stars, crosshairs, and sprites</h2>
+<p class="prose">The game&#x27;s star routine is skipped entirely. Instead, the same 256 stars are drawn natively in DOSBox, one pixel each. They were found to be a bit dim, covering only a quarter of the area they had before, so they had to be brightened slightly.</p>
+<p class="prose">The original crosshairs were drawn with one-pixel strokes on the 320x200 buffer. However, this resulted in very thick crosshairs on the finer grid, and they obscured the objects being looked at. The mask itself was used to remove the excess and make the crosshairs look finer without changing the drawing routines.</p>
+<p class="prose">We noticed that rendering sprites at high resolution slowed the game down, so we simply allowed the game to draw its 320-resolution art for sprites such as explosions. The game also declined to draw far objects when they were smaller than a pixel, so we had to make those objects visible sooner at the higher resolution.</p>
 <figure id="fig-stars"><picture><source media="(max-width: 640px)" srcset="zoom-stars-tall.png"><img class="px" src="zoom-stars.png" width="806" height="218" alt="Stars at 2x: on the left the original's dim 2x2 blocks, on the right single bright fine pixels" loading="lazy"></picture><figcaption>Stars (2x): the original's 2x2 blocks, then one fine pixel each, brighter.</figcaption></figure>
 <figure id="fig-sight"><picture><source media="(max-width: 640px)" srcset="zoom-sight-tall.png"><img class="px" src="zoom-sight.png" width="806" height="318" alt="The B-wing's gunsight at 4x: on the left with doubled strokes, on the right strokes one fine pixel wide" loading="lazy"></picture><figcaption>The gunsight (4x): doubled strokes, then one fine pixel wide.</figcaption></figure>
 <figure id="fig-edge"><picture><source media="(max-width: 640px)" srcset="zoom-edge-tall.png"><img class="px" src="zoom-edge.png" width="806" height="318" alt="A Death Star horizon and a cockpit strut at 4x: the scene's edges in 2-pixel steps on the left and 1-pixel steps on the right; the strut's art is the same doubled art on both" loading="lazy"></picture><figcaption>Edges (4x): the scene's staircase halves. The cockpit strut at the bottom is still the 320 art, doubled.</figcaption></figure>
@@ -253,13 +190,10 @@ retf</pre>
 <figcaption>The same frame, flipping between 320x200 and 640x400. In flight the <code>`</code> key does the same.</figcaption>
 </figure>
 
-<h2 id="speed"><span class="n">08</span>Faster than the original</h2>
-<ul class="facts">
-  <li>The number that matters is the slowest second: the fewest frames shown in any wall-clock second of combat, measured in the browser.</li>
-  <li>In the game's own picture, the polygon work runs in the emulated CPU. In the 640 picture, the hand-written lower half runs as native code beside it.</li>
-  <li>Sprites are drawn by the game's own scaler, run to completion inside the hook, outside the emulated clock.</li>
-  <li>Drawing the four quarters with the game's own code instead would be 32 frames a second where the one pass makes 62.</li>
-</ul>
+<h2 id="speed"><span class="n">07</span>Faster at the higher resolution</h2>
+<p class="prose">While we were building the system, it was good to get the average speed to a point where it was playable. However, we also needed to target the minimum frame rate over a span of seconds. The measurement was the fewest frames shown in any wall-clock second of combat in the browser.</p>
+<p class="prose">The polygon work runs as native DOSBox code, compiled directly to WebAssembly for the browser. After the optimizations, the polygon renderer was actually faster at the higher resolution.</p>
+<p class="prose">To improve sprite performance for explosions and other distant objects, such as nebulae, we simply execute the game&#x27;s own scaler code, but run it untethered from the system clock so that it completes as fast as possible. If, instead of rewriting the polygon rasterizer, we had simply rendered the scene four times, the frame rate would have averaged only 32 frames per second, compared with 62 for the single-pass renderer.</p>
 <div class="tiles">
   <div class="tile"><div class="k">640x400</div><div class="v">43<small>fps</small></div><div class="s">slowest second · 62 mean</div></div>
   <div class="tile"><div class="k">The game's own 320x200</div><div class="v">16<small>fps</small></div><div class="s">slowest second · 43 mean</div></div>
@@ -275,14 +209,13 @@ retf</pre>
 </table>
 </div>
 
-<h2 id="end"><span class="n">09</span>Conclusion</h2>
-<ul class="facts">
-  <li>Two days from the X-Wing CD folder to co-op plus 640x400 on by default, because the TIE demo's work carried over almost whole.</li>
-  <li>Hand-written replacements, checked call by call against the original, beat a machine translation on size, speed and readability.</li>
-  <li>Still open: sprites and the cockpit art are 320 art at twice the size, and the proving ground hasn't been flown at 640.</li>
-</ul>
+<h2 id="end"><span class="n">08</span>The higher-resolution version</h2>
+<p class="prose">Since the TIE demo work happened first, and the X-Wing CD&#x27;s graphics system is almost identical aside from shifted addresses and a few constants, it took only two days to carry the higher-resolution rendering over from the TIE Fighter demo and make the Collector&#x27;s CD work from end to end.</p>
+<p class="prose">One approach was to have an AI decompile the entire original DOS renderer and translate it from assembly directly to WebAssembly. This produced a 3 MB block of extremely difficult-to-understand translated assembly. The performance was good, but the result was completely unmanageable and undebuggable, so it wasn&#x27;t worth shipping.</p>
+<p class="prose">The fact that the hand-written, semantically meaningful pieces gave similar results was an encouraging outcome: we could retain both performance and understandability.</p>
+<p class="prose"><a href="https://fireflyk64.github.io/dosbox/?game=xwing">Download the GOG version of the X-Wing Collector&#x27;s CD and give it a try today at a higher resolution than was possible before.</a></p>
 </main>
-<footer>Addresses are paragraphs of the programs' images (X-Wing's BFLIGHT.OVL "Final V1.2 10/06/93", the TIE demo's TIEMISS.EXE "V1.0 12/04/93"). The pictures are frames from native runs, saved by the game's own frame number.</footer>
+<footer>Program images: X-Wing’s <code>BFLIGHT.OVL</code>, “Final V1.2 10/06/93”; the TIE demo’s <code>TIEMISS.EXE</code>, “V1.0 12/04/93”. Pictures were saved from native runs using the game’s own frame numbers.</footer>
 </div>
 </body>
 </html>
