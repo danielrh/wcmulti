@@ -36,6 +36,10 @@ bb94d5c4 HEAD` lists them.
   own `IPXNET` command in `src/hardware/ipx.cpp`, so it is GPL-2.0 like DOSBox.
 - `web/demos/1rap12.zip`, `web/demos/3dtv12.zip`: the Raptor and Terminal
   Velocity shareware releases, byte for byte, their publishers' to give away.
+- `src/libs/mpeg2/` (libmpeg2 0.5.1) and `src/libs/a52/` (liba52 0.7.4): the
+  MPEG-2 video and AC-3 audio decoders the Win32 layer plays Wing Commander IV's
+  DVD movies with, by Michel Lespinasse and Aaron Holtzman, GPL-2.0-or-later
+  (their own `COPYING`), copied unchanged but for a `config.h` and a `Makefile.am`.
 - `web/so3/so3.enc`, `web/so3/so3.json`: the SO3 campaign package, built
   from the original game's data and the Hellcat art by Mario Brito (HCl).
 - The games themselves are never in this repository; the page asks for your
