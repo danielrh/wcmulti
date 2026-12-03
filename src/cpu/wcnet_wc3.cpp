@@ -70,6 +70,11 @@ enum : Bit32u {
     // directory, the ship's record (its name at +0), ".IFF")); none for a name the game does not know (it quits to DOS)
     kAtProfilePath = 0x4F200,
     kFnMakeObject = 0x31210,    // make(name record): an object of the class its first 8 bytes name (a missile: a hardpoint)
+    // a missile in flight: its update (its class's), its type's "hits?" (the slot of a ship's collide: 1 unless the
+    // other is dead; the world's contact of the two then uses the missile up), its destructor (taken out of the world);
+    // its life left at +0x7C (counted down by the frame's time: at 0 its type's +0x10 blows it up)
+    kFnMissileUpdate = 0x409DC, kFnMissileHits = 0x40754, kFnMissileDtor = 0x413B4,
+    kMslLife = 0x7C,
     kHpKind = 0x09,             // a hardpoint's missiles' kind (a byte: the missile's +0xA4; 0x12 the mines' and dumb-fire's)
     kMslOwner = 0x74, kMslWeapons = 0x80, kMslSide = 0x70, kMslKind = 0xA4,     // (as launch sets the next missile's)
     kHpWeapons = 0x24, kObjSide = 0x70,
@@ -343,7 +348,46 @@ std::deque<RemoteShot> g_remoteShots;
 unsigned g_shotsSent = 0, g_shotsMade = 0;
 
 // The other machines' missiles to launch here, the same way (its ship's hardpoint of those missiles), at its target.
-struct RemoteMissile { std::string shooter; std::string type; int kind; int hardpoint; std::string target; bool pose; Wc3Ship s; double when; };
+struct RemoteMissile { std::string shooter; std::string type; int kind; int hardpoint; std::string target; bool pose; Wc3Ship s; double when;
+                       int seat; Bit32u serial; int authority; };
+
+// Every missile in flight that the room shares, here: its id (the launching machine's seat and its serial there) and
+// its authority (the seat whose game decides it: the pilot whose ship it was aimed at, else the host).  The authority's
+// own copy flies, hits and ends as the game has it and is reported (where it is; when it is gone); everybody else's
+// copy is put where those reports have it, never hits anything and never runs out by itself, and is ended when the
+// authority's is gone.  (Two machines' homing would otherwise disagree: a hit on one screen, a miss on the other.)
+struct Msl {
+    Bit32u rec;
+    int seat;
+    Bit32u serial;
+    int authority;
+    bool reported, gone;
+    Wc3Ship s, prev;
+    double at, prevAt, born;
+};
+std::vector<Msl> g_msls;                // (at most 64)
+Bit32u g_mslSerial = 0;                 // our launches' serials
+Msl *msl_of(Bit32u rec) {
+    for (size_t i = 0; i < g_msls.size(); i++) if (g_msls[i].rec == rec) return &g_msls[i];
+    return NULL;
+}
+Msl *msl_by_id(int seat, Bit32u serial) {
+    for (size_t i = 0; i < g_msls.size(); i++) if (g_msls[i].seat == seat && g_msls[i].serial == serial) return &g_msls[i];
+    return NULL;
+}
+void msl_register(Bit32u rec, int seat, Bit32u serial, int authority) {
+    if (!rec || msl_by_id(seat, serial)) return;
+    if (g_msls.size() >= 64) g_msls.erase(g_msls.begin());     // (a list has a cap)
+    Msl m;
+    m.rec = rec;
+    m.seat = seat;
+    m.serial = serial;
+    m.authority = authority;
+    m.reported = m.gone = false;
+    m.at = m.prevAt = -1e9;
+    m.born = PIC_FullIndex();
+    g_msls.push_back(m);
+}
 std::deque<RemoteMissile> g_remoteMissiles;
 unsigned g_missilesSent = 0, g_missilesMade = 0;
 // (research, WC3_MSLTRACE=1: the missiles made here followed for 12 s, each second: where, its target, how far)
@@ -393,6 +437,7 @@ void object_update(Bit32u rec) {
         g_hostDead.clear();
         g_remoteShots.clear();
         g_remoteMissiles.clear();
+        g_msls.clear();
         g_flightFrames = 0;
         g_wingman = 0;
         g_launched = false;
@@ -560,7 +605,7 @@ Bit32u target_object(const std::string &name) {
 // the wingman's, its loadout not the pilot's): its name and kind written, the next missile made of them (the game's own
 // make, then what launch sets on the next missile), the target set, the launch, the displaced missile destroyed (its
 // destructor).  Each step a call at the ship's after-move; the steps after the make take the object it made (before).
-struct MissileSwap { Bit32u hp, ship, old, made, target; char name[8], was[8]; Bit8u kind, wasKind; bool ok; };
+struct MissileSwap { Bit32u hp, ship, old, made, target; char name[8], was[8]; Bit8u kind, wasKind; bool ok; int seat; Bit32u serial; int authority; };
 MissileSwap g_swaps[8];
 int g_swapNext = 0;
 bool swap_begin(int tag) {
@@ -585,6 +630,7 @@ void swap_made(int tag, Bit32u eax) {
     wc3_w32(eax + kMslSide, wc3_r32(w.ship + kObjSide));
     wc3_w32(eax + kMslKind, w.kind);
     trace_missile(eax);
+    msl_register(eax, w.seat, w.serial, w.authority);
 }
 bool swap_owner(int tag) {
     MissileSwap &w = g_swaps[tag];
@@ -644,6 +690,7 @@ void make_remote_missiles(Bit32u ship, const std::string &shooter) {
             g_swapNext = (g_swapNext + 1) % 8;
             MissileSwap &w = g_swaps[tag];
             w.hp = hp; w.ship = ship; w.old = waiting; w.made = 0; w.target = target; w.kind = (Bit8u)m.kind; w.ok = false;
+            w.seat = m.seat; w.serial = m.serial; w.authority = m.authority;
             memset(w.name, 0, sizeof(w.name));
             memcpy(w.name, m.type.data(), m.type.size());
             wclog(1, "wc3: hardpoint %d here given %s missiles (it had %s)", m.hardpoint, m.type.c_str(), object_name(hp).c_str());
@@ -665,6 +712,7 @@ void make_remote_missiles(Bit32u ship, const std::string &shooter) {
             }
             const Bit32u args[1] = { hp };
             trace_missile(waiting);
+            msl_register(waiting, m.seat, m.serial, m.authority);
             wc3_queue_call_at(kAtAfterMove, kFnMissileLaunch, 1, args, NULL, NULL, 0);
         }
         g_missilesMade++;
@@ -713,6 +761,54 @@ void apply_pilot(int seat, Bit32u rec) {
     }
     write_ship(rec, s);
 }
+
+// A missile about to be launched from hardpoint `hp` (the game's launch, or the test aid's: its call's before, a hook
+// at the entry of a function our calls enter is not run): ours and the host's AI's told and shared; the other pilots'
+// ships' own and, on a guest, an AI ship's own never launch (false: skip the launch).
+bool missile_launching(Bit32u hp) {
+        // a missile launched: ours and the host's AI's told (its hardpoint, its target); the other pilot's ship's own and,
+        // on a guest, an AI ship's own never launch (ours made for theirs do: g_saved)
+        if (!hp || !wc3_session_active()) return true;
+        const Bit32u ship = wc3_r32(hp + kHpShip), missile = wc3_r32(hp + kHpMissile);
+        if (!missile) return true;
+        Bit32u hps[16];
+        const int n = ship_hardpoints(ship, hps, 16);
+        int index = -1;
+        for (int i = 0; i < n; i++) if (hps[i] == hp) index = i;
+        const Bit32u targetRec = wc3_r32(missile + kMslTarget);
+        const std::string target = target_name(targetRec);
+        const int self = wc3_session_self() < 0 ? 0 : wc3_session_self();
+        const int owner = targetRec && targetRec == wc3_r32(kPlayerShip) ? self : pilot_of(targetRec) >= 0 ? pilot_of(targetRec) : 0;
+        if (ship == wc3_r32(kPlayerShip)) {
+            Wc3Ship pose;
+            read_ship(ship, &pose);
+            const Bit32u serial = ++g_mslSerial;
+            msl_register(missile, self, serial, owner);
+            wc3_session_missile("", 0, object_name(hp), wc3_r8(hp + kHpKind), index, target, &pose, serial, owner);
+            trace_missile(missile);
+            g_missilesSent++;
+            wclog(1, "wc3: our %s missile at %s: told", object_name(hp).c_str(), target.empty() ? "nothing" : target.c_str());
+        } else if (pilot_of(ship) >= 0) {
+            if (pilot_fresh(pilot_of(ship)) || g_pilots[pilot_of(ship)].made) return false;
+        } else if (ai_ship(ship)) {
+            if (wc3_session_host()) {
+                const SpaceObj &o = g_objects[ship];
+                const Bit32u serial = ++g_mslSerial;
+                msl_register(missile, self, serial, owner);
+                wc3_session_missile(o.name, o.ordinal, object_name(hp), wc3_r8(hp + kHpKind), index, target, NULL, serial, owner);
+                trace_missile(missile);
+                g_missilesSent++;
+                wclog(1, "wc3: %s's %s missile at %s: told", id_of(o).c_str(), object_name(hp).c_str(), target.empty() ? "nothing" : target.c_str());
+            } else {
+                return false;
+            }
+        }
+        return true;
+}
+
+// (the launch aid's: its launch told and shared as the game's own are)
+Bit32u g_aidHp = 0;
+bool aid_launch_begin(int) { return missile_launching(g_aidHp); }
 
 // A ship made for a pilot (the maker's call came back with it, or none).
 void made_pilot(int seat, Bit32u eax) {
@@ -946,6 +1042,9 @@ void wc3_tick() {
     wc_net_watch32[kFnMissileLaunch & 0xFFFF] = true;
     wc_net_watch32[kFnJoyRead & 0xFFFF] = true;
     wc_net_watch32[kAtProfilePath & 0xFFFF] = true;
+    wc_net_watch32[kFnMissileUpdate & 0xFFFF] = true;
+    wc_net_watch32[kFnMissileHits & 0xFFFF] = true;
+    wc_net_watch32[kFnMissileDtor & 0xFFFF] = true;
     wc_net_watch32[kFnCollide & 0xFFFF] = true;
     wc_net_watch32[kFnAutopilot & 0xFFFF] = true;
     g_room = -1;
@@ -1057,7 +1156,8 @@ Bit32u wc3_joy_reading(float v) {
     return (Bit32u)(v > 0 ? kWc3JoyCentre + 1 + d : kWc3JoyCentre - 1 - d);
 }
 void wc3_missile_counts(unsigned *sent, unsigned *made) { *sent = g_missilesSent; *made = g_missilesMade; }
-void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose) {
+void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose,
+                        int seat, Bit32u serial, int authority) {
     if (g_remoteMissiles.size() >= 32) g_remoteMissiles.pop_front();     // (a list has a cap)
     RemoteMissile m;
     m.shooter = shooter;
@@ -1068,7 +1168,52 @@ void wc3_remote_missile(const std::string &shooter, const std::string &type, int
     m.pose = pose != NULL;
     if (pose) m.s = *pose;
     m.when = PIC_FullIndex();
+    m.seat = seat;
+    m.serial = serial;
+    m.authority = authority;
     g_remoteMissiles.push_back(m);
+}
+
+int wc3_missile_states(std::vector<Wc3MissileState> &out, int cap) {
+    const int self = wc3_session_self() < 0 ? 0 : wc3_session_self();
+    for (size_t i = 0; i < g_msls.size() && (int)out.size() < cap; i++) {
+        const Msl &m = g_msls[i];
+        if (m.authority != self || m.gone) continue;
+        Wc3MissileState st;
+        st.seat = m.seat;
+        st.serial = m.serial;
+        for (int k = 0; k < 3; k++) st.pos[k] = (Bit32s)wc3_r32(m.rec + kObjPos + 4 * (Bit32u)k);
+        for (int k = 0; k < 9; k++) st.mat[k] = (Bit32s)wc3_r32(m.rec + kObjMat + 4 * (Bit32u)k);
+        out.push_back(st);
+    }
+    return (int)out.size();
+}
+
+void wc3_missile_state(const Wc3MissileState &st) {
+    Msl *m = msl_by_id(st.seat, st.serial);
+    if (!m || m->authority == wc3_session_self() || m->gone) return;
+    m->prev = m->s;
+    m->prevAt = m->at;
+    for (int k = 0; k < 3; k++) m->s.pos[k] = st.pos[k];
+    for (int k = 0; k < 9; k++) m->s.mat[k] = st.mat[k];
+    m->at = PIC_FullIndex();
+    if (!m->reported) m->prevAt = -1e9;
+    m->reported = true;
+}
+
+void wc3_missile_gone(int seat, Bit32u serial) {
+    // (its launch here not made yet: never made)
+    for (std::deque<RemoteMissile>::iterator it = g_remoteMissiles.begin(); it != g_remoteMissiles.end(); ++it) {
+        if (it->seat == seat && it->serial == serial) {
+            g_remoteMissiles.erase(it);
+            return;
+        }
+    }
+    Msl *m = msl_by_id(seat, serial);
+    if (!m || m->gone) return;
+    m->gone = true;
+    wc3_w32(m->rec + kMslLife, 0);      // (its life out: the game ends it at its next update, its blast where it is)
+    wclog(1, "wc3: missile %d/%u ended here (its authority's is gone)", seat + 1, (unsigned)serial);
 }
 
 void wc3_set_pilot(int seat, const Wc3Ship &in, const std::string &type) {
@@ -1210,6 +1355,13 @@ void wc3_check_hooks(Bit32u eip) {
     if (eip == kFnCollide) {
         // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's the host's)
         const Bit32u ship = wc3_r32(reg_esp + 8);
+        {
+            const Msl *m = msl_of(wc3_r32(reg_esp + 12));     // (a missile's copy not ours to decide hits nothing)
+            if (m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self())) {
+                skip_function(0);
+                return;
+            }
+        }
         if (!g_traced.empty()) {
             const Bit32u other = wc3_r32(reg_esp + 12), first = wc3_r32(reg_esp + 4);
             for (size_t i = 0; i < g_traced.size(); i++) {
@@ -1306,36 +1458,60 @@ void wc3_check_hooks(Bit32u eip) {
         skip_function(0);
         return;
     }
-    if (eip == kFnMissileLaunch) {
-        // a missile launched: ours and the host's AI's told (its hardpoint, its target); the other pilot's ship's own and,
-        // on a guest, an AI ship's own never launch (ours made for theirs do: g_saved)
-        const Bit32u hp = wc3_r32(reg_esp + 4);
-        if (g_saved.active || !hp || !wc3_session_active()) return;
-        const Bit32u ship = wc3_r32(hp + kHpShip), missile = wc3_r32(hp + kHpMissile);
-        if (!missile) return;
-        Bit32u hps[16];
-        const int n = ship_hardpoints(ship, hps, 16);
-        int index = -1;
-        for (int i = 0; i < n; i++) if (hps[i] == hp) index = i;
-        const std::string target = target_name(wc3_r32(missile + kMslTarget));
-        if (ship == wc3_r32(kPlayerShip)) {
-            Wc3Ship pose;
-            read_ship(ship, &pose);
-            wc3_session_missile("", 0, object_name(hp), wc3_r8(hp + kHpKind), index, target, &pose);
-            trace_missile(missile);
-            g_missilesSent++;
-            wclog(1, "wc3: our %s missile at %s: told", object_name(hp).c_str(), target.empty() ? "nothing" : target.c_str());
-        } else if (pilot_of(ship) >= 0) {
-            if (pilot_fresh(pilot_of(ship)) || g_pilots[pilot_of(ship)].made) skip_function(0);
-        } else if (ai_ship(ship)) {
-            if (wc3_session_host()) {
-                const SpaceObj &o = g_objects[ship];
-                wc3_session_missile(o.name, o.ordinal, object_name(hp), wc3_r8(hp + kHpKind), index, target, NULL);
-                g_missilesSent++;
-            } else {
-                skip_function(0);
-            }
+    if (eip == kFnMissileUpdate) {
+        // a shared missile not ours to decide: put where its authority's reports have it, kept in the air until the
+        // authority's is gone (none reported for 3 s: ended here too)
+        Msl *m = msl_of(wc3_r32(reg_esp + 4));
+        if (!m || m->authority == (wc3_session_self() < 0 ? 0 : wc3_session_self()) || m->gone) return;
+        const double now = PIC_FullIndex();
+        if (now - (m->reported ? m->at : m->born) > 3000) {
+            m->gone = true;
+            wc3_w32(m->rec + kMslLife, 0);
+            wclog(1, "wc3: missile %d/%u: no word from pilot %d for 3 s: ended here", m->seat + 1, (unsigned)m->serial, m->authority + 1);
+            return;
         }
+        wc3_w32(m->rec + kMslLife, 60000);
+        if (!m->reported) return;
+        Wc3Ship s = m->s;
+        const double dt = std::min(300.0, now - m->at), span = m->at - m->prevAt;
+        if (span > 1 && span < 600) {
+            for (int k = 0; k < 3; k++) s.pos[k] += (Bit32s)((double)(m->s.pos[k] - m->prev.pos[k]) * dt / span);
+        }
+        for (int k = 0; k < 3; k++) wc3_w32(m->rec + kObjPos + 4 * (Bit32u)k, (Bit32u)s.pos[k]);
+        for (int k = 0; k < 9; k++) wc3_w32(m->rec + kObjMat + 4 * (Bit32u)k, (Bit32u)s.mat[k]);
+        return;
+    }
+    if (eip == kFnMissileHits) {
+        // (a missile's contact: a copy not ours to decide hits nothing)
+        const Msl *m = msl_of(wc3_r32(reg_esp + 8));
+        for (size_t i = 0; i < g_traced.size(); i++) {
+            if (g_traced[i].rec != wc3_r32(reg_esp + 8)) continue;
+            const Bit32u other = wc3_r32(reg_esp + 12);
+            wclog(1, "wc3 missile %06x: meets %06x %s%s", (unsigned)g_traced[i].rec, (unsigned)other, object_name(other).c_str(),
+                  m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self()) ? " (a copy: passes)" : "");
+        }
+        if (m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self())) skip_function(0);
+        return;
+    }
+    if (eip == kFnMissileDtor) {
+        // a missile taken out of the world: ours to decide told gone
+        const Bit32u rec = wc3_r32(reg_esp + 4);
+        for (size_t i = 0; i < g_msls.size(); i++) {
+            if (g_msls[i].rec != rec) continue;
+            const Msl m = g_msls[i];
+            g_msls.erase(g_msls.begin() + (long)i);
+            if (m.authority == (wc3_session_self() < 0 ? 0 : wc3_session_self()) && wc3_session_active()) {
+                wc3_session_missile_gone(m.seat, m.serial);
+                wclog(1, "wc3: missile %d/%u gone: told", m.seat + 1, (unsigned)m.serial);
+            }
+            break;
+        }
+        return;
+    }
+    if (eip == kFnMissileLaunch) {
+        // a missile launched (the game's own; ours made for others' are not seen here: g_saved)
+        if (g_saved.active) return;
+        if (!missile_launching(wc3_r32(reg_esp + 4))) skip_function(0);
         return;
     }
     if (eip == kFnGunFire) {
@@ -1510,42 +1686,42 @@ bool wc3_script_item(const std::string &item, double t) {
         return true;
     }
     if (item.compare(0, 10, "!w3launch=") == 0) {
-        // !w3launch=<name#ordinal>: our next missile launched at that ship (a test aid: no lock to wait for), told to
-        // the others as a launch of ours is
-        const std::string id = item.substr(10);
-        const Bit32u me = wc3_r32(kPlayerShip), target = target_object(id);
+        // !w3launch=<target id>[:<shooter id>]: the next missile of our ship (or of that ship: an AI's, the host's)
+        // launched at the target (a test aid: no lock to wait for); the launch goes through the game's own launch, so
+        // it is told and shared as any launch is
+        std::string id = item.substr(10), shooter;
+        const size_t colon = id.find(':');
+        if (colon != std::string::npos) { shooter = id.substr(colon + 1); id = id.substr(0, colon); }
+        const Bit32u me = shooter.empty() ? wc3_r32(kPlayerShip) : target_object(shooter), target = target_object(id);
         Bit32u hps[16];
         const int n = me ? ship_hardpoints(me, hps, 16) : 0;
         Bit32u hp = 0;
-        int index = -1;
-        for (int i = 0; i < n && !hp; i++) if (wc3_r32(hps[i] + kHpMissile)) { hp = hps[i]; index = i; }
+        for (int i = 0; i < n && !hp; i++) if (wc3_r32(hps[i] + kHpMissile)) hp = hps[i];
         if (hp && wc3_flying()) {
             const Bit32u missile = wc3_r32(hp + kHpMissile);
             if (target) {
                 const Bit32u ref[2] = { missile + kMslTarget, target };
                 wc3_queue_call_at(kAtAfterMove, kFnRefSet, 2, ref, NULL, NULL, 0);
             }
-            Wc3Ship pose;
-            read_ship(me, &pose);
-            if (wc3_session_active()) wc3_session_missile("", 0, object_name(hp), wc3_r8(hp + kHpKind), index, target_name(target), &pose);
-            g_missilesSent++;
-            trace_missile(missile);
             const Bit32u args[1] = { hp };
-            wc3_queue_call_at(kAtAfterMove, kFnMissileLaunch, 1, args, NULL, NULL, 0);
+            g_aidHp = hp;
+            wc3_queue_call_at(kAtAfterMove, kFnMissileLaunch, 1, args, aid_launch_begin, NULL, 0);
         }
         wclog(1, "key script %.1fs: wc3 launch %s at %s (%s)", t, hp ? object_name(hp).c_str() : "nothing", id.c_str(),
               target ? "there" : "none");
         return true;
     }
     if (item.compare(0, 8, "!w3kill=") == 0 || item.compare(0, 8, "!w3face=") == 0) {
-        // !w3kill=<name#ordinal> blows that ship up (the game's way); !w3face=<name#ordinal> turns our ship towards it
-        // (test aids: a kill, a shot that hits)
-        const std::string id = item.substr(8);
-        Bit32u rec = 0;
-        for (std::map<Bit32u, SpaceObj>::iterator it = g_objects.begin(); it != g_objects.end(); ++it) {
-            if (id_of(it->second) == id && wc3_r8(it->first + kObjDying) == 0) rec = it->first;
-        }
-        const Bit32u me = wc3_r32(kPlayerShip);
+        // !w3kill=<name#ordinal> blows that ship up (the game's way); !w3face=<name#ordinal> turns our ship towards it,
+        // !w3face=-<name#ordinal> away from it; !w3face=<id>:<ship id> turns that ship instead (ids as missiles' targets:
+        // "@n" a pilot's ship) (test aids: a kill, a shot that hits, a heat seeker behind us, an enemy's aim)
+        std::string id = item.substr(8), subject;
+        const bool away = !id.empty() && id[0] == '-';
+        if (away) id = id.substr(1);
+        const size_t colon = id.find(':');
+        if (colon != std::string::npos && item[3] == 'f') { subject = id.substr(colon + 1); id = id.substr(0, colon); }
+        const Bit32u rec = target_object(id);
+        const Bit32u me = subject.empty() ? wc3_r32(kPlayerShip) : target_object(subject);
         if (rec && item[3] == 'k') {
             kill_ship(rec);
         } else if (rec && me) {
@@ -1553,7 +1729,7 @@ bool wc3_script_item(const std::string &item, double t) {
             read_ship(me, &a);
             read_ship(rec, &b);
             double f[3], len = 0;
-            for (int k = 0; k < 3; k++) { f[k] = (double)b.pos[k] - a.pos[k]; len += f[k] * f[k]; }
+            for (int k = 0; k < 3; k++) { f[k] = ((double)b.pos[k] - a.pos[k]) * (away ? -1 : 1); len += f[k] * f[k]; }
             len = sqrt(len);
             if (len > 1) {
                 for (int k = 0; k < 3; k++) f[k] /= len;

@@ -100,7 +100,14 @@ const Bit32s kWc3JoyCalibration[16] = { 40, 40, 200, 200, 360, 360, 16, 16, 10, 
 Bit32u wc3_joy_reading(float v);
 // another machine's missile: launched from that ship's hardpoint of it (`shooter` as for shots), at `target` ("" none,
 // "@<seat>" that pilot's ship, else a ship's id)
-void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose);
+// (`seat`/`serial` its id, `authority` the seat whose game decides it: docs/wc3.md 5.3.2)
+void wc3_remote_missile(const std::string &shooter, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose,
+                        int seat, Bit32u serial, int authority);
+// The shared missiles ours to decide, where they are now (at most cap); another's report of one of its own; one gone.
+struct Wc3MissileState { int seat; Bit32u serial; Bit32s pos[3]; Bit32s mat[9]; };
+int wc3_missile_states(std::vector<Wc3MissileState> &out, int cap);
+void wc3_missile_state(const Wc3MissileState &st);
+void wc3_missile_gone(int seat, Bit32u serial);
 void wc3_missile_counts(unsigned *sent, unsigned *made);
 
 // The campaign: the story flags' fingerprint; the host's game saved in slot 99 (done: the save's and the index's bytes,
@@ -122,7 +129,9 @@ bool wc3_session_gump(int room, int gump, Bit32u index);
 // a gun fired: ours (`shooter` "") or the host's AI's
 void wc3_session_shot(const std::string &shooter, int ordinal, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
 // a missile launched: ours (`shooter` "") or the host's AI's
-void wc3_session_missile(const std::string &shooter, int ordinal, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose);
+void wc3_session_missile(const std::string &shooter, int ordinal, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose,
+                         Bit32u serial, int authority);
+void wc3_session_missile_gone(int seat, Bit32u serial);    // (a missile ours to decide is gone)
 void wc3_session_dead(const std::string &name, int ordinal);       // (the host's) an AI ship began to die
 void wc3_session_chat(const std::string &text);                     // a line typed at the 0 key's prompt, to the room
 void wc3_session_event(int kind, int status);                       // 1 autopilot, 2 the flight ended

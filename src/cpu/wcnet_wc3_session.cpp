@@ -239,6 +239,25 @@ void take_state(const Wc3State &st, int seat) {
                                  r.inFlight ? ", flying" : "");
 }
 
+void add_missile_state(Wc3MslState *out, const Wc3MissileState &st) {
+    out->set_seat((Bit32u)st.seat);
+    out->set_serial(st.serial);
+    for (int k = 0; k < 3; k++) out->add_pos(st.pos[k]);
+    for (int k = 0; k < 9; k++) out->add_mat(st.mat[k]);
+}
+template <class List> void take_missile_states(const List &list) {
+    for (int i = 0; i < list.size(); i++) {
+        const Wc3MslState &m = list.Get(i);
+        if (m.pos_size() != 3 || m.mat_size() != 9) continue;
+        Wc3MissileState st;
+        st.seat = (int)m.seat();
+        st.serial = m.serial();
+        for (int k = 0; k < 3; k++) st.pos[k] = m.pos(k);
+        for (int k = 0; k < 9; k++) st.mat[k] = m.mat(k);
+        wc3_missile_state(st);
+    }
+}
+
 void handle(Peer *p, NetworkMessage &msg) {
     if (msg.has_wc3_hello()) {
         const Wc3Hello &h = msg.wc3_hello();
@@ -296,6 +315,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             s.speed = pl.speed();
             s.launched = pl.launched();
             wc3_set_pilot(seat, s, pl.ship_type());
+            if (wc3_flying()) take_missile_states(pl.msl());
             if (pl.dead()) wc3_pilot_dead(seat);
             if (!g_net->host && seat == 0 && pl.has_autopilots()) g_autoWanted = (int)pl.autopilots();
             if (seat == 0 && s.launched && !g_remoteLaunched) {
@@ -345,7 +365,8 @@ void handle(Peer *p, NetworkMessage &msg) {
             if (mi.has_shooter() && !mi.shooter().empty()) {
                 char n[16];
                 snprintf(n, sizeof(n), "#%u", (unsigned)mi.ordinal());
-                wc3_remote_missile(mi.shooter() + n, mi.type(), mi.has_kind() ? (int)mi.kind() : -1, mi.hardpoint(), mi.target(), NULL);
+                wc3_remote_missile(mi.shooter() + n, mi.type(), mi.has_kind() ? (int)mi.kind() : -1, mi.hardpoint(), mi.target(), NULL,
+                                   seat, mi.serial(), mi.authority());
             } else {
                 Wc3Ship pose;
                 const bool hasPose = mi.pos_size() == 3 && mi.mat_size() == 9;
@@ -359,13 +380,19 @@ void handle(Peer *p, NetworkMessage &msg) {
                 }
                 char who[8];
                 snprintf(who, sizeof(who), "@%d", seat);
-                wc3_remote_missile(who, mi.type(), mi.has_kind() ? (int)mi.kind() : -1, mi.hardpoint(), mi.target(), hasPose ? &pose : NULL);
+                wc3_remote_missile(who, mi.type(), mi.has_kind() ? (int)mi.kind() : -1, mi.hardpoint(), mi.target(), hasPose ? &pose : NULL,
+                                   seat, mi.serial(), mi.authority());
             }
         }
         NetworkMessage out;
         *out.mutable_wc3_missile() = mi;
         out.mutable_wc3_missile()->set_player((Bit32u)seat);
         relay(p, [&](Peer *to) { to->conn.send(out); });
+    } else if (msg.has_wc3_missile_gone()) {
+        if (!p->hello) return;
+        const Wc3MissileGone &g = msg.wc3_missile_gone();
+        if (wc3_flying()) wc3_missile_gone((int)g.seat(), g.serial());
+        relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_wc3_world()) {
         if (!p->hello || g_net->host) return;   // (the host's to send)
         const Wc3World &w = msg.wc3_world();
@@ -380,6 +407,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             sh.launched = true;
             wc3_host_ship(o.name(), (int)o.ordinal(), sh);
         }
+        take_missile_states(w.msl());
         g_worldsTaken++;
     } else if (msg.has_wc3_dead()) {
         if (!p->hello || g_net->host) return;
@@ -593,6 +621,11 @@ void send_pilot(const Wc3Ship &s, Bit32u frame) {
     pl->set_dead(wc3_local_dead());
     pl->set_status(wc3_flight_status());
     pl->set_ship_type(wc3_local_type());
+    if (!g_net->host) {
+        std::vector<Wc3MissileState> msls;
+        wc3_missile_states(msls, 16);
+        for (size_t i = 0; i < msls.size(); i++) add_missile_state(pl->add_msl(), msls[i]);
+    }
     if (g_net->host) pl->set_autopilots((Bit32u)g_hostAutopilots);
     send_all(msg, true);
 }
@@ -612,6 +645,9 @@ void send_world(Bit32u frame) {
         for (int k = 0; k < 9; k++) o->add_mat(ships[i].s.mat[k]);
         o->set_speed(ships[i].s.speed);
     }
+    std::vector<Wc3MissileState> msls;
+    wc3_missile_states(msls, 32);
+    for (size_t i = 0; i < msls.size(); i++) add_missile_state(w->add_msl(), msls[i]);
     send_all(msg, true);
     g_worldsSent++;
 }
@@ -781,13 +817,26 @@ void wc3_session_shot(const std::string &shooter, int ordinal, const std::string
     send_all(msg, false);
 }
 
-void wc3_session_missile(const std::string &shooter, int ordinal, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose) {
+void wc3_session_missile_gone(int seat, Bit32u serial) {
+    if (!g_net || !others()) return;
+    NetworkMessage msg;
+    Wc3MissileGone *g = msg.mutable_wc3_missile_gone();
+    g->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
+    g->set_seat((Bit32u)seat);
+    g->set_serial(serial);
+    send_all(msg, false);
+}
+
+void wc3_session_missile(const std::string &shooter, int ordinal, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose,
+                         Bit32u serial, int authority) {
     if (!g_net || !others()) return;
     NetworkMessage msg;
     Wc3Missile *mi = msg.mutable_wc3_missile();
     mi->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
     mi->set_type(type);
     mi->set_kind((Bit32u)kind);
+    mi->set_serial(serial);
+    mi->set_authority(authority);
     mi->set_hardpoint(hardpoint);
     mi->set_target(target);
     if (!shooter.empty()) {

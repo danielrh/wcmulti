@@ -179,6 +179,25 @@ nothing can hit the other pilot's ship (friendly fire, on that pilot's machine).
 next missile at that ship (no lock to wait for; told as a launch of ours is), WC3_MSLTRACE=1 follows each missile made
 for 12 s (where, its target, how far, what it collides with).
 
+### 5.3.2 Missiles agree: one game decides each
+
+Each machine's missile homes by itself, so two screens could disagree (a hit on one, a miss on the other).  So each
+shared missile has an id (the launching machine's seat and its serial there, Wc3Missile.serial) and an authority (the
+seat whose game decides it: the pilot whose ship it was aimed at, else the host; Wc3Missile.authority).  The
+authority's copy flies, hits and ends as the game has it; where it is goes to the others (Wc3MslState: the host's in
+Wc3World, a guest's in its Wc3Pilot), and when it is taken out of the world (the missile's destructor at 0x413B4) a
+Wc3MissileGone.  Everybody else's copy is put where those reports have it at its update (0x409DC; its life +0x7C kept
+up), hits nothing (its type's "hits?" at 0x40754, the slot of a ship's collide, skipped; a ship's collide with it
+skipped), and ends when told (its life set to 0: the game blows it up where it is at its next update; three seconds
+without a report: ended too).  A launch the authority has not made yet is dropped when its gone comes first.  Checked
+natively with WC3_MSLTRACE: a guest's IRMISS at Darket#1 flew on the guest where the host's was (the same positions)
+and ended when the host's hit; the host's missile at nothing ran its twelve seconds on both, the guest's copy where the
+host's was though its own homing had picked a Darket; a Darket's heat seeker at the guest (`!w3face=@1:Darket#0`,
+`!w3launch=@1:Darket#0` on the host) hit the guest's ship on the guest's game and passed through it on the host's.
+
+A hook at the entry of a function that our queued calls enter is not run (the core does not look again after a hook
+moved EIP), so the launch aid's launch is told by its call's `before` (missile_launching, the hook's own code).
+
 ### 5.4 From Wing Commander 1's multiplayer
 
 The 0 key's comms prompt in flight (the game's own 0 cycled the left VDU's screens, which keep their own keys S, W, C,
