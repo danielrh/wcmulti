@@ -204,13 +204,8 @@ static void InvalidateRect(W32Call &c) { Wnd *w = wnd_of(ARG(0)); if (w) w->need
 static void ValidateRect(W32Call &c) { Wnd *w = wnd_of(ARG(0)); if (w) w->need_paint = false; c.ret = 1; }
 static void GetDC(W32Call &c) { c.ret = 0xDC000000 | (ARG(0) & 0xffffff); }
 static void ReleaseDC(W32Call &c) { c.ret = 1; }
-static void FillRect(W32Call &c) { c.ret = 1; }
-static void DrawTextA(W32Call &c) {
-	std::string s = W32_ReadStr(ARG(1));
-	if ((Bit32s)ARG(2) >= 0) s = s.substr(0, ARG(2));
-	W32_Log("DrawText \"%s\"", s.c_str());
-	c.ret = 16;
-}
+static void FillRect(W32Call &c);
+static void DrawTextA(W32Call &c);
 static void MessageBoxA(W32Call &c) {
 	W32_Log("MessageBox [%s] %s", W32_ReadStr(ARG(2)).c_str(), W32_ReadStr(ARG(1)).c_str());
 	c.ret = (ARG(3) & 0xf) == 4 ? 6 : 1;   // Yes for Yes/No, else OK
@@ -427,25 +422,77 @@ void W32_MouseButton(int button, bool pressed) {
 	                ((Bit32u)mouse_y << 16) | (Bit32u)(mouse_x & 0xffff));
 }
 
-// ---------------------------------------------------------------- GDI
-
 struct Dib { Bit32u bits, w, h, bpp, pitch; };
 
+// ---------------------------------------------------------------- GDI
+
+// Everything draws into the window's picture (w32_ddraw.cpp shows it when DirectDraw does not own the screen).
+Bit32u *W32_GdiPixels(int &w, int &h);
+void W32_GdiDirty();
+
+struct DCState { Bit32u font, text, bk; int bkmode; };
+struct Font { int h, w, weight; };
+static std::map<Bit32u, DCState> dcs;
+static std::map<Bit32u, Font> fonts;
+static std::map<Bit32u, Bit32u> brushes;   // handle -> COLORREF
+static Bit32u next_gdi = 0x0B100000;
+
+static DCState &dc_of(Bit32u hdc) {
+	if (!dcs.count(hdc)) { DCState d; d.font = 0; d.text = 0; d.bk = 0xffffff; d.bkmode = 2; dcs[hdc] = d; }
+	return dcs[hdc];
+}
+static Bit32u rgb_of(Bit32u colorref) { return ((colorref & 0xff) << 16) | (colorref & 0xff00) | ((colorref >> 16) & 0xff); }
+
+static void gdi_fill(int x0, int y0, int x1, int y1, Bit32u rgb) {
+	int w, h; Bit32u *fb = W32_GdiPixels(w, h);
+	x0 = std::max(0, x0); y0 = std::max(0, y0); x1 = std::min(w, x1); y1 = std::min(h, y1);
+	for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) fb[y * w + x] = rgb;
+	W32_GdiDirty();
+}
+
+extern Bit8u int10_font_16[256 * 16];
+static void gdi_glyph(int x0, int y0, Bit8u ch, int gw, int gh, Bit32u rgb, bool bold) {
+	int w, h; Bit32u *fb = W32_GdiPixels(w, h);
+	for (int y = 0; y < gh; y++) {
+		int ty = y0 + y;
+		if (ty < 0 || ty >= h) continue;
+		Bit8u row = int10_font_16[ch * 16 + y * 16 / gh];
+		for (int x = 0; x < gw; x++) {
+			int fx = x * 8 / gw;
+			bool on = (row & (0x80 >> fx)) != 0 || (bold && fx > 0 && (row & (0x80 >> (fx - 1))));
+			int tx = x0 + x;
+			if (on && tx >= 0 && tx < w) fb[ty * w + tx] = rgb;
+		}
+	}
+}
+
 static void GetStockObject(W32Call &c) { c.ret = 0x0B000000 | ARG(0); }
-static void CreateSolidBrush(W32Call &c) { c.ret = W32_NewHandle(W32H_GDI, 0); }
-static void CreatePalette(W32Call &c) { c.ret = W32_NewHandle(W32H_GDI, 0); }
-static void CreateFontA(W32Call &c) { c.ret = W32_NewHandle(W32H_GDI, 0); }
-static void SelectObject(W32Call &c) { c.ret = 0x0B000000; }
+static void CreateSolidBrush(W32Call &c) { c.ret = next_gdi++; brushes[c.ret] = ARG(0); }
+static void CreatePalette(W32Call &c) { c.ret = next_gdi++; }
+static void CreateFontA(W32Call &c) {
+	Font f; f.h = abs((Bit32s)ARG(0)); f.w = abs((Bit32s)ARG(1)); f.weight = ARG(4);
+	if (!f.h) f.h = 16;
+	if (!f.w) f.w = f.h / 2;
+	c.ret = next_gdi++;
+	fonts[c.ret] = f;
+	if (w32_log) W32_Log("CreateFont %d x %d weight %d \"%s\"", f.h, f.w, f.weight, W32_ReadStr(ARG(13)).c_str());
+}
+static void SelectObject(W32Call &c) {
+	DCState &d = dc_of(ARG(0));
+	if (fonts.count(ARG(1))) { c.ret = d.font ? d.font : 0x0B00000D; d.font = ARG(1); }
+	else c.ret = 0x0B000000;
+}
 static void SelectPalette(W32Call &c) { c.ret = 0x0B00000F; }
 static void RealizePalette(W32Call &c) { c.ret = 0; }
-static void SetTextColor(W32Call &c) { c.ret = 0; }
-static void SetBkMode(W32Call &c) { c.ret = 1; }
+static void SetTextColor(W32Call &c) { DCState &d = dc_of(ARG(0)); c.ret = d.text; d.text = ARG(1); }
+static void SetBkMode(W32Call &c) { DCState &d = dc_of(ARG(0)); c.ret = d.bkmode; d.bkmode = ARG(1); }
 static void DeleteObject(W32Call &c) {
 	if (W32_HandleKind(ARG(0)) == W32H_GDI) {
 		Dib *d = (Dib *)W32_HandleObj(ARG(0));
 		if (d) { W32_FreePages(d->bits); delete d; }
 		W32_CloseHandle(ARG(0));
 	}
+	fonts.erase(ARG(0)); brushes.erase(ARG(0));
 	c.ret = 1;
 }
 static void GetDeviceCaps(W32Call &c) {
@@ -462,6 +509,63 @@ static void GetDeviceCaps(W32Call &c) {
 	if (w32_log) W32_Log("GetDeviceCaps %u = %u", ARG(1), c.ret);
 }
 static void LPtoDP(W32Call &c) { c.ret = 1; }
+
+static void FillRect(W32Call &c) {
+	Bit32u r = ARG(1), b = ARG(2);
+	Bit32u color = 0;
+	if (brushes.count(b)) color = brushes[b];
+	else if ((b & 0xffffff00) == 0x0B000000) { static const Bit32u stock[] = { 0xffffff, 0xc0c0c0, 0x808080, 0x404040, 0, 0 }; if ((b & 0xff) == 5) { c.ret = 1; return; } color = stock[std::min<Bit32u>(b & 0xff, 5)]; }
+	gdi_fill((Bit32s)mem_readd(r), (Bit32s)mem_readd(r + 4), (Bit32s)mem_readd(r + 8), (Bit32s)mem_readd(r + 12), rgb_of(color));
+	c.ret = 1;
+}
+
+static void DrawTextA(W32Call &c) {
+	std::string s = W32_ReadStr(ARG(1));
+	if ((Bit32s)ARG(2) >= 0) s = s.substr(0, ARG(2));
+	Bit32u r = ARG(3), fmt = ARG(4);
+	DCState &d = dc_of(ARG(0));
+	Font f; f.h = 16; f.w = 8; f.weight = 400;
+	if (fonts.count(d.font)) f = fonts[d.font];
+	int gw = std::max(4, f.w), gh = std::max(6, f.h);
+	Bit32s l = (Bit32s)mem_readd(r), t = (Bit32s)mem_readd(r + 4), rr = (Bit32s)mem_readd(r + 8), b = (Bit32s)mem_readd(r + 12);
+	// lines: the text's own breaks, and words wrapped at the rectangle's width with DT_WORDBREAK
+	std::vector<std::string> lines;
+	if (fmt & 0x20) lines.push_back(s);
+	else {
+		std::string cur;
+		size_t i = 0;
+		while (i <= s.size()) {
+			if (i == s.size() || s[i] == '\n') { lines.push_back(cur); cur.clear(); i++; continue; }
+			if (s[i] == '\r') { i++; continue; }
+			if ((fmt & 0x10) && s[i] == ' ' && rr > l) {
+				size_t nx = s.find_first_of(" \n", i + 1); if (nx == std::string::npos) nx = s.size();
+				if ((Bit32s)((cur.size() + (nx - i)) * gw) > rr - l) { lines.push_back(cur); cur.clear(); i++; continue; }
+			}
+			cur += s[i++];
+		}
+	}
+	Bit32s maxw = 0;
+	for (size_t i = 0; i < lines.size(); i++) maxw = std::max<Bit32s>(maxw, (Bit32s)lines[i].size() * gw);
+	Bit32s total = (Bit32s)lines.size() * gh;
+	if (fmt & 0x400) {   // DT_CALCRECT
+		mem_writed(r + 8, l + maxw); mem_writed(r + 12, t + total);
+		c.ret = total; return;
+	}
+	Bit32s y = t;
+	if ((fmt & 0x20) && (fmt & 4)) y = t + (b - t - gh) / 2;
+	else if ((fmt & 0x20) && (fmt & 8)) y = b - gh;
+	for (size_t i = 0; i < lines.size(); i++, y += gh) {
+		Bit32s tw = (Bit32s)lines[i].size() * gw;
+		Bit32s x = (fmt & 1) ? l + (rr - l - tw) / 2 : (fmt & 2) ? rr - tw : l;
+		if (d.bkmode == 2) gdi_fill(x, y, x + tw, y + gh, rgb_of(d.bk));
+		for (size_t k = 0; k < lines[i].size(); k++)
+			gdi_glyph(x + (Bit32s)k * gw, y, (Bit8u)lines[i][k], gw, gh, rgb_of(d.text), f.weight >= 600);
+	}
+	W32_GdiDirty();
+	if (w32_log) W32_Log("DrawText \"%s\" at %d,%d-%d,%d fmt %X color %06X", s.c_str(), l, t, rr, b, fmt, d.text);
+	c.ret = total;
+}
+
 static void CreateDIBSection(W32Call &c) {
 	Bit32u bmi = ARG(1);
 	Dib *d = new Dib;
@@ -475,12 +579,54 @@ static void CreateDIBSection(W32Call &c) {
 	c.ret = W32_NewHandle(W32H_GDI, d);
 	W32_Log("CreateDIBSection %ux%d %u bpp -> %08X", d->w, h, d->bpp, d->bits);
 }
-static void StretchDIBits(W32Call &c) {
-	static int n = 0;
-	if (n++ < 5) W32_Log("StretchDIBits %d,%d %dx%d from %dx%d", ARG(1), ARG(2), ARG(3), ARG(4), ARG(7), ARG(8));
-	c.ret = ARG(8);
-}
 
+// StretchDIBits: a DIB (8 bits with its colours, 16 bits 5-5-5 or by its masks, 24, 32) into the window's picture.
+static void StretchDIBits(W32Call &c) {
+	Bit32s xd = (Bit32s)ARG(1), yd = (Bit32s)ARG(2), wd = (Bit32s)ARG(3), hd = (Bit32s)ARG(4);
+	Bit32s xs = (Bit32s)ARG(5), ys = (Bit32s)ARG(6), ws = (Bit32s)ARG(7), hs = (Bit32s)ARG(8);
+	Bit32u bits = ARG(9), bmi = ARG(10);
+	Bit32s bw = (Bit32s)mem_readd(bmi + 4), bh = (Bit32s)mem_readd(bmi + 8);
+	int bpp = mem_readw(bmi + 14);
+	Bit32u comp = mem_readd(bmi + 16);
+	bool topdown = bh < 0; if (bh < 0) bh = -bh;
+	Bit32u pitch = ((Bit32u)(bw * bpp + 31) / 32) * 4;
+	Bit32u pal[256];
+	Bit32u hsize = mem_readd(bmi);
+	if (bpp <= 8) for (int i = 0; i < 256; i++) { Bit32u q = mem_readd(bmi + hsize + 4 * i); pal[i] = q & 0xffffff; }
+	Bit32u rm = 0x7c00, gm = 0x03e0, bm = 0x001f;
+	if (bpp == 16 && comp == 3) { rm = mem_readd(bmi + hsize); gm = mem_readd(bmi + hsize + 4); bm = mem_readd(bmi + hsize + 8); }
+	int fw, fh; Bit32u *fb = W32_GdiPixels(fw, fh);
+	if (wd == 0 || hd == 0 || ws == 0 || hs == 0) { c.ret = 0; return; }
+	for (Bit32s y = 0; y < (hd < 0 ? -hd : hd); y++) {
+		Bit32s ty = yd + y;
+		if (ty < 0 || ty >= fh) continue;
+		Bit32s sy = ys + (Bit32s)((Bit64s)y * hs / (hd < 0 ? -hd : hd));
+		if (sy < 0 || sy >= bh) continue;
+		Bit32s row = topdown ? sy : bh - 1 - sy;
+		Bit32u src = bits + (Bit32u)row * pitch;
+		for (Bit32s x = 0; x < wd; x++) {
+			Bit32s tx = xd + x;
+			if (tx < 0 || tx >= fw) continue;
+			Bit32s sx = xs + (Bit32s)((Bit64s)x * ws / wd);
+			if (sx < 0 || sx >= bw) continue;
+			Bit32u v;
+			if (bpp == 8) v = pal[mem_readb(src + sx)];
+			else if (bpp == 16) {
+				Bit32u p = mem_readw(src + 2 * sx);
+				int rs = 0, gs = 0, bs = 0; Bit32u t;
+				for (t = rm; t && !(t & 1); t >>= 1) rs++;
+				for (t = gm; t && !(t & 1); t >>= 1) gs++;
+				for (t = bm; t && !(t & 1); t >>= 1) bs++;
+				Bit32u r = ((p & rm) >> rs) * 255 / (rm >> rs), g = ((p & gm) >> gs) * 255 / (gm >> gs), b = ((p & bm) >> bs) * 255 / (bm >> bs);
+				v = (r << 16) | (g << 8) | b;
+			} else if (bpp == 24) v = mem_readb(src + 3 * sx) | (mem_readb(src + 3 * sx + 1) << 8) | (mem_readb(src + 3 * sx + 2) << 16);
+			else v = mem_readd(src + 4 * sx) & 0xffffff;
+			fb[ty * fw + tx] = v;
+		}
+	}
+	W32_GdiDirty();
+	c.ret = (Bit32u)hs;
+}
 void W32_RegisterUser32() {
 	const char *U = "USER32.DLL";
 	W32_Register(U, "RegisterClassA", 1, RegisterClassA);

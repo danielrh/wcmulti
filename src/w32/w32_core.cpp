@@ -329,7 +329,7 @@ W32Module *W32_MainModule() {
 // The DLLs whose functions are all the layer's.
 static bool emulated_dll(const std::string &n) {
 	static const char *names[] = { "KERNEL32.DLL", "USER32.DLL", "GDI32.DLL", "ADVAPI32.DLL", "WINMM.DLL",
-		"DWRAP.DLL", "DDRAW.DLL", "MPEG2.DLL", "OLE32.DLL", "COMDLG32.DLL", 0 };
+		"DWRAP.DLL", "DDRAW.DLL", "MPEG2.DLL", "OLE32.DLL", "COMDLG32.DLL", "DSOUND.DLL", 0 };
 	for (int i = 0; names[i]; i++) if (n == names[i]) return true;
 	return false;
 }
@@ -683,6 +683,7 @@ void W32_ExitProcess(Bit32u code) {
 	reg_eax = code;
 	INT10_SetVideoMode(3);
 	extern void W32_WaveReset(); W32_WaveReset();
+	extern void W32_DSoundStop(); W32_DSoundStop();
 	for (size_t i = 0; i < threads.size(); i++) delete threads[i];
 	threads.clear();
 	cur = -1;
@@ -813,6 +814,8 @@ static bool start_program(const std::string &dospath, const std::string &args) {
 	W32_RegisterKernel32(); W32_RegisterUser32(); W32_RegisterGdi32(); W32_RegisterAdvapi32();
 	W32_RegisterWinmm(); W32_RegisterDDraw(); W32_RegisterMpeg();
 	extern void W32_DDrawSetup(); W32_DDrawSetup();
+	extern void W32_RegisterDSound(); W32_RegisterDSound();
+	extern void W32_DSoundSetup(); W32_DSoundSetup();
 
 	size_t sl = dospath.find_last_of('\\');
 	exe_dir = sl == std::string::npos ? std::string("") : dospath.substr(0, sl + 1);

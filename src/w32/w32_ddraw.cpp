@@ -37,6 +37,15 @@ static int disp_w = 640, disp_h = 480, disp_bpp = 8;
 static bool dirty = false;
 static Bit32u vt_dd = 0, vt_dd2 = 0, vt_surf = 0, vt_surf2 = 0, vt_surf3 = 0, vt_pal = 0, vt_clip = 0;
 static Bit32u com_next = W32_COM;
+static bool exclusive = false;        // DDSCL_EXCLUSIVE: the primary surface is the screen, else the window (GDI)
+
+// The window's picture (what GDI and the movies draw): 640x480, 0x00RRGGBB.
+static const int GDI_W = 640, GDI_H = 480;
+static std::vector<Bit32u> gdi_fb(GDI_W * GDI_H, 0);
+static bool gdi_dirty = false;
+Bit32u *W32_GdiPixels(int &w, int &h) { w = GDI_W; h = GDI_H; return &gdi_fb[0]; }
+void W32_GdiDirty() { gdi_dirty = true; }
+bool W32_GdiShown() { return !exclusive || primary_obj < 0; }
 
 static Bit32u com_alloc(Bit32u bytes) { Bit32u a = com_next; com_next += (bytes + 15) & ~15u; return a; }
 
@@ -102,7 +111,7 @@ static void set_dac(const Bit32u *pal) {
 }
 
 static void present() {
-	if (primary_obj < 0) return;
+	if (primary_obj < 0 || !exclusive) return;
 	Obj &p = objs[primary_obj];
 	W32_DisplayMode(p.w, p.h, p.bpp);
 	if (p.bpp == 8 && p.pal >= 0) set_dac(objs[p.pal].entries);
@@ -119,7 +128,14 @@ static void present() {
 
 // The primary surface as a PPM file (the test aid's !shot).
 bool W32_Screenshot(const std::string &path) {
-	if (primary_obj < 0) return false;
+	if (W32_GdiShown()) {
+		FILE *f = fopen(path.c_str(), "wb");
+		if (!f) return false;
+		fprintf(f, "P6\n%d %d\n255\n", GDI_W, GDI_H);
+		for (int i = 0; i < GDI_W * GDI_H; i++) { Bit32u v = gdi_fb[i]; fputc((v >> 16) & 255, f); fputc((v >> 8) & 255, f); fputc(v & 255, f); }
+		fclose(f);
+		return true;
+	}
 	Obj &p = objs[primary_obj];
 	FILE *f = fopen(path.c_str(), "wb");
 	if (!f) return false;
@@ -145,8 +161,16 @@ bool W32_Screenshot(const std::string &path) {
 	return true;
 }
 
+static void present_gdi() {
+	W32_DisplayMode(GDI_W, GDI_H, 32);
+	Bit32u room = vga.vmemsize;
+	if ((Bit32u)(GDI_W * GDI_H * 4) <= room) memcpy(vga.mem.linear, &gdi_fb[0], GDI_W * GDI_H * 4);
+	gdi_dirty = false;
+}
+
 void W32_DisplayTick() {
-	if (dirty) present();
+	if (W32_GdiShown()) { if (gdi_dirty) present_gdi(); }
+	else if (dirty) present();
 }
 
 // ---------------------------------------------------------------- IDirectDraw
@@ -201,7 +225,11 @@ static void com_Release(W32Call &c) {
 static void dd_ok(W32Call &c) { c.ret = DD_OK; }
 static void dd_unsupported(W32Call &c) { c.ret = DDERR_UNSUPPORTED; }
 
-static void dd_SetCooperativeLevel(W32Call &c) { c.ret = DD_OK; }
+static void dd_SetCooperativeLevel(W32Call &c) {
+	exclusive = (ARG(2) & 0x10) != 0;
+	if (!exclusive) gdi_dirty = true;
+	c.ret = DD_OK;
+}
 static void dd_SetDisplayMode(W32Call &c) {
 	disp_w = ARG(1); disp_h = ARG(2); disp_bpp = ARG(3);
 	W32_Log("SetDisplayMode %dx%dx%d", disp_w, disp_h, disp_bpp);
@@ -507,7 +535,8 @@ static Bit32u make_vtable(const char *iface, const Method *m, int n) {
 }
 
 void W32_DDrawSetup() {
-	objs.clear(); primary_obj = -1; com_next = W32_COM; cur_mode_w = cur_mode_h = cur_mode_bpp = 0;
+	objs.clear(); primary_obj = -1; com_next = W32_COM; cur_mode_w = cur_mode_h = cur_mode_bpp = 0; exclusive = false;
+	std::fill(gdi_fb.begin(), gdi_fb.end(), 0); gdi_dirty = false;
 	disp_w = 640; disp_h = 480; disp_bpp = 8;
 	static const Method dd[] = {
 		{"QueryInterface",3,dd_QueryInterface,0}, {"AddRef",1,com_AddRef,0}, {"Release",1,com_Release,0},
