@@ -944,7 +944,7 @@ export const GAMES = [
   // guest flies the wingman the host chose.
   { id: "wc3", tag: "WC3", title: "Wing Commander III: Heart of the Tiger", short: "Wing Commander III",
     detect: ["WC3.CON"], run: "wc3go", multiplayer: true, maxSeats: 2,
-    image: "DATA.DAT", bigOutside: true, stream: ["DATA.DAT"],
+    image: "DATA.DAT", bigOutside: true, stream: ["DATA.DAT"], saves: ["*.WSG"],
     gather: [{ name: /^DATA\.DAT$/i }, { name: /^OBJECTS\.TRE$/i }],
     cycles: 60000, cyclesAuto: true, noRoomOptions: true, screen: [640, 480], prepare: wc3Prepare,
     build: { plain: true, text: "cd1movie.tre" },

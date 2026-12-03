@@ -22,6 +22,8 @@
 #include "pic.h"
 #include "lazyflags.h"
 #include "wcnet_perf.h"
+#include "dos_inc.h"
+#include "../dos/drives.h"
 
 namespace wc {
 
@@ -60,6 +62,9 @@ enum : Bit32u {
     kFnAutopilot = 0x25458,     // autopilot(?, 0): the player's autopilot to the next nav point (its scene, the jump)
     kFlightStatus = 0xE4638,    // the flight's status: 1 flying, 2 landed (the landing's scene sets it), others ended
     kPlayerDead = 0xE5274,      // the player's ship blown up
+    kFnSave = 0x88224,          // save(slot 0..100, description): C:\000000NN.WSG and the index C:\WSG_NDX.WSG
+    kFnLoad = 0x88AE0,          // load(slot): the gameflow starts again where the save was made
+    kCampaignSlot = 99,
     kGfRoomHead = 0xFACE0032,   // a room's code begins: 0xFACE0032, its id (the hangar 7, Flight Control 16, ...)
 };
 
@@ -151,6 +156,8 @@ struct Call {
     Bit32u fn;
     int nargs;
     Bit32u args[6];
+    std::string str;                // (a string put on the stack above the arguments; its address the argument strArg)
+    int strArg;
     bool (*before)(int tag);        // (may decline: the call not made)
     void (*done)(int tag, Bit32u eax);
     int tag;
@@ -160,14 +167,15 @@ struct Saved {
     bool active;
     Bit32u place, eax, ebx, ecx, edx, esi, edi, ebp, esp, flags;
     int nargs;
-} g_saved = { false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    Bit32u reserved;                // (the stack taken for a string argument)
+} g_saved = { false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 Bit32u g_callPlace = 0;             // (research: !w3callat=; the session's own places otherwise)
 // (research: !w3ret=<eip>[:<n>]: who calls a function, its first stack words and the return chain by EBP)
 Bit32u g_retAt = 0;
 int g_retLeft = 0;
 
 bool run_calls(Bit32u eip) {
-    if (g_saved.active && eip == g_saved.place && reg_esp == g_saved.esp - 4u * (Bit32u)g_saved.nargs) {
+    if (g_saved.active && eip == g_saved.place && reg_esp == g_saved.esp - g_saved.reserved - 4u * (Bit32u)g_saved.nargs) {
         const Bit32u result = reg_eax;
         Call done = g_calls.front();
         g_calls.pop_front();
@@ -192,12 +200,19 @@ bool run_calls(Bit32u eip) {
         g_saved.eax = reg_eax; g_saved.ebx = reg_ebx; g_saved.ecx = reg_ecx; g_saved.edx = reg_edx;
         g_saved.esi = reg_esi; g_saved.edi = reg_edi; g_saved.ebp = reg_ebp; g_saved.esp = reg_esp;
         g_saved.flags = reg_flags;
-        const Call c = g_calls.front();
+        Call c = g_calls.front();
         g_saved.nargs = c.nargs;
+        g_saved.reserved = 0;
         if (c.before && !c.before(c.tag)) {
             g_calls.pop_front();
             g_saved.active = false;
             continue;
+        }
+        if (c.strArg >= 0 && c.strArg < c.nargs) {
+            g_saved.reserved = ((Bit32u)c.str.size() + 4u) & ~3u;
+            reg_esp -= g_saved.reserved;
+            for (size_t i = 0; i <= c.str.size(); i++) wc3_w8(reg_esp + (Bit32u)i, i < c.str.size() ? (Bit8u)c.str[i] : 0);
+            c.args[c.strArg] = reg_esp;
         }
         for (int i = c.nargs - 1; i >= 0; i--) CPU_Push32(c.args[i]);
         CPU_Push32(eip);
@@ -514,7 +529,17 @@ void wc3_queue_call_at(Bit32u place, Bit32u fn, int nargs, const Bit32u *args, b
     c.before = before;
     c.done = done;
     c.tag = tag;
+    c.strArg = -1;
     g_calls.push_back(c);
+}
+
+void wc3_queue_call_str(Bit32u place, Bit32u fn, int nargs, const Bit32u *args, int strArg, const std::string &str,
+                        bool (*before)(int), void (*done)(int, Bit32u), int tag) {
+    wc3_queue_call_at(place, fn, nargs, args, before, done, tag);
+    if (!g_calls.empty() && g_calls.back().fn == fn) {
+        g_calls.back().strArg = strArg;
+        g_calls.back().str = str;
+    }
 }
 
 void wc3_queue_call(Bit32u fn, int nargs, const Bit32u *args, bool (*before)(int), void (*done)(int, Bit32u), int tag) {
@@ -685,6 +710,90 @@ void wc3_set_remote(const Wc3Ship *in) {
     g_remoteAt = PIC_FullIndex();
 }
 
+// --- the campaign: saved on the host, loaded on a guest ---------------------------------------------------------------
+
+Bit32u wc3_flags_hash() {
+    Bit32u h = 2166136261u;
+    for (Bit32u i = 0; i < 0x100; i++) {
+        const Bit32u v = wc3_r32(kGfFlags + 4 * i);
+        for (int b = 0; b < 4; b++) { h ^= (v >> (8 * b)) & 0xFF; h *= 16777619u; }
+    }
+    return h;
+}
+
+namespace {
+// The drive the game's hard-disk files are on (WC3\WC3.CFG: C:), a host directory.
+localDrive *game_drive() {
+    for (int d = 0; d < DOS_DRIVES; d++) {
+        if (!Drives[d]) continue;
+        const char *info = Drives[d]->GetInfo();
+        if (!info || strncmp(info, "local directory", 15)) continue;
+        if (Drives[d]->FileExists("WC3\\WC3.CFG")) return static_cast<localDrive *>(Drives[d]);
+    }
+    return NULL;
+}
+std::string drive_path(localDrive *drive, const char *dosName) {
+    char sys[CROSS_LEN * 2];
+    char name[64];
+    snprintf(name, sizeof(name), "%s", dosName);
+    if (!drive->GetSystemFilename(sys, name)) return std::string();
+    return sys;
+}
+bool read_drive_file(const char *dosName, std::string &out) {
+    localDrive *d = game_drive();
+    if (!d) return false;
+    const std::string path = drive_path(d, dosName);
+    FILE *f = path.empty() ? NULL : fopen(path.c_str(), "rb");
+    if (!f) return false;
+    out.clear();
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && out.size() < (1u << 20)) out.append(buf, n);
+    fclose(f);
+    return true;
+}
+bool write_drive_file(const char *dosName, const std::string &data) {
+    localDrive *d = game_drive();
+    if (!d) return false;
+    const std::string path = drive_path(d, dosName);
+    FILE *f = path.empty() ? NULL : fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
+    fclose(f);
+    d->EmptyCache();        // (DOS's directory cache: the file new, or changed)
+    return ok;
+}
+const char kSaveName[] = "00000099.WSG", kIndexName[] = "WSG_NDX.WSG";
+
+void (*g_savedDone)(bool ok, const std::string &save, const std::string &index) = NULL;
+void save_done(int, Bit32u eax) {
+    std::string save, index;
+    const bool ok = eax != 0 && read_drive_file(kSaveName, save) && read_drive_file(kIndexName, index);
+    wclog(1, "wc3: the campaign saved in slot %d (%s, %u + %u bytes)", (int)kCampaignSlot, ok ? "read" : "FAILED",
+          (unsigned)save.size(), (unsigned)index.size());
+    if (g_savedDone) g_savedDone(ok, save, index);
+}
+void load_done(int, Bit32u eax) {
+    wclog(1, "wc3: the host's campaign loaded (%s)", eax ? "ok" : "FAILED");
+}
+}  // namespace
+
+void wc3_save_campaign(void (*done)(bool ok, const std::string &save, const std::string &index)) {
+    g_savedDone = done;
+    const Bit32u args[2] = { (Bit32u)kCampaignSlot, 0 };
+    wc3_queue_call_str(0, kFnSave, 2, args, 1, "MULTIPLAYER", NULL, save_done, 0);
+}
+
+bool wc3_load_campaign(const std::string &save, const std::string &index) {
+    if (!write_drive_file(kSaveName, save) || (!index.empty() && !write_drive_file(kIndexName, index))) {
+        wclog(1, "wc3: the host's campaign could not be written to C:");
+        return false;
+    }
+    const Bit32u args[1] = { (Bit32u)kCampaignSlot };
+    wc3_queue_call_at(0, kFnLoad, 1, args, NULL, load_done, 0);
+    return true;
+}
+
 void wc3_check_hooks(Bit32u eip) {
     if (SegValue(cs) != g_cs) return;
     if (eip == kFnObjectUpdate) {
@@ -718,6 +827,8 @@ void wc3_check_hooks(Bit32u eip) {
         if (!wc3_session_active() || g_saved.active) return;
         if (wc3_session_host()) {
             wc3_session_event(1, 0);
+        } else if (!g_launched) {
+            wc3_session_autopilot_made();   // (the bay's launch: ours, as the host's was its first)
         } else if (PIC_FullIndex() > g_autoAllowUntil) {
             skip_function(0);       // (the host leads the autopilot)
             wc3_session_notice_autopilot();
@@ -881,6 +992,12 @@ bool wc3_script_item(const std::string &item, double t) {
             }, 0);
         }
         wclog(1, "key script %.1fs: wc3 call %s", t, item.c_str() + 8);
+        return true;
+    }
+    if (item.compare(0, 10, "!w3status=") == 0) {
+        // !w3status=<n>: the flight's status (2 landed: as the landing's scene leaves it)
+        wclog(1, "key script %.1fs: wc3 flight status %d -> %d", t, (int)wc3_r32(kFlightStatus), atoi(item.c_str() + 10));
+        wc3_w32(kFlightStatus, (Bit32u)atoi(item.c_str() + 10));
         return true;
     }
     if (item.compare(0, 8, "!w3near=") == 0) {

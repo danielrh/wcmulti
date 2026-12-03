@@ -57,8 +57,11 @@ struct Remote {
     std::string callsign;
     double at;
     int room, act, scene;
-    bool idle, inFlight;
-    Remote() : known(false), at(-1e9), room(-1), act(-1), scene(-1), idle(false), inFlight(false) {}
+    bool idle, inFlight, following;
+    Bit32u flagsHash;
+    double unlikeSince, savedAt;    // (the host's) its flags other than ours since; our last save sent for it
+    Remote() : known(false), at(-1e9), room(-1), act(-1), scene(-1), idle(false), inFlight(false), following(false),
+               flagsHash(0), unlikeSince(-1), savedAt(-1e9) {}
 };
 
 struct Net {
@@ -75,7 +78,7 @@ struct Net {
     }
 };
 
-struct Follow { Bit32u serial; int room, gump; Bit32u index; };
+struct Follow { Bit32u serial; int room, gump; Bit32u index; Bit32u flags; bool hasFlags; };
 
 Net *g_net = NULL;
 double g_nextTryMs = 0, g_pollAt = 0, g_stateAt = -1e9, g_noticeAt = -1;
@@ -85,6 +88,11 @@ std::deque<Follow> g_follows;       // (a guest's) the host's follows not yet ta
 Bit32u g_followTaken = 0;           // (a guest's) the last serial taken
 bool g_followRunning = false;       // (a guest's) a follow's code queued or under way
 double g_roomMoveAt = -1e9;
+// the campaign: (the host's) a save under way, its serial; (a guest's) the host's save to load
+bool g_saveRunning = false;
+Bit32u g_saveSerial = 0;
+bool g_savePending = false;
+Wc3Save g_saveIn;
 // flight
 Bit32u g_lastFrameSent = 0xFFFFFFFFu;
 unsigned g_worldsSent = 0, g_worldsTaken = 0;
@@ -224,6 +232,8 @@ void take_state(const Wc3State &st, int seat) {
     r.act = st.act();
     r.scene = st.scene();
     r.inFlight = st.in_flight();
+    r.following = st.following();
+    r.flagsHash = st.flags_hash();
     if (!g_net->host && st.has_callsign()) r.callsign = st.callsign();
     if (r.room != wasRoom) wclog(1, "WC3: %s in room %d (act %d scene %d%s)", r.callsign.c_str(), r.room, r.act, r.scene,
                                  r.inFlight ? ", flying" : "");
@@ -354,6 +364,12 @@ void handle(Peer *p, NetworkMessage &msg) {
             wc3_land();
             notice(g_net->remotes[0].callsign + (e.status() == 2 ? " landed: landing with the host" : "'s flight is over: landing"));
         }
+    } else if (msg.has_wc3_save()) {
+        if (!p->hello || g_net->host) return;
+        g_saveIn = msg.wc3_save();
+        g_savePending = true;
+        wclog(1, "WC3: the host's campaign came (save %u: %u + %u bytes)", (unsigned)g_saveIn.serial(),
+              (unsigned)g_saveIn.save().size(), (unsigned)g_saveIn.index().size());
     } else if (msg.has_wc3_follow()) {
         if (!p->hello || g_net->host) return;   // (the host's to send)
         const Wc3Follow &f = msg.wc3_follow();
@@ -365,7 +381,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             wclog(1, "WC3: follows waiting past %d: the oldest dropped", (int)kMaxFollows);
             g_follows.pop_front();
         }
-        Follow fl = { f.serial(), f.room(), f.gump(), f.index() };
+        Follow fl = { f.serial(), f.room(), f.gump(), f.index(), f.flags_hash(), f.has_flags_hash() };
         g_follows.push_back(fl);
         wclog(1, "WC3: the host ran gump %d's code (index %u) in room %d: to follow (serial %u)", fl.gump,
               (unsigned)fl.index, fl.room, (unsigned)fl.serial);
@@ -432,8 +448,43 @@ void send_state(double now) {
     st->set_act((Bit32s)wc3_gameflow_act());
     st->set_scene((Bit32s)wc3_gameflow_scene());
     st->set_in_flight(wc3_in_flight());
+    st->set_flags_hash(wc3_flags_hash());
+    st->set_following(!g_follows.empty() || g_followRunning || g_saveRunning || g_savePending);
     send_all(msg, true);
     g_stateAt = now;
+}
+
+void campaign_saved(bool ok, const std::string &save, const std::string &index) {
+    g_saveRunning = false;
+    if (!ok || !g_net || !g_net->host) return;
+    NetworkMessage msg;
+    Wc3Save *sv = msg.mutable_wc3_save();
+    sv->set_serial(++g_saveSerial);
+    sv->set_follow_serial(g_followSerial);
+    sv->set_save(save);
+    sv->set_index(index);
+    send_all(msg, false);
+    wclog(1, "WC3: our campaign sent (save %u)", (unsigned)g_saveSerial);
+}
+
+// (the host's) a guest idle in a room with other story flags than ours, for 3 s, and nothing of ours left for it to
+// follow: our game saved and sent (at most every 20 s for it)
+void campaign_think(double now) {
+    if (!g_net->host || g_saveRunning || !wc3_room_idle() || wc3_in_call()) return;
+    const Bit32u mine = wc3_flags_hash();
+    for (int seat = 1; seat < kMaxSeats; seat++) {
+        Remote &r = g_net->remotes[seat];
+        const bool unlike = r.known && now - r.at < kStaleMs && r.idle && !r.following && !r.inFlight && r.flagsHash != mine;
+        if (!unlike) { r.unlikeSince = -1; continue; }
+        if (r.unlikeSince < 0) r.unlikeSince = now;
+        if (now - r.unlikeSince < 3000 || now - r.savedAt < 20000) continue;
+        r.savedAt = now;
+        g_saveRunning = true;
+        wclog(1, "WC3: %s's story is not ours (flags %08x, ours %08x): our campaign saved for it", r.callsign.c_str(),
+              (unsigned)r.flagsHash, (unsigned)mine);
+        wc3_save_campaign(campaign_saved);
+        return;
+    }
 }
 
 void follow_done(int serial, Bit32u) {
@@ -455,9 +506,25 @@ bool follow_before(int serial) {
 
 // (a guest's) the host's next follow taken when our gameflow is idle where it can be
 void follow_think(double now) {
-    if (g_net->host || g_follows.empty() || g_followRunning) return;
+    if (g_net->host || g_followRunning) return;
+    if (g_savePending && wc3_room_idle() && !wc3_in_call()) {
+        // the host's campaign first: its game as the host's was when saved, its follows up to then taken with it
+        g_savePending = false;
+        while (!g_follows.empty() && g_follows.front().serial <= g_saveIn.follow_serial()) g_follows.pop_front();
+        if (g_saveIn.follow_serial() > g_followTaken) g_followTaken = g_saveIn.follow_serial();
+        if (wc3_load_campaign(g_saveIn.save(), g_saveIn.index())) notice("Taking " + g_net->remotes[0].callsign + "'s campaign");
+        return;
+    }
+    if (g_follows.empty()) return;
     if (!wc3_room_idle()) return;
     const Follow &f = g_follows.front();
+    if (f.hasFlags && f.flags != wc3_flags_hash()) {
+        // (we are at another point of the story than the host was: its campaign taken instead, the host sends it)
+        wclog(1, "WC3: the host's follow %u is for another point of the story (flags %08x, ours %08x): dropped, the "
+                 "host's campaign wanted", (unsigned)f.serial, (unsigned)f.flags, (unsigned)wc3_flags_hash());
+        g_follows.clear();
+        return;
+    }
     const int room = wc3_room();
     if (room == f.room) {
         g_followRunning = true;
@@ -601,6 +668,7 @@ void wc3_session_tick() {
             return;
         }
         follow_think(now);
+        campaign_think(now);
     }
     if (now - g_stateAt >= kStateEveryMs) send_state(now);
     flight_tick(now);
@@ -704,6 +772,7 @@ bool wc3_session_gump(int room, int gump, Bit32u index) {
     f->set_room(room);
     f->set_gump(gump);
     f->set_index(index);
+    f->set_flags_hash(wc3_flags_hash());
     send_all(msg, false);
     wclog(1, "WC3: gump %d's code (index %u) in room %d: the guests follow (serial %u)", gump, (unsigned)index, room,
           (unsigned)g_followSerial);

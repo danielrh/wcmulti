@@ -9,6 +9,7 @@
 #   ROUTE=launch   the host flies the route to a flight (the intro skipped, Flight Control, the briefing skipped,
 #               Hobbes chosen, the flight deck, launched); the guest skips the intro and is led by the host
 #   HOSTENV= / GUESTENV=   more of each machine's environment
+#   GUEST_DELAY=  seconds between the host's start and the guest's (default 3)
 #   WC3DIR=, DOSBOX=, CYCLES= as scripts/wc3run.sh
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT=${OUT:-/tmp/wc3duo}; mkdir -p $OUT/host $OUT/guest
@@ -23,7 +24,7 @@ fi
 join() { local a="$1" b="$2"; if [ -n "$a" ] && [ -n "$b" ]; then echo "$a,$b"; else echo "$a$b"; fi; }
 OUT=$OUT/host COPY=1 SHOW=0 ENV="WCPORT=$PORT WCCALLSIGN=HOST ${HOSTENV:-}" $ROOT/scripts/wc3run.sh $DUR "$(join "$route_host" "$HOSTKEYS")" &
 H=$!
-sleep 3
+sleep ${GUEST_DELAY:-3}
 OUT=$OUT/guest COPY=1 SHOW=0 ENV="WCHOST=127.0.0.1 WCPORT=$PORT WCCALLSIGN=GUEST ${GUESTENV:-}" $ROOT/scripts/wc3run.sh $DUR "$(join "$route_guest" "$GUESTKEYS")" &
 G=$!
 wait $H $G

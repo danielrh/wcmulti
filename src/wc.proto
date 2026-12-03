@@ -861,6 +861,17 @@ message NetworkMessage {
     optional Wc3World wc3_world = 135;
     optional Wc3Dead wc3_dead = 136;
     optional Wc3Event wc3_event = 137;
+    optional Wc3Save wc3_save = 138;
+}
+
+// The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
+// when a guest idle in a room has other story flags than the host's; the guest's game loads it (its follows up to
+// `follow_serial` taken by it).
+message Wc3Save {
+    optional uint32 serial = 1;
+    optional uint32 follow_serial = 2;
+    optional bytes save = 3;
+    optional bytes index = 4;
 }
 
 // Wing Commander III (docs/wc3.md).  A pilot says hello; the host answers with its seat.
@@ -880,6 +891,8 @@ message Wc3State {
     optional sint32 scene = 5;
     optional bool in_flight = 6;
     optional string callsign = 7;       // (the host's relays: a guest's name for the other guests)
+    optional uint32 flags_hash = 8;     // the gameflow's story flags (FNV-1a of the 256): another than the host's, a save
+    optional bool following = 9;        // (a guest's) the host's follows not yet all taken
 }
 
 // A pilot in flight, every frame (best effort): its ship as the game has it (position, 32-bit units; orientation 3 x 3
@@ -947,6 +960,8 @@ message Wc3Follow {
     optional sint32 room = 2;
     optional sint32 gump = 3;
     optional uint32 index = 4;
+    optional uint32 flags_hash = 5;     // the host's story flags as the click found them: a guest at another point of
+                                        // the story drops it (and takes the host's campaign instead)
 }
 
 // Raptor: Call of the Shadows (docs/raptor.md).  A pilot says hello; the host answers with its seat.

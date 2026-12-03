@@ -86,6 +86,12 @@ void wc3_land();                    // our flight ended as landed (the host's en
 void wc3_allow_autopilot();         // (a guest's) the host engaged it: ours let through
 void wc3_shot_counts(unsigned *sent, unsigned *made);
 
+// The campaign: the story flags' fingerprint; the host's game saved in slot 99 (done: the save's and the index's bytes,
+// read from C:); a guest's game loading the host's (the files written to C:, load(99) at the room's frame).
+Bit32u wc3_flags_hash();
+void wc3_save_campaign(void (*done)(bool ok, const std::string &save, const std::string &index));
+bool wc3_load_campaign(const std::string &save, const std::string &index);
+
 // The session's (wcnet_wc3_session.cpp).
 void wc3_session_tick();
 void wc3_session_shutdown();

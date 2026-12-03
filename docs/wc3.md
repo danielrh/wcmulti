@@ -134,6 +134,27 @@ Darket#0 blew up the guest's copy as it spawned; the guest's attack on Darket#1 
 saw it blow up; each machine made the other's and the AI's shots (host 99, guest 183); the host blown up landed the
 guest.  Not yet: missiles (fired locally only), the AI's ships' damage shown on a guest's targeting display.
 
+### 5.3 The mission's end and the campaign
+
+The flight's status 0xE4638 is 1 while flying; the landing (0x24D44: the LANDING scene, then 2) ends it as landed, the
+player blown up as 4.  The host's flight leaving 1 lands every guest still flying (its status written 2: its own
+landing's way out, the debriefing and the gameflow after it as the game has them).  A guest's flight over first: the
+host's wingman flies on as the AI (the guest's reports stopped), blown up if the guest was.
+
+The campaign is the host's.  The game's own saves: save(slot, description) 0x88224 writes C:\000000NN.WSG and the index
+C:\WSG_NDX.WSG; load(slot) 0x88AE0 called at a room's frame starts the gameflow again where the save was made (no
+other step needed).  Each state report carries the story flags' fingerprint (FNV-1a of the gameflow's 256 flags); a
+guest idle in a room whose flags are not the host's for 3 s, with no follow of the host's left to take, makes the host
+save its game in slot 99 ("MULTIPLAYER": the description put on the stack by the call trampoline) and send both files
+(Wc3Save); the guest writes them to its C: (DOS's directory cache emptied) and loads slot 99.  A follow carries the
+host's flags as the click found them: a guest at another point of the story drops its follows and takes the campaign
+instead.  So a guest joining with a new game, or with its own saved game, or after a mission whose outcome differed,
+ends up where the host is.  The page keeps `*.WSG` as WC3's saved games.
+
+Verified natively: a guest started 60 s after the host (the host had had its briefing and chosen Hobbes) took the
+host's campaign in the hangar, landed in Flight Control with the host's flags, followed the host to the flight deck,
+launched, made the host's autopilot, met the same Darkets and landed when the host did.
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or
