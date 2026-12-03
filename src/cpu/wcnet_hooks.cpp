@@ -65,6 +65,7 @@ Bit32s wc_net_countdown = 0;  // instructions until the next periodic call
 
 bool W32_Active();                                  // (the Win32 layer, src/w32)
 bool W32_Screenshot(const std::string &path);
+std::string W32_Backtrace(int max);
 
 namespace wc {
 
@@ -2549,7 +2550,8 @@ static void memory_watch() {
         for (int i = 0; i < wlen; i++) {
             Bit8u now = mem_readb(woff + i);
             if (now != wseen[i]) {
-                ::wclog(0, "watch: %08X %02x -> %02x before %08X", woff + i, wseen[i], now, (unsigned)reg_eip);
+                static int shown = 0;
+                if (shown++ < 400) ::wclog(0, "watch: %08X %02x -> %02x before %08X%s", woff + i, wseen[i], now, (unsigned)reg_eip, ::W32_Backtrace(6).c_str());
                 wseen[i] = now;
             }
         }

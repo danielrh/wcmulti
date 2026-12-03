@@ -768,6 +768,22 @@ static Bitu sys_entry() {
 static Bitu exc_entry() { return sys_entry(); }
 
 extern Bit32s wc_net_countdown;
+// The current thread's return addresses into the program's code (a test aid's backtrace).
+std::string W32_Backtrace(int max) {
+	std::string out;
+	W32Thread *t = W32_Current();
+	W32Module *m = W32_MainModule();
+	if (!t || !m) return out;
+	int n = 0;
+	for (Bit32u k = 0; k < 512 && n < max && reg_esp + 4 * k < t->stack_hi; k++) {
+		Bit32u v = mem_readd(reg_esp + 4 * k);
+		if (v > m->base + 0x1000 && v < m->base + 0xad000 && (mem_readb(v - 5) == 0xE8 || mem_readb(v - 2) == 0xFF || mem_readb(v - 3) == 0xFF || mem_readb(v - 6) == 0xFF)) {
+			char b[16]; snprintf(b, sizeof b, " <%08X", v); out += b; n++;
+		}
+	}
+	return out;
+}
+
 static void w32_status() {
 	static int on = -1; static double next = 0;
 	if (on < 0) { const char *e = getenv("W32STAT"); on = e && e[0] == '1'; }

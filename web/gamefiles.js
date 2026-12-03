@@ -998,7 +998,7 @@ export const GAMES = [
   // src/w32, docs/wc4.md): DirectDraw, DirectSound, the movies decoded by libmpeg2 and liba52.
   { id: "wc4", tag: "WC4", title: "Wing Commander IV: The Price of Freedom", short: "Wing Commander IV",
     detect: ["WC4DVD.EXE"], run: "wc4go", multiplayer: false, maxSeats: 1,
-    stream: [/\.VOB$/i, /\.TRE$/i], saves: ["*.WSG"],
+    stream: [/\.VOB$/i, /\.TRE$/i], saves: ["*.WSG"], keep: ["XANLIB.DLL"],
     cycles: 60000, cyclesAuto: true, noRoomOptions: true, screen: [640, 480], prepare: wc4Prepare,
     build: { text: "Wing Commander IV" },
     keys: "<b>Wing Commander IV:</b> in the movies, <kbd>Up</kbd>/<kbd>Down</kbd> (or the mouse) pick a line and <kbd>Enter</kbd> says it, <kbd>Esc</kbd> skips a movie. In flight the mouse, the arrow keys or a joystick steer; <kbd>Space</kbd> (or the left button) fires the guns, <kbd>Enter</kbd> a missile; <kbd>G</kbd> changes the gun, <kbd>M</kbd> the missile; <kbd>+</kbd> and <kbd>-</kbd> the speed, <kbd>Backspace</kbd> stops, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks; <kbd>A</kbd> the autopilot, <kbd>N</kbd> the nav map; <kbd>C</kbd> the comms; <kbd>Alt</kbd>+<kbd>O</kbd> the options, <kbd>Alt</kbd>+<kbd>X</kbd> quits.",
@@ -1222,7 +1222,7 @@ export function legacyAdvice(which) {
 // What an installer leaves beside a game that the game never reads: its folders (GOG's own DOSBox, the
 // redistributables, GOG's support files, the installer's temporary files), GOG's metadata files (goggame-*, the
 // launcher's webcache.zip), documents and shortcuts (manuals as PDF, .lnk, .url) and Windows libraries (.dll: no DOS
-// program loads one).  Everything else under the game's folder is kept, whatever its name: a game's own files can
+// program loads one; Wing Commander IV's Windows program loads XanLib.dll, its registry's `keep`).  Everything else under the game's folder is kept, whatever its name: a game's own files can
 // look like an installer's (TIE Fighter's map icons are RESOURCE\ICONS640.ICO and MAPICONS.ICO; the user,
 // 2026-11-15: "I suspect all files are actually needed that are there in the first place").  Measured over every
 // installer the page takes (GOG's TIE Fighter, Wing Commander 1.01 and its 35th Anniversary Edition, Wing Commander
