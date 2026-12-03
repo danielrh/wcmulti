@@ -63,6 +63,9 @@ Bit16u wc_net_watch_cs[0x10000];   // the segment a watched IP is watched in (0:
 bool wc_net_watch32[0x10000]; // ... and the low words of a 32-bit program's EIPs (TIE Fighter: wcnet_tie.cpp)
 Bit32s wc_net_countdown = 0;  // instructions until the next periodic call
 
+bool W32_Active();                                  // (the Win32 layer, src/w32)
+bool W32_Screenshot(const std::string &path);
+
 namespace wc {
 
 #define g_watch wc_net_watch
@@ -302,6 +305,7 @@ static int rock_onto(int target) {
 // shows of video memory: TIE Fighter's 640x480).  A text mode goes to the
 // same name with .txt instead: its 80 x 25 characters.
 static bool write_screenshot(const std::string &path) {
+    if (::W32_Active()) return ::W32_Screenshot(path);           // (a Windows program's screen: src/w32)
     if (wc::xw640_on()) return wc::xw640_shot(path);       // (X-Wing's)
     if (wc::tie640_on()) return wc::tie640_shot(path);     // (the TIE demo's 640x400 picture; !low= the game's own)
     if (vga.mode == M_TEXT) {

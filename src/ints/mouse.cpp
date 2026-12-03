@@ -458,8 +458,12 @@ void Mouse_AddMickeys(float dx,float dy) {
 	else if (mouse.mickey_y <= -32769.0) mouse.mickey_y += 65536.0;
 }
 
+bool W32_Active();
+void W32_MouseMove(float xrel, float yrel, float x, float y, bool absolute);
+void W32_MouseButton(int button, bool pressed);
 void Mouse_CursorMoved(float xrel,float yrel,float x,float y,bool emulate) {
     //return;
+	if (W32_Active()) { W32_MouseMove(xrel, yrel, x, y, emulate); return; }   // a Windows program's (src/w32)
 	if (wc_net_mouse_divert(xrel, yrel)) return;
 	float dx = xrel * mouse.pixelPerMickey_x;
 	float dy = yrel * mouse.pixelPerMickey_y;
@@ -520,6 +524,7 @@ void Mouse_CursorSet(float x,float y) {
 
 void Mouse_ButtonPressed(Bit8u button) {
 	if (wc_net_mouse_button(button, true)) return;
+	if (W32_Active()) { W32_MouseButton(button, true); return; }
 	switch (button) {
 #if (MOUSE_BUTTONS >= 1)
 	case 0:
@@ -549,6 +554,7 @@ void Mouse_ButtonPressed(Bit8u button) {
 
 void Mouse_ButtonReleased(Bit8u button) {
 	if (wc_net_mouse_button(button, false)) return;
+	if (W32_Active()) { W32_MouseButton(button, false); return; }
 	switch (button) {
 #if (MOUSE_BUTTONS >= 1)
 	case 0:

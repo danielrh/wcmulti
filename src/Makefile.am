@@ -1,6 +1,6 @@
 AM_CPPFLAGS = -I$(top_builddir)/include -I$(top_srcdir)/include -I$(builddir) $(PROTOBUF_CFLAGS)
 
-SUBDIRS = cpu debug dos fpu gui hardware libs ints misc shell platform
+SUBDIRS = cpu debug dos fpu gui hardware libs ints misc shell platform w32
 
 bin_PROGRAMS = dosbox
 
@@ -18,7 +18,7 @@ wc.pb.cc wc.pb.h: $(srcdir)/wc.proto
 
 dosbox_SOURCES = dosbox.cpp wc.pb.cc $(ico_stuff)
 dosbox_LDADD = cpu/libcpu.a debug/libdebug.a dos/libdos.a fpu/libfpu.a  hardware/libhardware.a gui/libgui.a \
-               ints/libints.a misc/libmisc.a shell/libshell.a hardware/serialport/libserial.a libs/gui_tk/libgui_tk.a $(PROTOBUF_LIBS)
+               ints/libints.a misc/libmisc.a shell/libshell.a hardware/serialport/libserial.a libs/gui_tk/libgui_tk.a w32/libw32.a $(PROTOBUF_LIBS)
 EXTRA_dosbox_DEPENDENCIES =
 
 EXTRA_DIST = winres.rc dosbox.ico wc.proto pre.js web_runtime.js wclobby_web.js

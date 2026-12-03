@@ -688,6 +688,7 @@ AC_CONFIG_FILES([
 Makefile
 src/Makefile
 src/cpu/Makefile
+src/w32/Makefile
 src/cpu/core_full/Makefile
 src/cpu/core_normal/Makefile
 src/cpu/core_dyn_x86/Makefile
