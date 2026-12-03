@@ -684,6 +684,7 @@ void W32_ExitProcess(Bit32u code) {
 	INT10_SetVideoMode(3);
 	extern void W32_WaveReset(); W32_WaveReset();
 	extern void W32_DSoundStop(); W32_DSoundStop();
+	extern void W32_MovieStop(); W32_MovieStop();
 	for (size_t i = 0; i < threads.size(); i++) delete threads[i];
 	threads.clear();
 	cur = -1;
@@ -747,10 +748,47 @@ static Bitu sys_entry() {
 static Bitu exc_entry() { return sys_entry(); }
 
 extern Bit32s wc_net_countdown;
+static void w32_status() {
+	static int on = -1; static double next = 0;
+	if (on < 0) { const char *e = getenv("W32STAT"); on = e && e[0] == '1'; }
+	if (!on || W32_Now() < next) return;
+	next = W32_Now() + 5000;
+	static const char *why[] = { "run", "sleep", "msg", "cs", "cb", "dead", "obj" };
+	std::string line;
+	for (size_t i = 0; i < threads.size(); i++) {
+		W32Thread *t = threads[i];
+		char b[128];
+		Bit32u eip = (int)i == cur ? reg_eip : t->eip;
+		snprintf(b, sizeof b, " [%X %s%s eip %08X on %08X", t->id, (int)i == cur ? "*" : "", why[t->wait], eip, t->wait_on);
+		line += b;
+		// the return addresses on its stack (the main module's code)
+		W32Module *m = W32_MainModule();
+		Bit32u sp = (int)i == cur ? reg_esp : t->regs[REGI_SP];
+		int n = 0;
+		for (Bit32u k = 0; k < 256 && n < 8 && sp + 4 * k < t->stack_hi; k++) {
+			Bit32u v = mem_readd(sp + 4 * k);
+			if (m && v > m->base + 0x1000 && v < m->base + 0xad000 && mem_readb(v - 5) == 0xE8) { snprintf(b, sizeof b, " <%08X", v); line += b; n++; }
+		}
+		line += "]";
+	}
+	W32_Log("%.0f s:%s", W32_Now() / 1000, line.c_str());
+	// the functions called most since the last report
+	static std::vector<Bit32u> last;
+	last.resize(apis.size(), 0);
+	std::vector<std::pair<Bit32u, size_t> > d;
+	for (size_t i = 0; i < apis.size(); i++) { if (apis[i].calls > last[i]) d.push_back(std::make_pair(apis[i].calls - last[i], i)); last[i] = apis[i].calls; }
+	std::sort(d.rbegin(), d.rend());
+	line.clear();
+	for (size_t i = 0; i < d.size() && i < 10; i++) { char b[96]; snprintf(b, sizeof b, " %s %u", apis[d[i].second].name.c_str(), d[i].first); line += b; }
+	W32_Log("  calls:%s", line.c_str());
+}
+
 static void w32_tick() {
 	if (!active) return;
+	w32_status();
 	W32_UserTick();
 	W32_WinmmTick();
+	extern void W32_MovieTick(); W32_MovieTick();
 	W32_DisplayTick();
 	if (cur < 0) {
 		int n = pick_next(-1);

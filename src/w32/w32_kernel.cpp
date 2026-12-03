@@ -43,6 +43,16 @@ static W32File *file_of(Bit32u h) {
 	return (W32File *)W32_HandleObj(h);
 }
 
+// A file opened for the layer's own reading (the movies): the drive's object, closed and deleted by the caller.
+DOS_File *W32_OpenDosFile(const std::string &winpath) {
+	char full[DOS_PATHLENGTH]; Bit8u drive;
+	if (!dos_name(winpath, full, drive) || !Drives[drive] || !Drives[drive]->FileExists(full)) return 0;
+	DOS_File *f = 0;
+	if (!Drives[drive]->FileOpen(&f, full, OPEN_READ)) return 0;
+	f->AddRef();
+	return f;
+}
+
 static void CreateFileA(W32Call &c) {
 	std::string name = W32_ReadStr(ARG(0));
 	Bit32u access = ARG(1), disp = ARG(4);

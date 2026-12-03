@@ -702,6 +702,8 @@ src/hardware/serialport/Makefile
 src/ints/Makefile
 src/libs/Makefile
 src/libs/zmbv/Makefile
+src/libs/mpeg2/Makefile
+src/libs/a52/Makefile
 src/libs/gui_tk/Makefile
 src/misc/Makefile
 src/shell/Makefile

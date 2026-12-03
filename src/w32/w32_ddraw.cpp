@@ -45,7 +45,8 @@ static std::vector<Bit32u> gdi_fb(GDI_W * GDI_H, 0);
 static bool gdi_dirty = false;
 Bit32u *W32_GdiPixels(int &w, int &h) { w = GDI_W; h = GDI_H; return &gdi_fb[0]; }
 void W32_GdiDirty() { gdi_dirty = true; }
-bool W32_GdiShown() { return !exclusive || primary_obj < 0; }
+static bool gdi_mode = false;        // FlipToGDISurface: GDI's picture shows until the next Flip
+bool W32_GdiShown() { return !exclusive || primary_obj < 0 || gdi_mode; }
 
 static Bit32u com_alloc(Bit32u bytes) { Bit32u a = com_next; com_next += (bytes + 15) & ~15u; return a; }
 
@@ -111,7 +112,7 @@ static void set_dac(const Bit32u *pal) {
 }
 
 static void present() {
-	if (primary_obj < 0 || !exclusive) return;
+	if (primary_obj < 0 || !exclusive || gdi_mode) return;
 	Obj &p = objs[primary_obj];
 	W32_DisplayMode(p.w, p.h, p.bpp);
 	if (p.bpp == 8 && p.pal >= 0) set_dac(objs[p.pal].entries);
@@ -265,7 +266,7 @@ static void dd_WaitForVerticalBlank(W32Call &c) { c.ret = DD_OK; }
 static void dd_GetVerticalBlankStatus(W32Call &c) { if (ARG(1)) mem_writed(ARG(1), 1); c.ret = DD_OK; }
 static void dd_GetScanLine(W32Call &c) { if (ARG(1)) mem_writed(ARG(1), 0); c.ret = DD_OK; }
 static void dd_GetMonitorFrequency(W32Call &c) { if (ARG(1)) mem_writed(ARG(1), 60); c.ret = DD_OK; }
-static void dd_FlipToGDISurface(W32Call &c) { c.ret = DD_OK; }
+static void dd_FlipToGDISurface(W32Call &c) { if (!gdi_mode) gdi_dirty = true; gdi_mode = true; c.ret = DD_OK; }
 
 static int make_surface(int w, int h, int bpp, Bit32u caps) {
 	int o = new_obj(K_SURF);
@@ -366,7 +367,16 @@ static void s_Flip(W32Call &c) {
 	if (o < 0 || objs[o].back < 0) { c.ret = DDERR_GENERIC; return; }
 	Obj &p = objs[o], &b = objs[p.back];
 	std::swap(p.mem, b.mem);
+	gdi_mode = false;
 	present();
+	// W32FPS=1: the flips a second, every five seconds
+	static int fps_on = -1; static double since = 0; static int flips = 0;
+	if (fps_on < 0) { const char *e = getenv("W32FPS"); fps_on = e && e[0] == '1'; }
+	if (fps_on) {
+		flips++;
+		double now = W32_Now();
+		if (now - since >= 5000) { W32_Log("%.1f frames a second (%.0f s)", flips * 1000.0 / (now - since), now / 1000); since = now; flips = 0; }
+	}
 	c.ret = DD_OK;
 }
 
@@ -537,7 +547,7 @@ static Bit32u make_vtable(const char *iface, const Method *m, int n) {
 void W32_DDrawSetup() {
 	objs.clear(); primary_obj = -1; com_next = W32_COM; cur_mode_w = cur_mode_h = cur_mode_bpp = 0; exclusive = false;
 	std::fill(gdi_fb.begin(), gdi_fb.end(), 0); gdi_dirty = false;
-	disp_w = 640; disp_h = 480; disp_bpp = 8;
+	disp_w = 640; disp_h = 480; disp_bpp = 8; gdi_mode = false;
 	static const Method dd[] = {
 		{"QueryInterface",3,dd_QueryInterface,0}, {"AddRef",1,com_AddRef,0}, {"Release",1,com_Release,0},
 		{"Compact",1,dd_ok,0}, {"CreateClipper",4,dd_CreateClipper,0}, {"CreatePalette",5,dd_CreatePalette,0},
