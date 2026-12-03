@@ -412,9 +412,13 @@ static void SetLastError(W32Call &c) { W32_SetLastError(ARG(0)); }
 
 // ---------------------------------------------------------------- time
 
-static void GetTickCount(W32Call &c) { c.ret = (Bit32u)(W32_Now() + 60000.0); }
+static void GetTickCount(W32Call &c) { if (W32_SpinSleep(c)) return; c.ret = (Bit32u)(W32_Now() + 60000.0); }
 static void QueryPerformanceFrequency(W32Call &c) { mem_writed(ARG(0), 1193182); mem_writed(ARG(0) + 4, 0); c.ret = 1; }
+std::map<Bit32u, Bit32u> w32_qpc_callers;
 static void QueryPerformanceCounter(W32Call &c) {
+	static int prof = -1; if (prof < 0) { const char *e = getenv("W32QPC"); prof = e && e[0] == '1'; }
+	if (prof) w32_qpc_callers[mem_readd(c.esp + 8)]++;
+	if (W32_SpinSleep(c)) return;
 	Bit64u v = (Bit64u)(W32_Now() * 1193.182);
 	mem_writed(ARG(0), (Bit32u)v); mem_writed(ARG(0) + 4, (Bit32u)(v >> 32));
 	c.ret = 1;

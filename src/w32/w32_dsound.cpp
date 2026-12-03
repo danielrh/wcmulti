@@ -180,6 +180,7 @@ static void b_GetCaps(W32Call &c) {
 	c.ret = DS_OK;
 }
 static void b_GetCurrentPosition(W32Call &c) {
+	if (W32_SpinSleep(c)) return;
 	int i = buf_of(ARG(0));
 	if (i < 0) { c.ret = DSERR_INVALIDPARAM; return; }
 	SBuf &b = bufs[i];

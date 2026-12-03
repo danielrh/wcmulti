@@ -263,11 +263,25 @@ const W32Api *W32_ApiAt(Bit32u thunk) {
 
 static std::string api_name(const W32Api &a) { return a.dll + "!" + a.name; }
 
+Bit32u w32_api_serial = 0;
+
+bool W32_SpinSleep(W32Call &c) {
+	W32Thread *t = W32_Current();
+	if (!t) return false;
+	if (t->spin_serial + 1 == w32_api_serial) t->spin_streak++; else t->spin_streak = 0;
+	t->spin_serial = w32_api_serial;
+	if (t->spin_streak < 40) return false;
+	t->spin_streak = 0;
+	W32_Block(c, W32_SLEEP, 0, W32_Now() + 1);
+	return c.blocked;
+}
+
 static Bitu api_entry() {
 	Bit32u t = reg_eip - 4;
 	if (t < W32_THUNKS || t >= W32_THUNKS + apis.size() * 16) { W32_Log("bad api entry at %08X", reg_eip); return CBRET_NONE; }
 	W32Api &a = apis[(t - W32_THUNKS) / 16];
 	a.calls++;
+	w32_api_serial++;
 	W32Call c;
 	c.esp = reg_esp; c.ret = 0; c.ret_edx = reg_edx; c.blocked = false; c.jumped = false; c.thunk = t;
 	if (w32_log && (w32_log > 2 || a.calls <= 20)) {
@@ -627,6 +641,7 @@ W32Thread *W32_NewThread(Bit32u start, Bit32u param, Bit32u stack_bytes, bool su
 	t->exit_code = 0x103;
 	t->ran_since = 0;
 	t->last_error = 0;
+	t->spin_serial = 0; t->spin_streak = 0;
 	t->handle = W32_NewHandle(W32H_THREAD, t);
 	threads.push_back(t);
 	if (w32_log) W32_Log("thread %X at %08X (%08X), stack %08X-%08X", t->id, start, param, t->stack_lo, t->stack_hi);
@@ -781,6 +796,16 @@ static void w32_status() {
 	line.clear();
 	for (size_t i = 0; i < d.size() && i < 10; i++) { char b[96]; snprintf(b, sizeof b, " %s %u", apis[d[i].second].name.c_str(), d[i].first); line += b; }
 	W32_Log("  calls:%s", line.c_str());
+	extern std::map<Bit32u, Bit32u> w32_qpc_callers;
+	if (!w32_qpc_callers.empty()) {
+		std::vector<std::pair<Bit32u, Bit32u> > q;
+		for (std::map<Bit32u, Bit32u>::iterator it = w32_qpc_callers.begin(); it != w32_qpc_callers.end(); ++it) q.push_back(std::make_pair(it->second, it->first));
+		std::sort(q.rbegin(), q.rend());
+		line.clear();
+		for (size_t i = 0; i < q.size() && i < 6; i++) { char b[48]; snprintf(b, sizeof b, " %08X:%u", q[i].second, q[i].first); line += b; }
+		W32_Log("  QPC from:%s", line.c_str());
+		w32_qpc_callers.clear();
+	}
 }
 
 static void w32_tick() {

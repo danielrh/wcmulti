@@ -106,7 +106,12 @@ struct W32Thread {
 	Bit32u exit_code;
 	double ran_since;
 	Bit32u last_error;
+	Bit32u spin_serial, spin_streak;   // the same clock read again and again with nothing between: a busy wait
 };
+extern Bit32u w32_api_serial;           // calls made so far
+// A busy wait on the clock (QueryPerformanceCounter, GetTickCount, GetCurrentPosition): after 40 reads in a row the
+// thread sleeps a millisecond (true: blocked; the call is made again then).
+bool W32_SpinSleep(W32Call &c);
 W32Thread *W32_Current();
 W32Thread *W32_ThreadById(Bit32u id);
 W32Thread *W32_NewThread(Bit32u start, Bit32u param, Bit32u stack_bytes, bool suspended);
