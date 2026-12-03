@@ -1,0 +1,74 @@
+/*
+ *  Wing Commander III: Heart of the Tiger (Origin, 1994): WC3.EXE, a 32-bit flat program (MetaWare High C/C++)
+ *  loaded by Origin's own DPMI loader over JEMM, with paging on.  docs/wc3.md.
+ *
+ *  The program's segment (CS and DS share a base, 0x01000008 in DOSBox with memsize 32) holds the Phar Lap "P3"
+ *  image from offset 0x1000 (unpacked by the loader: the file's image is packed): an EIP and a data address are
+ *  segment offsets, the same on every run (heap objects above the image's BSS).  The layer looks for the program now and then (wc3_tick)
+ *  by the image's first bytes at CS:1000 and a string of its; found, it is watched at a few EIPs.  Nothing of the
+ *  Wing Commander 1/2 layer applies to it (DS stays 0, g_game GAME_NONE, g_session NULL).
+ */
+#ifndef WCNET_WC3_H_
+#define WCNET_WC3_H_
+
+#include <string>
+#include "dosbox.h"
+
+namespace wc {
+
+// The periodic tick (every 999 instructions): the search for the program, its session's tick.
+void wc3_tick();
+
+// A watched EIP came up (the dispatcher, for a 32-bit program's EIPs): ours, if it is one of our places.
+void wc3_check_hooks(Bit32u eip);
+
+// The program is in memory: its segment's base (linear).
+bool wc3_found();
+Bit32u wc3_base();
+
+// The game's memory by segment offset (fault-free: 0 for a page not there).
+Bit8u wc3_r8(Bit32u off);
+Bit16u wc3_r16(Bit32u off);
+Bit32u wc3_r32(Bit32u off);
+void wc3_w8(Bit32u off, Bit8u v);
+void wc3_w16(Bit32u off, Bit16u v);
+void wc3_w32(Bit32u off, Bit32u v);
+
+// A call of the game's function (MetaWare: arguments on the stack) at the next hook place where calls are made; done
+// is told the function's EAX.  At most 32 waiting.
+void wc3_queue_call(Bit32u fn, int nargs, const Bit32u *args, bool (*before)(int tag), void (*done)(int tag, Bit32u eax), int tag);
+bool wc3_in_call();
+
+// The gameflow (the Victory's rooms and the scripts behind them).
+enum {
+    kWc3RoomHangar = 7, kWc3RoomWingman = 9, kWc3RoomFlightControl = 16,    // rooms' ids (their code's first words)
+    kWc3GumpBriefing = 4, kWc3GumpFlightDeck = 19,                          // Flight Control's hotspots
+};
+int wc3_room();                     // the room the gameflow last entered (-1 none yet)
+bool wc3_room_idle();               // the gameflow idle in that room (its frames running, no scene or movie)
+int wc3_gameflow_act();
+int wc3_gameflow_scene();
+bool wc3_in_flight();
+void wc3_set_gump_register(int gump);
+// a gump's code run as a click would run it (in the room's frame: wc3_queue_call's way); before may decline
+void wc3_run_gump_code(Bit32u index, bool (*before)(int tag), void (*done)(int tag, Bit32u eax), int tag);
+void wc3_go_flight_control();       // (idle in a room) the gameflow leaves it for Flight Control
+
+// The session's (wcnet_wc3_session.cpp).
+void wc3_session_tick();
+void wc3_session_shutdown();
+bool wc3_session_active();          // in a room with somebody
+bool wc3_session_host();
+// A click ran a gump's code in a room: told to the guests (the host's) or swallowed (true: a guest's own)
+bool wc3_session_gump(int room, int gump, Bit32u index);
+
+// Research aids: every instruction comes here while one is on (a write watch, the EIP profile).
+bool wc3_tracing();
+void wc3_trace_step();
+
+// The key script's items of ours ("!w3..."): true when taken.
+bool wc3_script_item(const std::string &item, double t);
+
+}  // namespace wc
+
+#endif

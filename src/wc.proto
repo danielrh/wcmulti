@@ -852,6 +852,39 @@ message NetworkMessage {
     // on the branch doom)
     optional IpxHello ipx_hello = 120;
     optional IpxPacket ipx_packet = 121;
+    // Wing Commander III's (from 130: docs/wc3.md)
+    optional Wc3Hello wc3_hello = 130;
+    optional Wc3State wc3_state = 131;
+    optional Wc3Follow wc3_follow = 132;
+}
+
+// Wing Commander III (docs/wc3.md).  A pilot says hello; the host answers with its seat.
+message Wc3Hello {
+    optional string callsign = 1;
+    optional uint32 player = 2;
+    optional uint32 seats = 3;
+}
+
+// A pilot's state, ten times a second out of a flight: where its gameflow is (the room it stands in, -1 none; idle
+// there), the gameflow's act and scene, whether it flies.
+message Wc3State {
+    optional uint32 player = 1;
+    optional sint32 room = 2;
+    optional bool idle = 3;
+    optional sint32 act = 4;
+    optional sint32 scene = 5;
+    optional bool in_flight = 6;
+    optional string callsign = 7;       // (the host's relays: a guest's name for the other guests)
+}
+
+// The host ran one of the gameflow's hotspots the others follow (the briefing, the wingman chosen, the flight deck):
+// the room, the hotspot's gump and the index of its code.  Each guest, idle in that room (brought to it first, for
+// Flight Control), runs the same code.  Serials count from 1 per host session.
+message Wc3Follow {
+    optional uint32 serial = 1;
+    optional sint32 room = 2;
+    optional sint32 gump = 3;
+    optional uint32 index = 4;
 }
 
 // Raptor: Call of the Shadows (docs/raptor.md).  A pilot says hello; the host answers with its seat.

@@ -1,0 +1,86 @@
+# Wing Commander III: Heart of the Tiger, multiplayer
+
+## 1. The brief
+
+The user, 2026-12-02: "We have wing commander I and ii multiplayer. Can we make wing commander iii multiplayer in the
+same way but also have the pilot to the briefing room when the host goes there. Use a similar design but target the 32
+bit binary. We may need special handling for such a large data file in the browser."  And: "we will not need to uprez
+and it's likely to have more active ship slots, etc, which should make it easier to support wingmen as multiplay".
+
+## 2. The install
+
+GOG's `setup_wing_commander_iii_1.4_cs_(76763).exe` + `-1.bin` (1.8 GB).  innoextract gives:
+
+- `DATA.DAT`: ONE ISO 9660 image (1,862,948,864 bytes, volume `WC3_CD1`) holding all four CDs: `CD1MOVIE.TRE` ..
+  `CD4MOVIE.TRE` (~400 MB each: 1.6 GB of movies), `CD1MISS.TRE` .. `CD4MISS.TRE`, `GAMEFLOW.TRE` (17.7 MB),
+  `MISSIONS.TRE` (13 MB), `MOVIES.TRE` (108 MB), `OBJECTS.TRE` (8.8 MB), `WC3.EXE` (1.1 MB), `JEMM.OVL`, drivers.
+- `WC3/WC3.CFG` (the setup), `WC3/WC3.CON` (each CD's TRE list: GOG's names the same image for all four), and
+  `OBJECTS.TRE` (the same bytes as the ISO's) for C:.
+- GOG's DOSBox conf: `mount C ..`, `imgmount D ..\DATA.DAT -t iso`, `d:`, `wc3.exe`; svga_s3, memsize 32, cycles
+  150000, sb16 irq 5.
+
+Natively: `scripts/wc3run.sh` (one machine), `scripts/wc3net-duo.sh` (two over TCP).  The game folder is
+`../wc3game` beside the tree by default (`c/` with the hard-disk files, `DATA.DAT`).
+
+## 3. The program
+
+`WC3.EXE` is Origin's DPMI loader ("ORIGIN SYSTEMS DPMI LOADER", Blue Mu Productions, November 1994) with JEMM (its
+own VCPI/EMS/DPMI host) and a Phar Lap "P3" flat image, MetaWare High C/C++.  The file's image is packed (a 2-byte
+header per 32 KB block), so file offsets drift: read the program from memory.  In DOSBox (memsize 32) CS and DS share
+the base 0x01000008, paging is on, and an EIP or a data address is the segment's offset, the same on every run.  The
+code runs 0x1000..~0xE3000, data to ~0x112000, BSS and the stack (ESP ~0x129160) after, the heap above.  Calls are
+MetaWare's: arguments on the stack (`mov [esp+n]`), the caller pops; EBX/ESI/EDI/EBP kept.  C++ objects carry their
+vtable at +0 (the vtables' first word 0, the methods from +4).
+
+The layer finds it (`wcnet_wc3.cpp`) by the code's first bytes at CS:1000 (`C3 90 90 90 55 8B EC 66 B8 02 09 CD 31`)
+and "Wing Commander III -- Version" at 0x10FBCC.
+
+### 3.1 The gameflow
+
+A bytecode machine runs the rooms' scripts (`f:\wc3\src\gameflow\*.cpp`; its debug dump at 0x783CE names the state):
+
+| what | where |
+|---|---|
+| act, scene, mission, suspended, halt, instruction index | 0xE9100, 0xE9104, 0xE9108, 0xE910C, 0xE9110, 0xE9114 |
+| code (0x1200 dwords) | 0x11FD5C |
+| flags (0x100 dwords) | 0x1247C4 |
+| registers (0x60 dwords) | 0x124F34 |
+| operand evaluator | 0x81550 |
+| execute(index, -1) | 0x81680: statements 0xFACE0000 + n through the table at 0x82F08, 0xFACE7FFF ends |
+
+A room's code begins `FACE0032 <room id>` (the hangar 7, Flight Control 16, the wingman's choice 9) and is entered from
+0x845FC.  A hotspot (a gump) clicked: its handler puts the gump's id in register 6 and calls execute(its code index,
+-1) (the handlers' returns: 0x75833, 0x76C7E, 0x796DA, 0x7982E, 0x79BBE, 0x79FB6, 0x7A8A3, 0x7AA3F, 0x7C5B8,
+0x7D132).  Statements seen: 0x06 n = register 3 := n (the way out of a room: 3 Flight Control, 7 the wingman's
+choice), 0x08 r v register := v, 0x07 f v flag := v, 0x2D n plays scene n (the first mission's briefing 0x1D),
+0x37/0x38 show/hide a gump, 0x03 the act, 0x01 halt.  Register 3 := 3 and register 4 := 1 while a room is idle leaves
+it for Flight Control.  0x863FC runs every frame of a room (the gumps' refresh): our calls into the game are made at its
+entry.
+
+The first mission's Flight Control: gump 4 "Attend BRIEFING" (code index 48), gump 19 "Go to FLIGHT DECK" (index 125);
+the wingman's choice: Hobbes = gump 5 (index 27).  Flags after the briefing: 12, 146, 155, 191; Hobbes chosen: 177.
+
+### 3.2 Space objects
+
+The player's object: `[0x112F7C]` (its name record, "PLAYER").  An object (the name record R): R+0 name (8 bytes),
+R+0x1C a positioned object's vtable (0x10B574), R+0x28 x, y, z (32-bit; y forward, z up; 240 units a second at 1 kps),
+R+0x34 the orientation, 3 x 3 in 8.8 fixed (rows right, forward, up), R+0x5C the speed (24.8: 420 kps = 107520).
+The first mission's objects: PLAYER, HOBBES, Vica1 (the Victory), tcruiser, tdestro2, tdestroy; the list (count at
+0x3D6A94, nodes {object, next} from 0x3D6A98) is heap memory of that run.  The flight model's mover is 0x3799C (a
+virtual; `[ebx+4]` the object): position += velocity at 0x3855D..0x38671; the orientation turned at 0x0A6949..,
+orthonormalized at 0x0A5457...
+
+## 4. Following the host (`wcnet_wc3_session.cpp`)
+
+The host's clicks on Flight Control's briefing and flight deck and any choice in the wingman's room go to the guests
+(Wc3Follow: room, gump, code index, serial).  A guest whose gameflow is idle in that room runs the same code (register
+6 the gump, execute(index, -1) at 0x863FC's entry); one elsewhere is sent to Flight Control first.  A guest's own clicks
+there are swallowed.  Verified natively (`scripts/wc3net-duo.sh`): the guest, left in the hangar, walked to Flight
+Control, saw the briefing, took Hobbes and went to the flight deck with the host.
+
+## 5. Next
+
+1. The launch together (the A key in the bay), the flight: each machine's wingman object is the other pilot (positions,
+   orientation, speed; its AI held), the host's other ships the guests' (puppets), shots, hits, deaths, the end.
+2. The campaign together: a guest takes the host's saved game (same scripts, same flags).
+3. The browser: the 1.86 GB image read on demand (not held in memory), the page's game entry, speed.

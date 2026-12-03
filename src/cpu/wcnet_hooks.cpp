@@ -6,6 +6,7 @@
  *  to a single table lookup; only when IP matches do we read the overlay
  *  stubs to confirm the segment.
  */
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "wc_fprof.h"
@@ -34,6 +35,7 @@
 #include "wcnet_priv.h"
 #include "wcnet_tv.h"
 #include "wcnet_rap.h"
+#include "wcnet_wc3.h"
 #include "wcnet_priv_hires.h"
 #include "wcnet_wch.h"
 #include "wcnet_tiedemo.h"
@@ -410,7 +412,7 @@ static void auto_keys() {
 // "!tail=<slot|npc|foe>[:<km>]", which puts our ship that far behind that one, facing its way
 // (a slot: a number, "npc" the first other ship, "foe" the first of another side),
 // "!say=<text>", which sends a comms message or command ("_" for a space),
-// "!where", which logs where the program is and who called it,
+// "!where", which logs where the program is and who called it, "!quit", which ends the emulator (a rig's script done),
 // "!steer", which logs how the game reads its steering pointer (WC2),
 // "!mem", which logs how much of its heap the game has free (WC2),
 // "!joystick=<1|0>", which puts stick A on the game port or takes it off,
@@ -868,6 +870,11 @@ static void key_script() {
         double fy = colon == std::string::npos ? 0.5 : atof(item.c_str() + colon + 1);
         wclog(2, "key script %.1fs (t=%.1f): pointer to %.2f, %.2f", t, now / 1000.0, fx, fy);
         set_pointer(fx, fy);
+    } else if (item == "!quit") {
+        // the emulator ends here (a rig's script done: its timeout can be generous for a loaded machine)
+        wclog(1, "key script %.1fs (t=%.1f): quit", t, now / 1000.0);
+        fflush(stderr);
+        _exit(0);
     } else if (item == "!cycles") {
         // the emulated CPU's speed now (DOSBox's automatic cycles move it: where they settle) and the real time
         wclog(1, "key script %.1fs (t=%.1f): cycles %d (%s, limit %d, %d%%), real time %.0f ms", t, now / 1000.0, (int)::CPU_CycleMax,
@@ -1260,6 +1267,8 @@ static void key_script() {
         // (Privateer's aids: wcnet_priv.cpp)
     } else if (arm_script_item(item, t)) {
         // (Armada's: wcnet_armada.cpp)
+    } else if (wc3_script_item(item, t)) {
+        // (Wing Commander III's: wcnet_wc3.cpp)
     } else if (lab_script_item(item, t)) {
         // (the walkthrough recorder's items: wcnet_lab.cpp)
     } else {
@@ -2910,6 +2919,10 @@ void wc_net_check_cpu_hooks() {
         arm_trace_step();
         wc_net_countdown = 0;
         tick = ++g_asyncCounter >= 1000;
+    } else if (wc3_tracing()) {
+        wc3_trace_step();       // (Wing Commander III's research aids: every instruction)
+        wc_net_countdown = 0;
+        tick = ++g_asyncCounter >= 1000;
     } else if (watching) {
         // (Debugging: every instruction comes here.)
         memory_watch();
@@ -2938,6 +2951,7 @@ void wc_net_check_cpu_hooks() {
         tdm_tick();
         xw_tick();
         arm_tick();
+        wc3_tick();
         wch_tick();
 #ifdef __EMSCRIPTEN__
         escape_tap();
@@ -2971,6 +2985,7 @@ void wc_net_check_cpu_hooks() {
             tie_check_hooks(ip);
             tv_check_hooks(ip);     // (Terminal Velocity's, wcnet_tv.cpp: each looks only at its own places)
             rap_check_hooks(ip);    // (Raptor's, wcnet_rap.cpp)
+            if (wc3_found()) wc3_check_hooks(ip);   // (Wing Commander III's, wcnet_wc3.cpp)
         }
         return;
     }
