@@ -527,14 +527,16 @@ void follow_think(double now) {
     if (g_follows.empty()) return;
     if (!wc3_room_idle()) return;
     const Follow &f = g_follows.front();
-    if (f.hasFlags && f.flags != wc3_flags_hash()) {
-        // (we are at another point of the story than the host was: its campaign taken instead, the host sends it)
+    const int room = wc3_room();
+    if (room == f.room && f.hasFlags && f.flags != wc3_flags_hash()) {
+        // (we are at another point of the story than the host was: its campaign taken instead, the host sends it.
+        // Compared only in the follow's room: the host's flags were read there, after the room's own entry code, which
+        // sets some (the briefing's end to the wingman room: a second between, the flags not yet the host's))
         wclog(1, "WC3: the host's follow %u is for another point of the story (flags %08x, ours %08x): dropped, the "
                  "host's campaign wanted", (unsigned)f.serial, (unsigned)f.flags, (unsigned)wc3_flags_hash());
         g_follows.clear();
         return;
     }
-    const int room = wc3_room();
     if (room == f.room) {
         g_followRunning = true;
         wc3_run_gump_code(f.index, follow_before, follow_done, (int)f.serial);
