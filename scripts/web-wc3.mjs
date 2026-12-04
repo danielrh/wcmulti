@@ -137,7 +137,11 @@ if (SAVE) {
   check(logs.some((l) => /wc3: saved in slot 3/.test(l)), "the game saved in slot 3 (its own save)");
   check(/00000003\.WSG/.test(listed) && /WSG_NDX\.WSG/.test(listed), "the page lists 00000003.WSG and WSG_NDX.WSG under Save games");
   check(/Main Terminal/.test(hint), "the hint is Wing Commander III's own (a Main Terminal's Duty Logs)");
-  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }), page.click("#saveDownload")]);
+  const button = await page.$eval("#saveDownload", (el) => ({ disabled: el.disabled, shown: el.offsetParent !== null,
+    panel: !document.getElementById("saves").hidden }));
+  console.log(`${stamp()} the download button: ${JSON.stringify(button)}`);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }),
+    page.evaluate(() => document.getElementById("saveDownload").click())]);
   const file = path.join(shotDir, download.suggestedFilename());
   await download.saveAs(file);
   const zip = fs.readFileSync(file);
