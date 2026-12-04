@@ -97,6 +97,7 @@ void wc3_pilot_dead(int seat);      // that pilot's ship blown up: ours of it to
 bool wc3_local_dead();              // our ship blown up
 void wc3_kill_self();               // our ship blown up the game's way (another pilot died: everybody replays)
 bool wc3_death_replays();           // (the game's death box takes R: WC3)
+bool wc3_replay_click(double *fx, double *fy);  // (WC4) the game's Replay a click there once the flight is over
 int wc3_flight_status();            // 1 flying, 2 landed, others ended
 void wc3_land();                    // our flight ended as landed (the host's ended)
 void wc3_allow_autopilot();         // (a guest's) the host engaged it: ours let through

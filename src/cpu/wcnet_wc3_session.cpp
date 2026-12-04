@@ -27,6 +27,7 @@
 #include "net_config.h"
 #include "pic.h"
 #include "keyboard.h"
+#include "mouse.h"
 
 extern std::string incoming_text;   // the line the emulator draws over the picture (sdlmain.cpp)
 
@@ -113,6 +114,10 @@ bool g_endSent = false;
 bool g_deathSent = false;
 double g_deadSince = -1, g_replayAt = -1e9;
 int g_replayKey = 0;
+// (a game whose Replay comes after the flight: WC4) a death of ours: the Replay clicked until a flight begins again
+bool g_replayWanted = false;
+double g_replayWantedAt = 0, g_replayClickAt = -1e9;
+int g_replayClick = 0;              // 0 idle, 1 the pointer there, 2 the button down
 bool g_wasFlying = false;
 bool g_remoteLaunched = false;      // (the other pilot's ship has left the bay this flight)
 int g_launchKey = 0;                // (a guest's launch: 1 the A key down, 2 up; 0 not yet)
@@ -731,6 +736,34 @@ void send_world(Bit32u frame) {
     g_worldsSent++;
 }
 
+// (WC4) after a death, out of the flight: the game's Replay clicked every 2 s from 6 s on until a flight begins (the
+// pointer put there, the left button pressed and let go); two minutes at most
+void replay_tick(double now) {
+    double fx, fy;
+    if (!g_replayWanted || !wc3_replay_click(&fx, &fy)) return;
+    if (wc3_flying()) return;       // (the dying flight's last moments; a new flight's start ends the wait: flight_tick)
+    if (!others() || now - g_replayWantedAt > 120000) {
+        if (g_replayClick == 2) Mouse_ButtonReleased(0);
+        wclog(1, "WC3: no replay made (%s)", others() ? "two minutes" : "alone now");
+        g_replayWanted = false;
+        g_replayClick = 0;
+        return;
+    }
+    if (now - g_replayWantedAt < 6000) return;
+    if (g_replayClick == 0 && now - g_replayClickAt > 2000) {
+        Mouse_CursorMoved(0.0f, 0.0f, (float)fx, (float)fy, false);
+        g_replayClick = 1;
+        g_replayClickAt = now;
+    } else if (g_replayClick == 1 && now - g_replayClickAt > 150) {
+        Mouse_ButtonPressed(0);
+        g_replayClick = 2;
+    } else if (g_replayClick == 2 && now - g_replayClickAt > 300) {
+        Mouse_ButtonReleased(0);
+        g_replayClick = 0;
+        wclog(1, "WC3: Replay (clicked)");
+    }
+}
+
 // In flight: our ship every frame; a guest still in the bay launched (the A key) once the host's ship is out of it.
 void flight_tick(double now) {
     const bool flying = wc3_flying();
@@ -749,6 +782,10 @@ void flight_tick(double now) {
         g_autoWanted = g_autoDone = 0;
         g_hostAutopilots = 0;
         if (!flying) wc3_pilots_reset();
+        if (flying && g_replayWanted) {
+            g_replayWanted = false;
+            wclog(1, "WC3: the mission replayed");
+        }
         wclog(1, "WC3: %s", flying ? "flying" : "out of the flight");
     }
     if (!flying || !others()) return;
@@ -786,8 +823,16 @@ void flight_tick(double now) {
         wc3_session_event(3, status);
         wclog(1, "WC3: our ship blown up: told (everybody replays the mission)");
     }
-    // then (a game whose death box replays: WC3) the game's Replay chosen, R held every 2 s from 6 s on
-    if (dead && wc3_death_replays() && now - g_deadSince > 6000) {
+    // then (a game whose death box replays: WC3) the game's Replay chosen, R held every 2 s from 6 s on; (WC4) clicked
+    // once its flight is over (replay_tick)
+    double fx, fy;
+    const bool byClick = wc3_replay_click(&fx, &fy);
+    if (byClick && wc3_death_replays() && !g_replayWanted && (dead || (g_lastStatus == 1 && status == 4))) {
+        g_replayWanted = true;
+        g_replayWantedAt = now;
+        g_replayClick = 0;
+    }
+    if (dead && !byClick && wc3_death_replays() && now - g_deadSince > 6000) {
         if (g_replayKey == 0 && now - g_replayAt > 2000) {
             KEYBOARD_AddKey(KBD_r, true);
             g_replayKey = 1;
@@ -859,6 +904,7 @@ void wc3_session_tick() {
     }
     if (now - g_stateAt >= kStateEveryMs) send_state(now);
     flight_tick(now);
+    replay_tick(now);
     if (g_noticeAt > 0 && now - g_noticeAt > 6000) {
         incoming_text.clear();
         g_noticeAt = -1;

@@ -157,6 +157,8 @@ struct GameTable {
     Bit32u kPlayerTarget;       // (our ship's target; 0 none known)
     Bit32u kFnShipDtor;         // (a ship's destructor)
     Bit32u kDeathReplays;       // (1: a death's REPLAY / CONTINUE box takes R: everybody replays; 0 the game left alone)
+    int replayClickX, replayClickY; // (thousandths of the screen: the game's Replay chosen with a click there once its
+                                // flight is over: WC4's "Replay the Mission"; 0 the R key in the flight: WC3)
 };
 
 // Wing Commander III 1.4 (GOG's): WC3.EXE, MetaWare High C/C++ under Origin's DPMI loader.  The code's first bytes
@@ -295,6 +297,11 @@ GameTable wc4_table() {
     // in the world; thiscall, the object unused: the world's list given); a ship's type at +0x24, the type's name at
     // its +0x3C (HELLCAT, RAZOR)
     t.kFnMakeShip = 0x43FF30; t.kWorld = 0x4CCBF0; t.kObjType = 0x24; t.kTypeName = 0x3C;
+    // a death (the user's rule: everybody replays the mission): the player's flag [0x4BD1F0] set ends the flight (status
+    // 4); the camera on the blast, then "Colonel Blair, you must now choose: Replay the Mission / Load Saved Game / Exit
+    // the Game" (its lines clicked: keys only move the pointer), Replay at the middle, 46.7% down; then the mission's
+    // objectives screen and the flight again
+    t.kDeathReplays = 1; t.replayClickX = 500; t.replayClickY = 467;
     t.kObjPos = 0x28; t.kObjMat = 0x34;
     t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
     t.kMissileHitsMslArg = 1; t.kMissileHitsOtherArg = 2;
@@ -1718,6 +1725,12 @@ bool wc3_local_dead() {
     return wc3_r8(kPlayerDead) != 0;
 }
 bool wc3_death_replays() { return g_found && kDeathReplays != 0; }
+bool wc3_replay_click(double *fx, double *fy) {
+    if (!g_found || !g_t->replayClickX) return false;
+    *fx = g_t->replayClickX / 1000.0;
+    *fy = g_t->replayClickY / 1000.0;
+    return true;
+}
 void wc3_kill_self() {
     // (the player's death flag: the game's own death follows, its camera on the blast, then Replay / Continue)
     if (!g_found || !kPlayerDead || !kDeathReplays || !wc3_flying() || wc3_r8(kPlayerDead)) return;
