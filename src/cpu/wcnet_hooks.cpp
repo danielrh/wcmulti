@@ -63,6 +63,10 @@ Bit16u wc_net_watch_cs[0x10000];   // the segment a watched IP is watched in (0:
 bool wc_net_watch32[0x10000]; // ... and the low words of a 32-bit program's EIPs (TIE Fighter: wcnet_tie.cpp)
 Bit32s wc_net_countdown = 0;  // instructions until the next periodic call
 
+bool W32_Active();                                  // (the Win32 layer, src/w32)
+bool W32_Screenshot(const std::string &path);
+std::string W32_Backtrace(int max);
+
 namespace wc {
 
 #define g_watch wc_net_watch
@@ -302,6 +306,7 @@ static int rock_onto(int target) {
 // shows of video memory: TIE Fighter's 640x480).  A text mode goes to the
 // same name with .txt instead: its 80 x 25 characters.
 static bool write_screenshot(const std::string &path) {
+    if (::W32_Active()) return ::W32_Screenshot(path);           // (a Windows program's screen: src/w32)
     if (wc::xw640_on()) return wc::xw640_shot(path);       // (X-Wing's)
     if (wc::tie640_on()) return wc::tie640_shot(path);     // (the TIE demo's 640x400 picture; !low= the game's own)
     if (vga.mode == M_TEXT) {
@@ -2525,6 +2530,33 @@ static void dos_call_trace() {
 // Debugging aid: WCNET_WATCH=<hex offset>:<length> logs every change of that
 // part of the data segment with the instruction that follows the write.
 static void memory_watch() {
+    // W32WATCH=<hex linear address>[:<bytes>]: a Windows program's memory (src/w32), where the writer is (its EIP)
+    static int wlen = -1;
+    static Bit32u woff = 0;
+    static Bit8u wseen[64];
+    if (wlen < 0) {
+        const char *env = getenv("W32WATCH");
+        wlen = 0;
+        if (env && env[0]) {
+            woff = (Bit32u)strtoul(env, NULL, 16);
+            const char *colon = strchr(env, ':');
+            wlen = colon ? atoi(colon + 1) : 4;
+            if (wlen > (int)sizeof(wseen)) wlen = sizeof(wseen);
+            for (int i = 0; i < wlen; i++) wseen[i] = mem_readb(woff + i);
+        }
+    }
+    if (wlen > 0) {
+        if (!::W32_Active()) return;
+        for (int i = 0; i < wlen; i++) {
+            Bit8u now = mem_readb(woff + i);
+            if (now != wseen[i]) {
+                static int shown = 0;
+                if (shown++ < 400) ::wclog(0, "watch: %08X %02x -> %02x before %08X%s", woff + i, wseen[i], now, (unsigned)reg_eip, ::W32_Backtrace(6).c_str());
+                wseen[i] = now;
+            }
+        }
+        return;
+    }
     dos_call_trace();
     static int len = -1;
     static Bit16u off = 0;
@@ -2907,7 +2939,8 @@ void wc_net_check_cpu_hooks() {
     static int watching = -1;
     if (watching < 0) {
         const char *env = getenv("WCNET_WATCH");
-        watching = (env && env[0]) ? 1 : 0;
+        const char *w32 = getenv("W32WATCH");
+        watching = ((env && env[0]) || (w32 && w32[0])) ? 1 : 0;
     }
     bool tick = false;
     if (lab_per_instruction()) {

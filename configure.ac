@@ -688,6 +688,7 @@ AC_CONFIG_FILES([
 Makefile
 src/Makefile
 src/cpu/Makefile
+src/w32/Makefile
 src/cpu/core_full/Makefile
 src/cpu/core_normal/Makefile
 src/cpu/core_dyn_x86/Makefile
@@ -701,6 +702,8 @@ src/hardware/serialport/Makefile
 src/ints/Makefile
 src/libs/Makefile
 src/libs/zmbv/Makefile
+src/libs/mpeg2/Makefile
+src/libs/a52/Makefile
 src/libs/gui_tk/Makefile
 src/misc/Makefile
 src/shell/Makefile

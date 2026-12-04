@@ -218,6 +218,8 @@ static Bitu read_p64(Bitu port,Bitu iolen) {
 	return status;
 }
 
+bool W32_Active();
+void W32_KeyEvent(int scancode, bool extended, bool pressed);
 void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed) {
 	if (wc_net_key_filter(keytype, pressed)) return;  // a copilot's key, for the leader's ship (wc_net.h)
 	Bit8u ret=0;bool extend=false;
@@ -347,6 +349,7 @@ void KEYBOARD_AddKey(KBD_KEYS keytype,bool pressed) {
 		E_Exit("Unsupported key press");
 		break;
 	}
+	if (W32_Active()) { W32_KeyEvent(ret, extend, pressed); return; }   // a Windows program's (src/w32)
 	/* Add the actual key in the keyboard queue */
 	if (pressed) {
 		if (keyb.repeat.key == keytype) keyb.repeat.wait = keyb.repeat.rate;		

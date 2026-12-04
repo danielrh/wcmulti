@@ -46,6 +46,7 @@
 #include "os2.h"
 #endif
 void WCNET_ProgramStart(Program * * make);
+void W32_Init(Section *sec);   // the Win32 layer (src/w32)
 #if C_DEBUG
 Bitu DEBUG_EnableDebugger(void);
 #endif
@@ -1719,4 +1720,5 @@ void DOS_SetupPrograms(void) {
 	PROGRAMS_MakeFile("IMGMOUNT.COM", IMGMOUNT_ProgramStart);
 	PROGRAMS_MakeFile("KEYB.COM", KEYB_ProgramStart);
     PROGRAMS_MakeFile("WCNET.COM",WCNET_ProgramStart);
+	W32_Init(0);
 }
