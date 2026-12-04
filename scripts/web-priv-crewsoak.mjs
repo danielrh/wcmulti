@@ -37,6 +37,8 @@ const NAV = Number(env("NAV", "1"));                                  // the nav
 const JUMPS = Number(env("JUMPS", "6"));
 const MAXWAIT = Number(env("MAXWAIT", "90"));
 const TOUGH = env("TOUGH", "1") !== "0";
+const FUEL = env("FUEL", "0") !== "0";                                // the jump drive kept from empty: JUMPS past 6 a cycle
+const MINWAIT = Number(env("MINWAIT", "0"));
 const CYCLES = Number(env("CYCLES", "0"));                            // 0: until HOURS
 const HOURS = Number(env("HOURS", "8"));
 const STOP = env("STOP", "1") !== "0";
@@ -86,9 +88,9 @@ function writeReport(state) {
     L.push("");
     L.push(`**Tally:** ${done.length} cycles, ${jumps} jumps; ${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(", ") || "none yet"}`);
     L.push("");
-    L.push(`**Settings:** ${JUMPS} jumps a cycle, waits 0-${MAXWAIT} s, armour kept ${TOUGH ? "on" : "off"}, ${GUNNERS} gunners; link: lag ${LAG || "0"} ms, jitter ${JITTER || "0"} ms, drop ${DROP || "0"}%; CPU slowed: ${THROTTLE || "no"}; save ${saveName}; page ${pageUrl}${BUILD ? `; build ${BUILD}` : ""}`);
+    L.push(`**Settings:** ${JUMPS} jumps a cycle${FUEL ? " (the jump drive kept from empty)" : ""}, waits ${MINWAIT}-${MAXWAIT} s, armour kept ${TOUGH ? "on" : "off"}, ${GUNNERS} gunners; link: lag ${LAG || "0"} ms, jitter ${JITTER || "0"} ms, drop ${DROP || "0"}%; CPU slowed: ${THROTTLE || "no"}; save ${saveName}; page ${pageUrl}${BUILD ? `; build ${BUILD}` : ""}`);
     L.push("");
-    L.push("What the results mean: PRIVTESTRIG.md in the repository (ok: all jumps made; aborted: ships kept the autopilot or J from working, not a bug; died: the pilot's ship destroyed; FINDING: worth a look -- its folder has the three pages' logs and pictures).");
+    L.push("What the results mean: PRIVTESTRIG.md in the repository (ok: all jumps made; ended: the run's time was up during the cycle; aborted: ships kept the autopilot or J from working, not a bug; died: the pilot's ship destroyed; FINDING: worth a look -- its folder has the three pages' logs and pictures).");
     L.push("");
     const finds = done.filter((c) => c.result === "FINDING");
     L.push(`## Findings (${finds.length})`);
@@ -155,7 +157,7 @@ const PILOT_LOAD = "4:esc,7:!mouse=0.38:0.94,7.5:!button=0:1,7.8:!button=0:0,10:
 const navX = (0.067 + 0.0488 * NAV).toFixed(3);
 const pilotScript = (seed) => `${PILOT_LOAD},50:!mouse=${PAD[0]}:${PAD[1]},50.5:!button=0:1,50.8:!button=0:0,`
   + `59:n,61.5:!mouse=${navX}:0.94,62:!button=0:1,62.3:!button=0:0,63.5:esc,`
-  + `65:!privsoakpilot=${JUMPS}:${MAXWAIT}:${seed}${TOUGH ? ":tough" : ""}`;
+  + `65:!privsoakpilot=${JUMPS}:${MAXWAIT}:${seed}${TOUGH ? ":tough" : ""}${FUEL ? ":fuel" : ""}${MINWAIT ? `:min=${MINWAIT}` : ""}`;
 const gunnerScript = "4:esc,8:!mouse=0.14:0.94,8.3:!button=0:1,8.6:!button=0:0,10:j,10.3:o,10.6:e,11:enter,11.5:a,11.8:c,12.1:e,12.5:enter,"
   + "20:!privsoakgunner,57:!mouse=0.45:0.6,58:!button=0:1,58.3:!button=0:0";     // (held at the pad until the pilot has flown 3 s)
 
@@ -166,6 +168,7 @@ const FINDINGS = [
   [/PRCD\.EXE ended/, "the program ended"],
   [/emulator stopped|Aborted\(|RuntimeError|unreachable|out of memory/i, "the emulator stopped"],
   [/soak: STUCK/, "the pilot stuck at a jump"],
+  [/Privateer: STALL \d+:/, "the game stopped making frames in flight (a freeze)"],
 ];
 
 async function openPage(name, script, room, envs, seedSave) {
@@ -308,7 +311,7 @@ async function cycle(n) {
     const watch = {};
     for (const p of pages) watch[p.name] = { blackSince: -1, hash: 0, sameSince: Date.now(), lastSample: null, seen: 0 };
     let jumpsMade = 0, jShots = 0;
-    const expect = [];          // the pilot's jumps: { to, at, by gunner: times put at its jump point }
+    const gunnerJumps = {}, lagSince = {};
     const mon = path.join(dir, "monitor.tsv");
     fs.writeFileSync(mon, "t\tpage\tlit\tfps\thash\n");
     const scanned = {};
@@ -346,26 +349,15 @@ async function cycle(n) {
             }
             if ((m = /soak: jump (\d+) of \d+ made: system (\d+) -> (\d+)/.exec(l))) {
               jumpsMade = Number(m[1]);
-              expect.push({ k: jumpsMade, to: Number(m[3]), at: now, puts: {}, arrived: {} });
             }
-            if ((m = /Privateer: (\S+) jumped in in /.exec(l))) {
-              // (a gunner's presence: it arrived where we are; the oldest jump it had not made yet)
-              const e = expect.find((x) => !x.arrived[m[1]]);
-              if (e) e.arrived[m[1]] = now;
+            if ((m = /Privateer: (GUNNER\d+) \(pilot \d+\) flying in .* \(why 2\)/.exec(l))) {
+              // (a gunner's presence after its own jump, as we hear it, wherever it arrived)
+              gunnerJumps[m[1]] = (gunnerJumps[m[1]] || 0) + 1;
             }
             if (/soak: all \d+ jumps made/.test(l)) finish("ok", `${jumpsMade} jumps`);
             if (/soak: ABORT/.test(l)) finish("aborted", l.replace(/^.*soak: /, "").slice(0, 160));
             if (/our ship was destroyed/.test(l)) finish("died", l.replace(/^[\d.]+ /, "").slice(0, 160));
           } else {
-            let m;
-            if ((m = /crew: put at the jump point to system (\d+)/.exec(l))) {
-              const to = Number(m[1]);
-              const e = expect.find((x) => x.to === to && !x.arrived[p.name]);
-              if (e) {
-                e.puts[p.name] = (e.puts[p.name] || 0) + 1;
-                if (e.puts[p.name] >= 3) finish("FINDING", `${p.name}: put at the jump point to system ${to} ${e.puts[p.name]} times (not jumping after the pilot)`);
-              }
-            }
             if (/crew: put at the base of sphere \d+ to land/.test(l)) {
               finish("FINDING", `${p.name}: landed while the pilot flies: ${l.replace(/^[\d.]+ /, "").slice(0, 160)}`);
             }
@@ -387,15 +379,18 @@ async function cycle(n) {
           else if (started && now - w.sameSince > FROZEN_S * 1000) finish("FINDING", `${p.name}: the picture unchanged for ${Math.round((now - w.sameSince) / 1000)} s`);
         }
       }
-      // a gunner that has not followed a jump of the pilot's (its presence "jumped in" where the pilot is)
-      for (const e of expect) {
-        for (const p of pages.slice(1)) {
-          if (!e.arrived[p.name] && !e.late && now - e.at > FOLLOW_S * 1000) {
-            e.late = true;
-            finish("FINDING", `${p.name}: not arrived in system ${e.to} ${FOLLOW_S} s after the pilot's jump ${e.k} there (put at its jump point ${e.puts[p.name] || 0} times)`);
-          }
+      // a gunner kept 3 jumps or more behind the pilot for 2 minutes (its jumps counted by its presences after them,
+      // as the pilot hears them: a little lag is the scenario -- the user's six-jump repro had "the turrets a bit behind")
+      for (const p of pages.slice(1)) {
+        const lag = jumpsMade - (gunnerJumps[p.name] || 0);
+        if (lag >= 3) {
+          if (!(p.name in lagSince)) lagSince[p.name] = now;
+          else if (now - lagSince[p.name] > 120000) finish("FINDING", `${p.name}: ${lag} jumps behind the pilot for 2 minutes (the pilot made ${jumpsMade}, it ${gunnerJumps[p.name] || 0})`);
+        } else {
+          delete lagSince[p.name];
         }
       }
+      if ((now - t0) / 3600000 > HOURS) finish("ended", `the run's ${HOURS} hours were up (${jumpsMade} jumps this cycle)`);
     }
     if (result === "ok") await sleep(5000);
   } catch (e) {

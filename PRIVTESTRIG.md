@@ -58,6 +58,12 @@ In the dev sandbox, run it under the reaper, which collects Chrome's orphaned pr
 python3 retrovega/tests/release/reap.py 30000 scripts/web-priv-crewsoak.sh
 ```
 
+As many jumps as possible in 90 minutes (short waits, the jump drive kept from empty, 50 jumps a cycle):
+
+```
+HOURS=1.5 JUMPS=50 FUEL=1 MAXWAIT=12 CYCLE_MIN=45 scripts/web-priv-crewsoak-bg.sh /home/sandbox/dev/dosbox3d/reports
+```
+
 A run of a few cycles, waits up to 30 s, a worse link, and the gunners' computers three times slower:
 
 ```
@@ -101,7 +107,9 @@ It uses about three cores, one per game.
 | `PAD` | `0.60:0.72` | where the ship sits on the base's screen, as fractions x:y (Oxford's; New Detroit's is `0.35:0.40`) |
 | `NAV` | `1` | the nav map's button (0-9) picked before the autopilot; it should be a jump point's nav (Oxford's Nav 1 is the jump to Saxtogue) |
 | `JUMPS` | `6` | jumps a cycle (a jump drive holds 6) |
-| `MAXWAIT` | `90` | the longest wait at a jump point, in seconds (each wait is random, 0 to this) |
+| `MAXWAIT` | `90` | the longest wait at a jump point, in seconds (each wait is random, `MINWAIT` to this) |
+| `MINWAIT` | `0` | the shortest wait |
+| `FUEL` | `0` | `1`: the pilot's jump drive topped up before each J, so a cycle can make more than its 6 jumps |
 | `TOUGH` | `1` | the pilot's armour and shields kept up |
 | `GUNNERS` | `2` | gunner pages |
 | `CYCLES` | `0` | cycles to run; 0 = until `HOURS` |
@@ -113,7 +121,7 @@ It uses about three cores, one per game.
 | `PAGE_ENV` | none | more emulator environment for every page, `K=V,K=V` |
 | `BLACK_S` | `25` | seconds of a black picture that count as a finding |
 | `FROZEN_S` | `150` | seconds of an unchanged picture that count as a finding |
-| `FOLLOW_S` | `60` | seconds a gunner may take to arrive after each of the pilot's jumps |
+| `FOLLOW_S` | `60` | (unused since the lag check: a gunner 3 jumps or more behind the pilot for 2 minutes) |
 | `CYCLE_MIN` | `30` | minutes a cycle may take |
 | `SEED` | the clock | the run's random seed (each cycle's seed is in the summary) |
 | `PORT`, `LOBBY_PORT` | `8895`, `8896` | the page's and the lobby's ports |
@@ -147,6 +155,7 @@ map in flight and find a nav button whose nav point is a jump point (`NAV`).
 | Result | Meaning |
 |---|---|
 | `ok` | all the jumps made |
+| `ended` | the run's `HOURS` were up during the cycle |
 | `aborted` | ships kept the autopilot from flying (two escapes failed), or hostile ships kept J from jumping for two minutes; not a bug, a new cycle starts |
 | `died` | the pilot's ship was destroyed; a new cycle starts |
 | `FINDING` | something worth a look (below) |
@@ -160,9 +169,11 @@ What counts as a finding:
 - **A page problem**: a page error or crash.
 - **A black picture** for `BLACK_S` seconds, or **a frozen picture** for `FROZEN_S` seconds.
 - **A gunner landed** while the pilot flies.
-- **A gunner left behind**:
-  - not arrived `FOLLOW_S` seconds after one of the pilot's jumps, or
-  - put at the same jump point three times without jumping.
+- **A gunner left behind**: 3 jumps or more behind the pilot for 2 minutes (its jumps counted by its presence after
+  each, as the pilot's game hears it).
+- **A freeze**: the emulator's stall watcher saw no flight frame for 8 s in flight (`STALL` lines: where the CPU is,
+  registers, code, each frame's arguments and locals, the stack). The soak's gunner lets go of its trigger when its
+  frames stop: held through a jump, the game waits for the release on a dark picture.
 - **The pilot stuck at a jump**: three tries at J came to nothing with no hostile ship near and no hit taken.
 - **A cycle past `CYCLE_MIN` minutes.**
 

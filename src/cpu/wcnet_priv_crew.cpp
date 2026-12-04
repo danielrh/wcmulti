@@ -228,6 +228,8 @@ struct JumpLoop {
     int made, fails;
     enum State { LAUNCH, AUTO, ESCAPE, APPROACH, STOPPING, JUMPING, WAITING, DONE } state;
     int autoTries, escapes;
+    bool fuel;                      // (:fuel -- the jump drive given a jump before each J: more jumps than its six a cycle)
+    int minWait;                    // (:min=<s> -- the shortest wait)
     double fightSince, retryAt;     // (J kept from jumping by hostile ships: since when; the next J not before)
     double commAt;                  // (the next talk: C, a ship, message 4)
     Bit32s lastPos[3];              // (our place at the last frame, while stopping: its speed)
@@ -515,6 +517,10 @@ bool priv_crew_script_item(const std::string &item, double t) {
         sscanf(item.c_str() + 15, "%d:%d:%u", &j.want, &j.maxWait, &seed);
         j.rng = seed ? seed : 1;
         j.tough = item.find(":tough") != std::string::npos;
+        j.fuel = item.find(":fuel") != std::string::npos;
+        const size_t mn = item.find(":min=");
+        j.minWait = mn != std::string::npos ? atoi(item.c_str() + mn + 5) : 0;
+        if (j.minWait > j.maxWait) j.minWait = j.maxWait;
         const size_t to = item.find(":to=");
         j.to = to != std::string::npos ? atoi(item.c_str() + to + 4) : 0;
         j.on = true;
@@ -523,8 +529,9 @@ bool priv_crew_script_item(const std::string &item, double t) {
         j.commAt = 0;
         j.frameAt = PIC_FullIndex();
         jl_state(JumpLoop::LAUNCH, -1);
-        wclog(1, "key script %.1fs: the soak's pilot: %d jumps, waits of 0 to %d s (seed %u)%s%s", t, j.want, j.maxWait, seed,
-              j.tough ? ", its armour kept" : "", j.to ? (", first to system " + std::to_string(j.to)).c_str() : "");
+        wclog(1, "key script %.1fs: the soak's pilot: %d jumps, waits of %d to %d s (seed %u)%s%s%s", t, j.want, j.minWait, j.maxWait, seed,
+              j.tough ? ", its armour kept" : "", j.fuel ? ", its jump drive kept from empty" : "",
+              j.to ? (", first to system " + std::to_string(j.to)).c_str() : "");
         return true;
     }
     if (item.compare(0, 15, "!privsoakgunner") == 0 && priv_found()) {
@@ -1077,7 +1084,7 @@ void soak_pilot_frame(double now) {
             j.made++;
             j.fails = 0;
             j.fightSince = -1;
-            const int wait = j.maxWait > 0 ? (int)(jl_rand() % (unsigned)(j.maxWait + 1)) : 0;
+            const int wait = j.maxWait > j.minWait ? j.minWait + (int)(jl_rand() % (unsigned)(j.maxWait - j.minWait + 1)) : j.minWait;
             j.waitUntil = now + wait * 1000.0;
             wclog(1, "Privateer: soak: jump %d of %d made: system %d -> %d, %.1f s after J; J again in %d s", j.made, j.want, j.system, sys,
                   (now - j.at) / 1000.0, wait);
@@ -1321,7 +1328,7 @@ void soak_pilot_frame(double now) {
         }
         if (now - j.at > 1500 && now >= j.retryAt && (speed < 40 || now - j.at > 8000)) {
             j.system = sys;
-            const int left = priv_ship_jump_fuel_atleast(0);
+            const int left = priv_ship_jump_fuel_atleast(j.fuel ? 1 : 0);
             priv_tap_key(KBD_j);
             wclog(1, "Privateer: soak: J pressed in system %d at the point to %d (jumps left %d)", sys, p.what, left);
             jl_state(JumpLoop::JUMPING, now);
@@ -1708,8 +1715,12 @@ bool priv_crew_hit(Bit16u target, Bit16u source) {
     return g_role == 2 && !g_ownFlight && target && target == priv_player_ship();
 }
 
+extern double g_flightFrameAt;
 void priv_crew_tick() {
     soak_keys_step();
+    // (the soak's gunner lets go of its trigger once its frames stop -- its jump: held through it, the game waited for
+    // the release and stood on a dark picture; a player lets go -- PRIVSTALLRELEASE showed the frames come back at once)
+    if (g_bot.firing && priv_in_flight() && PIC_FullIndex() - g_flightFrameAt > 500) bot_trigger(false);
     if (!priv_in_flight() && !g_soakKeys.empty() && g_soakKeyDown < 0) g_soakKeys.clear();
     if (g_bot.firing && !priv_in_flight()) bot_trigger(false);
     if (g_jl.burning && !priv_in_flight()) jl_burner(false);
