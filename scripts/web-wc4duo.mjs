@@ -16,7 +16,8 @@
 // both machines clicked the death screen's Replay the Mission, the mission started again on both and each flies the
 // other in Maniac's ship again (Space every 10 s: the objectives screen accepted).
 // PICK=1: the room's mission menu instead (the user's: a mission with no saved game, the first two ships picked): the
-// host's page picks mission C1, a Hellcat for pilot 1 and a Vindicator for pilot 2; checked: the guest's page shows the
+// host's page picks mission C1, a Hellcat for pilot 1 and a Vindicator for pilot 2 (each presses a key at the mission's
+// objectives, as a player does); checked: the guest's page shows the
 // host's picks, both games flew C1 from the start, each machine's own ship and its copy of the other pilot's of the
 // picked types.
 //
@@ -45,7 +46,7 @@ const spaces = (shift) => { const s = []; for (let t = 100; t <= 300; t += 10) s
 const hostScript = PICK ? sorted([pickRoute, "45:a,45.2:-a", process.env.HOST_EXTRA || ""]) : DEATH ? sorted([opening.join(","), spaces(0.5), process.env.HOST_EXTRA || ""]) : sorted([opening.join(","), process.env.HOST_EXTRA ||
   "150:!w3launch=genpir1#0,160:!w3kill=genpir2#0,180:!w3status=2,196:!mouse=0.15:0.5,197:!button=0:1,197.2:!button=0:0",
   after(206, 280, 0).join(",")]);
-const guestScript = PICK ? sorted([pickRoute, process.env.GUEST_EXTRA || ""]) : DEATH ? sorted([opening.join(","), spaces(0.7), process.env.GUEST_EXTRA || "140:!w3poke=4bd1f0:1"])
+const guestScript = PICK ? sorted([pickRoute, "30:space,40:space,50:space", process.env.GUEST_EXTRA || ""]) : DEATH ? sorted([opening.join(","), spaces(0.7), process.env.GUEST_EXTRA || "140:!w3poke=4bd1f0:1"])
   : sorted([opening.join(","), process.env.GUEST_EXTRA || "153:!w3launch=genpir2#0",
   after(186, 280, 1).join(",")]);
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
@@ -154,10 +155,11 @@ if (!PICK) check(has(guest, /WC3: choice \d+: the host's/), "guest: its scenes' 
 const count = (p, re) => p.logs.filter((l) => re.test(l)).length;
 if (PICK) {
   check(has(host, /wc3: the mission picked: missc1/) && has(guest, /wc3: the mission picked: missc1/), "both: mission C1 picked");
-  check(has(host, /PLAYER made a HELLCAT/) && has(host, /maniac made a VINDICAT/), "host: its own ship a Hellcat, the guest's a Vindicator");
-  check(has(guest, /PLAYER made a VINDICAT/) && has(guest, /maniac made a HELLCAT/), "guest: its own ship a Vindicator, the host's a Hellcat");
+  // (the wingman: "maniac" or "maniac2", as the opening's choices had the story)
+  check(has(host, /PLAYER made a HELLCAT/) && has(host, /maniac\w* made a VINDICAT/), "host: its own ship a Hellcat, the guest's a Vindicator");
+  check(has(guest, /PLAYER made a VINDICAT/) && has(guest, /maniac\w* made a HELLCAT/), "guest: its own ship a Vindicator, the host's a Hellcat");
   check(has(host, /wc3: object [0-9a-f]+ c1lexing#0/) && has(guest, /wc3: object [0-9a-f]+ c1lexing#0/), "both: flying C1 (its Lexington)");
-  check(has(host, /pilot 2 flies the wingman's ship here \(maniac\)/) && has(guest, /pilot 1 flies the wingman's ship here \(maniac\)/), "both: the other pilot in the wingman's ship");
+  check(has(host, /pilot 2 flies the wingman's ship here \(maniac\w*\)/) && has(guest, /pilot 1 flies the wingman's ship here \(maniac\w*\)/), "both: the other pilot in the wingman's ship");
 }
 if (DEATH) {
   check(has(guest, /WC3: our ship blown up: told/), "guest: its ship blown up, told");
