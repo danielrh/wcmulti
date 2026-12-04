@@ -1588,13 +1588,13 @@ void read_picks() {
     }
 }
 // The mission override written (the game reads it at its next launch).
-void apply_mission_pick() {
+void apply_mission_pick(bool again = false) {
     if (g_pickMission.empty() || !kMisName) return;
     for (int i = 0; i < 9; i++) wc3_w8(kMisName + (Bit32u)i, i < (int)g_pickMission.size() ? (Bit8u)g_pickMission[i] : 0);
     wc3_w32(g_t->kMisJump1, 1);
     wc3_w32(g_t->kMisJump2, 1);
     wc3_w32(g_t->kMisNumber, 0);
-    wclog(1, "wc3: the mission picked: %s (the game's next launch)", g_pickMission.c_str());
+    wclog(1, "wc3: the mission picked: %s (the game's next launch%s)", g_pickMission.c_str(), again ? ": again" : "");
 }
 // A mission's ship about to be made (the spawn's entry): ours of the pilot's picked type, the wingman's (the other
 // pilot's) of the other's.  The type's name written to our scratch bytes, the spawn's argument pointed there.
@@ -1622,6 +1622,10 @@ void pick_ship_type() {
 
 void wc3_tick() {
     const double now = PIC_FullIndex();
+    // (a picked mission: every launch flies it, a replay's too: the game takes the override once, its first byte
+    // cleared, so it is written again out of a flight)
+    if (g_found && !g_pickMission.empty() && kMisName && SegValue(cs) == g_cs && !wc3_flying() && wc3_r8(kMisName) == 0)
+        apply_mission_pick(true);
     if (g_found && SegValue(cs) == g_cs && getenv("WC3_GFLOG")) gameflow_watch();
     // (the session reads and writes the game's memory: only while the game's own code runs, its pages mapped; in the
     // extender's or DOS's code the same linear addresses are other memory)

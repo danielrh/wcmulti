@@ -526,18 +526,14 @@ function wc4Prepare(FS, root) {
 // leading.  With a mission picked the first two pilots' ships can be other types (the user: "two dropdowns that
 // override the first two ships. They can be different. Like a hellcat and a vindicator"): WC4SHIPS, the hooks give
 // the mission's spawn of our ship and of the wingman's that type.
+// (only those that fly from the start: the others -- C2 on, and the K and L series past KA1 -- need the profiles of
+// their capital ships that the story's earlier missions leave, C2LEXING.IFF, D2INTREP.IFF ...: the game stops with
+// "Application files could not be found" without them; docs/wc4.md)
 const WC4_SERIES = [
   ["A", ["missa1"]],
   ["B", ["missb1", "missb2a", "missb2b", "missb3", "missb4a", "missb4b"]],
-  ["C", ["missc1", "missc2", "missc3"]],
-  ["D", ["missd1", "missd2", "missd3"]],
-  ["E", ["misse1", "misse2"]],
-  ["F", ["missf1", "missf2", "missf3"]],
-  ["G", ["missg1", "missg2", "missg3"]],
-  ["J", ["missj1", "missj2a", "missj2b"]],
-  ["K", ["misska_1", "misskb1", "misskc1", "missk31", "missk4a1", "missk4a2", "misk4b1a", "misk4b1b"]],
-  ["L", ["misslab", "misslbb", "misslcb", "missl3b", "missl4a", "missl4b"]],
-  ["M", ["missm1"]],
+  ["C", ["missc1"]],
+  ["K", ["misska_1"]],
 ];
 // (a mission's short name: its file's without "miss"/"mis", upper case: B2a, K4b1a)
 const wc4Code = (file) => { const c = file.replace(/^mis+/, ""); return c.charAt(0).toUpperCase() + c.slice(1).replace("_", ""); };
@@ -546,7 +542,9 @@ const wc4Code = (file) => { const c = file.replace(/^mis+/, ""); return c.charAt
 const WC4_SHIPS = [
   { type: "HELLCAT", name: "Hellcat V" },
   { type: "VINDICAT", name: "Vindicator" },
+  { type: "BANNEW", name: "Banshee" },
   { type: "LONGBOW2", name: "Longbow (bomber)" },
+  { type: "RAZOR", name: "Razor (pirate)" },
 ];
 const WC4_CAMPAIGN = {
   series: WC4_SERIES.map(([letter, files], k) => ({ series: k + 1, group: `Series ${letter}`, name: `Series ${letter}`, files, missions: files.map(wc4Code) })),

@@ -208,8 +208,21 @@ static void GetDC(W32Call &c) { c.ret = 0xDC000000 | (ARG(0) & 0xffffff); }
 static void ReleaseDC(W32Call &c) { c.ret = 1; }
 static void FillRect(W32Call &c);
 static void DrawTextA(W32Call &c);
+std::string W32_Backtrace(int max);
 static void MessageBoxA(W32Call &c) {
-	W32_Log("MessageBox [%s] %s", W32_ReadStr(ARG(2)).c_str(), W32_ReadStr(ARG(1)).c_str());
+	W32_Log("MessageBox [%s] %s (from %s)", W32_ReadStr(ARG(2)).c_str(), W32_ReadStr(ARG(1)).c_str(), W32_Backtrace(10).c_str());
+	if (getenv("W32BOXSTRINGS")) {
+		// (research: the strings the stack points to, a file's name among them)
+		std::string seen;
+		for (Bit32u a = c.esp; a < c.esp + 0x2000 && seen.size() < 600; a += 4) {
+			const Bit32u p = mem_readd(a);
+			if (p < 0x100000 || p > 0x3F00000) continue;
+			std::string t;
+			for (Bit32u k = 0; k < 64; k++) { const Bit8u ch = mem_readb(p + k); if (!ch) break; if (ch < 32 || ch > 126) { t.clear(); break; } t += (char)ch; }
+			if (t.size() >= 4 && (t.find('.') != std::string::npos || t.find('\\') != std::string::npos)) seen += " [" + t + "]";
+		}
+		W32_Log("  strings on the stack:%s", seen.c_str());
+	}
 	c.ret = (ARG(3) & 0xf) == 4 ? 6 : 1;   // Yes for Yes/No, else OK
 }
 static void LoadIconA(W32Call &c) { c.ret = 0x1C0; }

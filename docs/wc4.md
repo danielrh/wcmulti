@@ -156,14 +156,21 @@ WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines o
   (WC4MISSION=<name>).  The names, from the running game's LOOKMISN for the numbers 0..38: missa1, missb1, missb2a,
   missb2b, missb3, missb4a, missb4b, missc1..3, missd1..3, misse1..2, missf1..3, missg1..3, missj1, missj2a,
   missj2b, misska_1, misskb1, misskc1, missk31, missk4a1, missk4a2, misk4b1a, misk4b1b, misslab, misslbb, misslcb,
-  missl3b, missl4a, missl4b, missm1.  The page's menu has them by series (A, B, ... M); none picked, the story.
+  missl3b, missl4a, missl4b, missm1.  Nine fly from the start: A1, B1, B2a, B2b, B3, B4a, B4b, C1 and KA1 (the
+  page's menu has those, by series; none picked, the story).  The others stop the game ("Application files could not
+  be found on the local hard drive or on any CD ROM drive") for a capital ship's AI profile named after the mission's
+  object, ..\..\DATA\PROFILE\C2LEXING.IFF, D2INTREP.IFF, E1INTREP.IFF (the MessageBox's research aid
+  W32BOXSTRINGS=1 lists the stack's strings): not in any disc's archives (each disc's SPECIALn.TRE has about 200
+  profiles; WC4.CDS lists a disc's archives, the -c<n> switch picks the disc at the start: tried 1..6 for C2) and not
+  written to the disk by a mission flown before; where the story gets them is not known yet.
+- The ship types (read from the missions' own ships): HELLCAT, VINDICAT, BANNEW (the Banshee), LONGBOW2, RAZOR
+  (pirates), HELLCAM, GHOST, LEXINGTN, INTREPID, TRSHUT; the page offers the first five, each checked flown.
 - The first two pilots' ships (the user: "two dropdowns that override the first two ships. They can be different.
   Like a hellcat and a vindicator"): WC4SHIPS=<type>,<type> (pilot 1, pilot 2).  The mission makes its ships with
   0x43FF30(type, name, ...); at its entry the hooks point the type at our own copy of the picked one (the Win32
   layer's scratch bytes, 0x12C000) for our ship (PLAYER) and the mission's first wingman's (the first other pilot's),
   each machine by its seat.  A type must be one the game has (an unknown name stops it: "Application files could not
-  be found"): HELLCAT, VINDICAT, LONGBOW2 ... (ships' types read from the running game: a ship's +0x24, the type's
-  name at +0x3C).  The cockpit stays the mission's (its file names it).  Checked natively: mission C1, the host in a
+  be found"): a ship's type is at its +0x24, the type's name at +0x3C.  The cockpit stays the mission's (its file names it).  Checked natively: mission C1, the host in a
   Hellcat, the guest in a Vindicator, each machine's copy of the other of the other's type.
 - (The ship table at [0x4BC018], [0x4BBFF8] entries of 0x15C, index [0x4B33DC], is the ship choice screen's: the
   mission's own ship wins over it.)
