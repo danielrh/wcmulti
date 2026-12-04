@@ -143,6 +143,9 @@ private:
     std::deque<std::pair<double, std::string> > heldBestEffort_;
     double heldAfter_ = 0;
     bool heldFailed_ = false;
+    bool park(MessageCategory cat, const NetworkMessage &msg);
+    bool unpark(MessageCategory cat, NetworkMessage &msg);
+    size_t parkedBytes_[NUM_CATEGORIES] = { 0 };
     std::deque<NetworkMessage> queues_[NUM_CATEGORIES];
 };
 
