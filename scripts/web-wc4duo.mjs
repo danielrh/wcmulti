@@ -130,8 +130,10 @@ check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both flew");
 check(has(host, /pilot 2 flies the wingman's ship here \(a1maniac\)/) && has(guest, /pilot 1 flies the wingman's ship here \(a1maniac\)/),
   "both: the other pilot in Maniac's ship");
 check(has(guest, /wc3: @0's \w+ missile launched here at genpir1#0/), "guest: the host's missile launched from its ship there, at the same pirate");
-check(has(host, /wc3: @1's \w+ missile launched here at genpir1#0/), "host: the guest's missile launched from its ship there, at the same pirate");
-check(has(guest, /wc3: genpir2#0 blown up \(the host's\)/), "guest: the pirate the host blew up blown up there");
+// (the guest's missile: launched from its ship on the host; at the pirate if it still lives then, the host's own
+// missile may have got it first: then at nothing. A ship's death is told by its owner: the host's here)
+check(has(host, /wc3: @1's \w+ missile launched here at (genpir1#0|nothing)/), "host: the guest's missile launched from its ship there (at the same pirate, or at nothing when the host's got it first)");
+check(has(guest, /wc3: genpir2#0 blown up \((the host's|its owner's)\)/), "guest: the pirate the host blew up blown up there");
 check(has(guest, /flight is over: landing|landed: landing with the host/), "guest: landed when the host's flight ended");
 check(has(guest, /WC3: following the host: gump \d+'s code \(index \d+\) in room -12/), "guest: followed the host's click in the hangar");
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
