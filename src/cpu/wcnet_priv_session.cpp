@@ -2303,7 +2303,8 @@ void take_scene(const PrivScene &sc, int seat) {
         p->pod = c.pod();
         if (p->pod) {
             p->cargo.clear();
-            for (int k = 0; k < c.cargo_size(); k++) p->cargo.push_back(c.cargo(k));
+            // (a pod holds eight records of the game's at most, each a far block the game allocates for it)
+            for (int k = 0; k < c.cargo_size() && p->cargo.size() < 8; k++) p->cargo.push_back(c.cargo(k));
             p->units = (int)c.units();
         }
     }

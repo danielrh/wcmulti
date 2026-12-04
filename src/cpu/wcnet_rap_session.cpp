@@ -263,10 +263,16 @@ void handle(Peer *p, NetworkMessage &msg) {
             snprintf(line, sizeof(line), "%s joined as pilot %d of %d", p->callsign.c_str(), player + 1, g_net->seats);
             notice(line);
         } else {
+            // (the host's word for our seat: one of the seats kept here, as an index must be)
+            if (h.has_player() && (h.player() < 1 || h.player() >= (Bit32u)kMaxSeats)) {
+                wclog(1, "Raptor: the host gave us seat %u, past the %d we keep: left", (unsigned)h.player(), (int)kMaxSeats);
+                p->conn.close();
+                return;
+            }
             p->callsign = h.callsign();
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
-            if (h.has_seats() && h.seats() >= 2) g_net->seats = std::min((int)kMaxSeats, (int)h.seats());
+            if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
             g_net->remotes[0].callsign = h.callsign();
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d", p->callsign.c_str(), g_net->self + 1, g_net->seats);
@@ -274,6 +280,8 @@ void handle(Peer *p, NetworkMessage &msg) {
         }
     } else if (msg.has_rap_state()) {
         if (!p->hello) return;
+        // (a pilot tells kMaxShots shots, three values each and a few more; every one is drawn each frame, and relayed)
+        if (msg.rap_state().shot_size() > 4 * kMaxShots) return;
         const int seat = g_net->host ? p->player : (msg.rap_state().has_player() ? (int)msg.rap_state().player() : 0);
         if (g_net->host && seat >= 0 && seat < kMaxSeats) g_net->remotes[seat].callsign = p->callsign;
         take_state(msg.rap_state(), seat);
@@ -289,7 +297,7 @@ void handle(Peer *p, NetworkMessage &msg) {
         const RapHits &h = msg.rap_hits();
         if (h.run() && h.run() == g_run && g_inWave) {
             std::vector<std::pair<int, int> > hits;
-            for (int i = 0; i + 1 < h.hit_size(); i += 2) hits.push_back(std::make_pair((int)h.hit(i), (int)h.hit(i + 1)));
+            for (int i = 0; i + 1 < h.hit_size() && i < 2 * 4096; i += 2) hits.push_back(std::make_pair((int)h.hit(i), (int)h.hit(i + 1)));
             rap_take_hits(hits);
         }
         NetworkMessage out;

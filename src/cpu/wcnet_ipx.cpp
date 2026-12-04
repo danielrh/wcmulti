@@ -180,6 +180,7 @@ void handle(Peer *p, const NetworkMessage &msg) {
         return;
     }
     if (msg.has_ipx_packet()) {
+        if (!p->known) return;   // (a machine says who it is first: no packets from a stranger's connection)
         const std::string &data = msg.ipx_packet().data();
         if (data.size() < kHeader || data.size() > kMaxPacket) {
             g_bad++;

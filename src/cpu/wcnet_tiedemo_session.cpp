@@ -1519,7 +1519,7 @@ void take_frame(Peer *from, const TieFrame &f) {
     // (how far this pilot's machine has dealt with our hits: this frame's figures have those)
     if (f.hit_acks_size() > 0) {
         g_net->ackKnown[owner] = true;
-        if (g_net->self < f.hit_acks_size() && f.hit_acks(g_net->self) > g_net->ackSeen[owner]) g_net->ackSeen[owner] = f.hit_acks(g_net->self);
+        if (g_net->self >= 0 && g_net->self < f.hit_acks_size() && f.hit_acks(g_net->self) > g_net->ackSeen[owner]) g_net->ackSeen[owner] = f.hit_acks(g_net->self);
     }
     for (int i = 0; i < f.craft_size() && tdm_in_flight(); i++) {
         const TieCraft &c = f.craft(i);
@@ -1575,10 +1575,17 @@ void handle(Peer *p, NetworkMessage &msg) {
             notice(line);
             send_state(true);
         } else {
+            // (the host's word for our seat is an index here -- the spare craft, the hit acks -- and it is given once)
+            if (p->hello) return;
+            if (h.has_player() && (h.player() < 1 || h.player() >= (Bit32u)kMaxSeats)) {
+                wclog(1, TDM_GAME ": the host gave us seat %u, past the %d we keep: left", (unsigned)h.player(), (int)kMaxSeats);
+                p->conn.close();
+                return;
+            }
             p->callsign = h.callsign();
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
-            if (h.has_seats() && h.seats() >= 2) g_net->seats = std::min((int)kMaxSeats, (int)h.seats());
+            if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
             g_net->remotes[0].callsign = h.callsign();
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d", p->callsign.c_str(), g_net->self + 1, g_net->seats);

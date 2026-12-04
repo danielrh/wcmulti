@@ -630,7 +630,9 @@ void take_owners(const TvOwners &w) {
     const double now = PIC_FullIndex();
     std::vector<int> owner(g_objs.size(), 0);
     for (int k = 0; k < w.index_size() && k < w.owner_size(); k++) {
-        if ((int)w.index(k) < (int)owner.size()) owner[w.index(k)] = (int)w.owner(k);
+        // (the index is the wire's, any 32 bits: compared unsigned, so that none is negative after a cast)
+        const Bit32u at = w.index(k);
+        if (at < owner.size()) owner[at] = (int)w.owner(k);
     }
     for (size_t i = 0; i < g_objs.size(); i++) {
         if (g_objs[i].owner != owner[i]) {
@@ -669,10 +671,16 @@ void handle(Peer *p, NetworkMessage &msg) {
                      kLookNames[look_index(g_looks[player])]);
             notice(line);
         } else {
+            // (the host's word for our seat: one of the seats kept here, as an index must be)
+            if (h.has_player() && (h.player() < 1 || h.player() >= (Bit32u)kMaxSeats)) {
+                wclog(1, "Terminal Velocity: the host gave us seat %u, past the %d we keep: left", (unsigned)h.player(), (int)kMaxSeats);
+                p->conn.close();
+                return;
+            }
             p->callsign = h.callsign();
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
-            if (h.has_seats() && h.seats() >= 2) g_net->seats = std::min((int)kMaxSeats, (int)h.seats());
+            if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
             g_net->remotes[0].callsign = h.callsign();
             g_net->remotes[0].look = kLooks[look_index(h.look())];
             char line[160];
@@ -712,6 +720,7 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_tv_spawn()) {
         if (!p->hello) return;
         const int seat = g_net->host ? p->player : (int)msg.tv_spawn().player();
+        if (seat < 0 || seat >= kMaxSeats) return;   // (the host's word for whose it is: take_spawns reads remotes[seat])
         if (g_spawnsIn.size() < 64) g_spawnsIn.push_back(std::make_pair(seat, msg.tv_spawn()));   // (a list has a cap)
         NetworkMessage out;
         *out.mutable_tv_spawn() = msg.tv_spawn();
@@ -1295,7 +1304,9 @@ bool tv_session_level_call(int *index) {
         return true;
     }
     g_holdNoLevel = false;
-    if (h.known && now - h.at < kStateStaleMs && (h.flying || h.inLevel) && h.level >= 0) {
+    // (the host's level is an index into the campaign's table of level names, written below and flown by the game)
+    if (h.known && now - h.at < kStateStaleMs && (h.flying || h.inLevel) && h.level >= 0 &&
+        h.level < std::min(64, (int)tv_r32(tv_data(tvsig::D_LEVEL_COUNT)))) {
         if (*index != h.level) wclog(1, "Terminal Velocity: the host's level %d (%s) flown, not %d", h.level, h.levelName.c_str(), *index);
         *index = h.level;
         if (!h.levelName.empty() && h.levelName.size() < 0x27) {

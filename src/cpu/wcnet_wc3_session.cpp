@@ -309,10 +309,16 @@ void handle(Peer *p, NetworkMessage &msg) {
             snprintf(line, sizeof(line), "%s joined as pilot %d of %d", p->callsign.c_str(), player + 1, g_net->seats);
             notice(line);
         } else {
+            // (the host's word for our seat: one of the seats kept here, as an index must be)
+            if (h.has_player() && (h.player() < 1 || h.player() >= (Bit32u)kMaxSeats)) {
+                wclog(1, "WC3: the host gave us seat %u, past the %d we keep: left", (unsigned)h.player(), (int)kMaxSeats);
+                p->conn.close();
+                return;
+            }
             p->callsign = h.callsign();
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
-            if (h.has_seats() && h.seats() >= 2) g_net->seats = std::min((int)kMaxSeats, (int)h.seats());
+            if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
             g_net->remotes[0].callsign = h.callsign();
             if (h.choice_serial() > g_choiceTaken) g_choiceTaken = h.choice_serial();  // (the host's choices before us: not ours to wait for)
             char line[200];

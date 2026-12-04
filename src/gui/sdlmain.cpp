@@ -1695,7 +1695,11 @@ static void DrawText(Bitu x,Bitu y,const char * text,Bit8u color, Bit8u *surface
                     break; // simple word wrap
                 }
             }
-		Bit8u * font=&int10_font_14[(*text)*14];
+        // The text is another player's (a chat line, a callsign): a wrap moves down a row
+        // that y never counts, so the glyph's own 14 rows are checked against the surface's
+        // end; and a byte over 0x7F is a font index, not a negative one.
+        if (draw + 13 * pitch + 8 * step > end_draw) break;
+		Bit8u * font=&int10_font_14[(Bit8u)(*text)*14];
 		Bitu i,j;Bit8u * draw_line=draw;
 		for (i=0;i<14;i++) {
 			Bit8u map=*font++;

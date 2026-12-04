@@ -794,7 +794,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             g_net->self = h.has_player() ? (int)h.player() : 1;
             g_net->pilots[0].callsign = h.callsign();
             if (h.has_seats() && h.seats() >= 2) {
-                g_net->seats = std::min((int)kMaxSeats, (int)h.seats());
+                g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());   // (compared unsigned: none negative after a cast)
             }
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d: fly the mission the host flies", p->callsign.c_str(), g_net->self + 1,
