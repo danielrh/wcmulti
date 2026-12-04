@@ -57,6 +57,17 @@ A run of a few cycles, waits up to 30 s, a worse link, and the gunners' computer
 CYCLES=5 MAXWAIT=30 LAG=50-250 JITTER=0-80 THROTTLE=3 OUT=/tmp/soak1 scripts/web-priv-crewsoak.sh
 ```
 
+To leave it running on its own for hours, detached from the terminal (it carries on if the terminal or session that
+started it goes away), with a report you can read as it goes:
+
+```
+HOURS=4 scripts/web-priv-crewsoak-bg.sh /home/sandbox/dev/dosbox3d/reports
+```
+
+That makes `reports/crewsoak-<UTC date-time>/` and prints how to stop it (`kill -- -<pid>`). Its defaults differ from
+the plain script's: findings are counted and the soak goes on (`STOP=0`), and each cycle gets a player's link (`LAG=20-250`,
+`JITTER=0-100`; set `LAG= JITTER=` for none).
+
 To soak the site as players have it, once the aids are deployed:
 
 ```
@@ -107,6 +118,11 @@ map in flight and find a nav button whose nav point is a jump point (`NAV`).
 
 ## What it writes
 
+- `OUT/REPORT.md`: the run at a glance, rewritten after every cycle and once a minute during one: its state, the
+  tally, the settings and the build, the findings first (each with links to its pages' pictures and logs, and the
+  game's own lines that matter), then a table of every cycle. If `OUT` is inside a folder named `reports`, that folder's
+  `README.md` lists every run with its tally.
+
 - `OUT/run.log`: the run as it went: each cycle's start, the jumps, findings and a tally.
 - `OUT/summary.tsv`: a line a cycle: its result, the jumps made, minutes, seed, link settings, and a note.
 - `OUT/cycle-NNN/`:
@@ -125,6 +141,7 @@ map in flight and find a nav button whose nav point is a jump point (`NAV`).
 | `aborted` | ships kept the autopilot from flying (two escapes failed), or hostile ships kept J from jumping for two minutes; not a bug, a new cycle starts |
 | `died` | the pilot's ship was destroyed; a new cycle starts |
 | `FINDING` | something worth a look (below) |
+| `harness` | the rig's own trouble (a page that did not come up, the browser gone); after three in a row the browser is started anew |
 
 What counts as a finding:
 

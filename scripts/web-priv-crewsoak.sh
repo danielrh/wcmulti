@@ -47,6 +47,10 @@ fi
 trap 'kill $LPID $HPID 2>/dev/null' EXIT
 sleep 1
 HRS=${HOURS:-8}
+# (the report names the build: the tree's commit and the stamp in the wasm the page serves)
+if [ -f "$ROOT/web/dist/dosbox.wasm" ] && [ "$PAGE_URL" = "http://localhost:$PORT/" ]; then
+  export BUILD="tree $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null), wasm $(strings -n 8 "$ROOT/web/dist/dosbox.wasm" | grep -a 'built with' | grep -av SDL | head -1 | cut -d' ' -f1)"
+fi
 PLAYWRIGHT_DIR="$PW" timeout -s KILL $(awk "BEGIN { print int(($HRS * 60 + 45) * 60) }") node "$ROOT/scripts/web-priv-crewsoak.mjs" "$PAGE_URL" \
     "http://127.0.0.1:$LOBBY_PORT" "$GAME_FILE" 2>&1 | tee -a "$OUT/run.log"
 exit "${PIPESTATUS[0]}"

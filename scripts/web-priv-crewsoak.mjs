@@ -65,18 +65,88 @@ const pickRange = (spec) => {
   return String(Math.round(b === undefined || isNaN(b) ? a : a + (b - a) * rand()));
 };
 const summary = path.join(OUT, "summary.tsv");
+const BUILD = env("BUILD", "");
+const runStarted = new Date();
+const done = [];            // the cycles so far, for REPORT.md
+let nowStatus = "starting";
+const md = (x) => String(x).replace(/\|/g, "\\|").replace(/\n/g, " ");
+// REPORT.md in OUT, rewritten after every cycle and once a minute during one (a run that ends without us still leaves it
+// whole); and, when OUT sits in a folder called reports, that folder's README.md: every run's report and its tally
+function writeReport(state) {
+  try {
+    const tally = {};
+    let jumps = 0;
+    for (const c of done) { tally[c.result] = (tally[c.result] || 0) + 1; jumps += c.jumps; }
+    const hrs = ((Date.now() - t0) / 3600000).toFixed(2);
+    const L = [];
+    L.push(`# Privateer crew soak: ${runStarted.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+    L.push("");
+    L.push(`**State:** ${state} (${hrs} of ${HOURS} hours; updated ${new Date().toISOString().slice(0, 19).replace("T", " ")} UTC)`);
+    L.push("");
+    L.push(`**Tally:** ${done.length} cycles, ${jumps} jumps; ${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(", ") || "none yet"}`);
+    L.push("");
+    L.push(`**Settings:** ${JUMPS} jumps a cycle, waits 0-${MAXWAIT} s, armour kept ${TOUGH ? "on" : "off"}, ${GUNNERS} gunners; link: lag ${LAG || "0"} ms, jitter ${JITTER || "0"} ms, drop ${DROP || "0"}%; CPU slowed: ${THROTTLE || "no"}; save ${saveName}; page ${pageUrl}${BUILD ? `; build ${BUILD}` : ""}`);
+    L.push("");
+    L.push("What the results mean: PRIVTESTRIG.md in the repository (ok: all jumps made; aborted: ships kept the autopilot or J from working, not a bug; died: the pilot's ship destroyed; FINDING: worth a look -- its folder has the three pages' logs and pictures).");
+    L.push("");
+    const finds = done.filter((c) => c.result === "FINDING");
+    L.push(`## Findings (${finds.length})`);
+    L.push("");
+    if (!finds.length) L.push("None yet.");
+    for (const c of finds) {
+      L.push(`- **Cycle ${c.n}** (${c.started.slice(11, 16)} UTC, ${c.jumps} jumps, lag ${c.lag || 0} ms, jitter ${c.jitter || 0} ms): ${md(c.note)}`);
+      L.push(`  - folder: [${c.dir}](${c.dir}/) -- pictures ${["PILOT", ...names.slice(1)].map((n) => `[${n}](${c.dir}/finding-${n}.png)`).join(" ")}, logs ${names.map((n) => `[${n}](${c.dir}/${n}.log)`).join(" ")}`);
+      for (const x of c.extra || []) L.push(`  - ${md(x)}`);
+    }
+    L.push("");
+    L.push("## Cycles");
+    L.push("");
+    L.push("| # | started (UTC) | result | jumps | minutes | lag ms | jitter ms | gunners' volleys | note |");
+    L.push("|---|---|---|---|---|---|---|---|---|");
+    for (const c of done) {
+      L.push(`| [${c.n}](${c.dir}/) | ${c.started.slice(11, 16)} | ${c.result} | ${c.jumps} | ${c.minutes} | ${c.lag || 0} | ${c.jitter || 0} | ${c.volleys} | ${md(c.note).slice(0, 160)} |`);
+    }
+    L.push("");
+    fs.writeFileSync(path.join(OUT, "REPORT.md.tmp"), L.join("\n"));
+    fs.renameSync(path.join(OUT, "REPORT.md.tmp"), path.join(OUT, "REPORT.md"));
+    const parent = path.dirname(path.resolve(OUT));
+    if (path.basename(parent) === "reports") {
+      const I = ["# Soak reports", "", "Each folder is one run of scripts/web-priv-crewsoak.sh (PRIVTESTRIG.md); its REPORT.md has the findings and every cycle.", ""];
+      for (const d of fs.readdirSync(parent).sort()) {
+        const r = path.join(parent, d, "REPORT.md");
+        if (!fs.existsSync(r)) continue;
+        const text = fs.readFileSync(r, "utf8");
+        const st = (/\*\*State:\*\* (.*)/.exec(text) || [])[1] || "";
+        const ta = (/\*\*Tally:\*\* (.*)/.exec(text) || [])[1] || "";
+        I.push(`- [${d}](${d}/REPORT.md): ${ta} -- ${st}`);
+      }
+      fs.writeFileSync(path.join(parent, "README.md"), I.join("\n") + "\n");
+    }
+  } catch (e) {
+    console.log(`(the report could not be written: ${e.message})`);
+  }
+}
 if (!fs.existsSync(summary)) fs.writeFileSync(summary, "cycle\tstarted\tresult\tjumps\tminutes\tseed\tlag\tjitter\tdrop\tnote\n");
 
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME || "/usr/bin/google-chrome",
-  args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
-         "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
-         // (a page from the site talking to the local lobby: a public page to a private address)
-         "--disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,LocalNetworkAccessChecks"] });
-// One context a player for the whole soak: the game's files unpacked once stay in its storage
+// One context a player for the whole soak: the game's files unpacked once stay in its storage; the browser started
+// again (and the contexts with it) if it goes away
 const names = ["PILOT", ...Array.from({ length: GUNNERS }, (_, i) => `GUNNER${i + 1}`)];
+let browser = null, browserGone = true;
 const contexts = {};
-for (const n of names) contexts[n] = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
 let unpacked = {};
+async function ensureBrowser() {
+  if (browser && !browserGone) return;
+  if (browser) { say("the browser went away: started again"); try { await browser.close(); } catch (e) { /* gone */ } }
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME || "/usr/bin/google-chrome",
+    args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
+           "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+           // (a page from the site talking to the local lobby: a public page to a private address)
+           "--disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,LocalNetworkAccessChecks"] });
+  browserGone = false;
+  browser.on("disconnected", () => { browserGone = true; });
+  for (const n of names) contexts[n] = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  unpacked = {};
+}
 
 // the key scripts (the emulator's clock from the program's start)
 const PILOT_LOAD = "4:esc,7:!mouse=0.38:0.94,7.5:!button=0:1,7.8:!button=0:0,10:!mouse=0.31:0.405,10.5:!button=0:1,10.8:!button=0:0,"
@@ -242,9 +312,14 @@ async function cycle(n) {
     fs.writeFileSync(mon, "t\tpage\tlit\tfps\thash\n");
     const scanned = {};
     for (const p of pages) scanned[p.name] = 0;
+    let reportAt = Date.now();
     while (!result) {
       await sleep(5000);
       const now = Date.now();
+      if (now - reportAt > 60000) {
+        reportAt = now;
+        writeReport(`running: cycle ${n}, ${jumpsMade} jumps so far, ${((now - tc) / 60000).toFixed(1)} min into it`);
+      }
       if (now - tc > CYCLE_MIN * 60000) { finish("FINDING", `the cycle took over ${CYCLE_MIN} minutes`); break; }
       if (now - tc > 300000 && !pages[0].logs.some((l) => /in flight from/.test(l))) { finish("FINDING", "the pilot not in flight 5 minutes into the cycle"); break; }
       for (const p of pages.slice(1)) {
@@ -313,7 +388,9 @@ async function cycle(n) {
     }
     if (result === "ok") await sleep(5000);
   } catch (e) {
-    finish("FINDING", `the harness: ${e.message.slice(0, 200)}`);
+    // (the harness's own trouble -- a page that did not come up, the browser gone -- unless a page crashed)
+    const crashed = pages.some((p) => p.logs.some((l) => /PAGE CRASHED/.test(l)));
+    finish(crashed ? "FINDING" : "harness", `${crashed ? "a page crashed; " : ""}the harness: ${e.message.split("\n")[0].slice(0, 200)}`);
   }
   const minutes = ((Date.now() - tc) / 60000).toFixed(1);
   const jumps = (pages[0] ? pages[0].logs.filter((l) => /soak: jump \d+ of/.test(l)).length : 0);
@@ -325,20 +402,53 @@ async function cycle(n) {
     await shotAll(dir, "end", pages);
   }
   fs.appendFileSync(summary, `${n}\t${started}\t${result}\t${jumps}\t${minutes}\t${seed}\t${lag}\t${jitter}\t${drop}\t${note.replace(/\t/g, " ")}\n`);
+  // (for the report: each gunner's volleys as its bot last said, the pilot's J that did nothing and why, the game's errors)
+  const volleys = pages.slice(1).map((p) => {
+    const l = p.logs.filter((x) => /soak: turret \d+ .*volleys \d+/.test(x)).pop();
+    return l ? (/volleys (\d+)/.exec(l) || [])[1] : "-";
+  }).join(" / ");
+  const extra = [];
+  for (const p of pages) {
+    for (const l of p.logs.filter((x) => /soak: no jump|soak: J did not jump|reports error|Reboot requested|PAGE ERROR|PAGE CRASHED/.test(x)).slice(0, 4)) {
+      extra.push(`${p.name}: ${l.replace(/^[\d.]+ (wcnet: )?(Privateer: )?/, "").slice(0, 300)}`);
+    }
+  }
+  done.push({ n, dir: path.basename(dir), started, result, jumps, minutes, seed, lag, jitter, drop, note, volleys: volleys || "-", extra });
+  writeReport("running");
   say(`== cycle ${n}: ${result} (${jumps} jumps, ${minutes} min)${note ? ": " + note.slice(0, 150) : ""}`);
   for (const p of pages) { try { await p.page.close(); } catch (e) { /* gone */ } }
   return result;
 }
 
 const tally = {};
-let findings = 0;
+let findings = 0, harnessRow = 0;
+const over = (state) => { writeReport(state); };
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  process.on(sig, () => { over(`stopped (${sig}) after ${done.length} cycles`); process.exit(2); });
+}
+writeReport("running: starting");
 for (let n = 1; CYCLES === 0 || n <= CYCLES; n++) {
   if ((Date.now() - t0) / 3600000 > HOURS) break;
+  try {
+    await ensureBrowser();
+  } catch (e) {
+    say(`the browser would not start: ${e.message.slice(0, 120)}; again in a minute`);
+    await sleep(60000);
+    n--;
+    continue;
+  }
   const r = await cycle(n);
   tally[r] = (tally[r] || 0) + 1;
   if (r === "FINDING") { findings++; if (STOP) break; }
+  if (r === "harness") {
+    // (the harness's own trouble three times running: the browser started anew after a pause)
+    if (++harnessRow >= 3) { say("three cycles of the harness's own trouble: the browser started anew in 2 minutes"); browserGone = true; harnessRow = 0; await sleep(120000); }
+  } else {
+    harnessRow = 0;
+  }
   say(`tally: ${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(", ")}`);
 }
 say(`SOAK OVER: ${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(", ")}; ${OUT}/summary.tsv`);
-await browser.close();
+over(`over after ${done.length} cycles`);
+try { await browser.close(); } catch (e) { /* gone */ }
 process.exit(findings ? 1 : 0);
