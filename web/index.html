@@ -87,6 +87,8 @@
   code { font-family: var(--mono); color: var(--green); }
   kbd { padding: 0 4px; background: #0b2417; border: 1px solid var(--line); color: var(--green); font: 11px var(--mono); }
   .hint { margin: 4px 0 0; color: var(--muted); font: 11.5px/1.45 system-ui, sans-serif; }
+  #privateRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #roomPassword { height: 22px; width: 13em; font-size: 12px; }
   label.check { display: inline-flex; flex-direction: row; gap: 5px; align-items: center; color: var(--muted); font-size: 11px; letter-spacing: 0; text-transform: none; }
   details { margin-top: 6px; }
   summary { cursor: pointer; color: var(--muted); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; }
@@ -410,7 +412,10 @@
         </div>
         <p class="hint">The controller is the game's mouse and keyboard: the sticks steer (left stick turns and pitches, right stick pitches and rolls), the buttons press the game's keys. In menus and the barracks the left stick moves the pointer and the Fire guns button clicks. Each browser window has its own controller, so two windows side by side make a split screen: one controller each, or a controller in one and the keyboard and mouse in the other. In Wing Commander 1 and 2 and Privateer each controller is in the list a second time, "Built in": the game's own joystick, which it reads its own way (both buttons for a missile, button 2 with the stick rolls and changes speed); the game looks for a joystick when it starts, so pick it before the launch. In Privateer a controller that is not built in steers whatever its options screen (Alt+O) says. On a Mac, an Xbox 360-style pad (a Logitech F310, F510 or F710 with its switch on X) is not in the browser's list: Scan for joysticks, next to the controller list, reads it over USB.</p>
       </details>
-      <label class="check" id="privateLabel" title="Your room is not offered to the pilots in the lobby who press Join open game (nor is the room of a host who ticks it): only its code or its link brings somebody in. Not remembered: off on every visit"><input type="checkbox" id="private"> Private</label>
+      <div id="privateRow">
+      <label class="check" id="privateLabel" title="Your room is not offered to the pilots in the lobby who press Join open game (nor is the room of a host who ticks it): only its code or its link brings somebody in. A private room can have a password too, in the box that appears. Not remembered: off on every visit"><input type="checkbox" id="private"> Private</label>
+      <input type="text" id="roomPassword" hidden maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Password (optional)" title="A password for a private room, if you want one: with it set, a game flies only with the games that were given the same one, so tell it to the pilots you fly with (they tick Private and type it here before flying). Empty: no password. It keeps strangers who know the room's code out of the game; the room's seats and its chat it does not close. Not remembered">
+      </div>
       </div>
       <div id="lobby" hidden>
         <div id="missionRow">

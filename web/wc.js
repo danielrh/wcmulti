@@ -147,6 +147,14 @@ function flightOver() { setTimeout(() => hall.reopen(), 0); }
 var briefingAsked = null;   // (var: a log line can come before this file has run this far)
 function noticeWaiting(line) {
   let m;
+  if (/^wcnet: (wrong password|no password from)/.test(line)) {
+    // (src/cpu/wcnet_transport.cpp take_auth: a game of the room's has another password than ours, or one and ours none)
+    setTimeout(() => {
+      const text = "A game in this room has another password than this one's: the pilots must tick Private and type the same password (or none) before flying. Reload the page to fly again.";
+      chatLine(text, "sys"); status(text);
+    }, 0);
+    return;
+  }
   if ((m = /^wcnet: waiting on the other player, (.*), at the briefing$/.exec(line))) {
     setTimeout(() => { chatLine(`Waiting on the other player (${esc(m[1])})…`, "sys"); status(`Waiting on the other player (${m[1]}) at the briefing…`); }, 0);
   } else if ((m = /^wcnet: the wait: (.*)$/.exec(line))) {
@@ -255,6 +263,19 @@ function giveCallsign(taken) {
 if (given) $("callsign").placeholder = given.name; else giveCallsign([]);
 if (query.get("relay")) $("relay").checked = true;
 if (query.get("verbose")) $("verbose").checked = true;
+// ?env.NAME=value and ?cmd= set the emulator's own environment and the DOS command it runs: a test rig's, or a
+// tinkerer's.  A link somebody else made can carry them too (another lobby or host, a script of keys, any DOS command
+// on the game's files kept here), so a person is asked, once a visit, before they count; a rig's browser (webdriver)
+// and a page served from this computer are not.
+let linkOptions = null;
+function linkOptionsAllowed() {
+  if (linkOptions !== null) return linkOptions;
+  const asked = [...query].filter(([k]) => k.startsWith("env.") || k === "cmd");
+  if (!asked.length) return (linkOptions = false);
+  const own = navigator.webdriver || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  linkOptions = own || confirm(`This page's address sets options of the emulator itself:\n\n${asked.map(([k, v]) => `${k}=${v}`).join("\n").slice(0, 600)}\n\nOnly a link you made yourself, or one you trust, should. OK uses them; Cancel flies without them.`);
+  return linkOptions;
+}
 // A link to a room (?room=CODE) whose room this page has not tried to join
 // yet: joinLinked, at the end of this file, says when it does.
 let linked = !!query.get("room");
@@ -1304,6 +1325,13 @@ let joystickPort = false;  // (the launch put the game port in: a pad was picked
 let seeking = false;  // ("Join open game" is asking the lobby)
 const PRIVATE_KEY = "wc:private";
 const privateOn = () => $("private").checked;  // (the room is kept out of "Join open game")
+// A private room's password (the user, 2026-12-04: "it could show up when you click private (private you can still
+// click advertise manually, so I think it's kinda silly to have a non-private passworded session)"; "default should be
+// no password of course--it's only if users choose"): the box beside Private, there only while Private is ticked, and
+// the game's WCPASSWORD at its launch (src/wc.proto: Auth -- each game takes nothing from a link whose other side gave
+// another password, or none).  The pages say only that the room has one (hello's `pw`), never which.
+const roomPassword = () => (privateOn() ? $("roomPassword").value.trim().slice(0, 32) : "");
+const showPassword = () => { $("roomPassword").hidden = !privateOn(); };
 const myName = () => $("callsign").value.trim() || given.name;
 const isHost = () => lobby.game && lobby.game.selfId === 0;
 // A room of one (Players 1): the page's own, with no lobby server and no
@@ -1383,6 +1411,8 @@ const sayHello = (to, reply) => sendLobby({ t: "hello", name: myName(), flying: 
   // (the room's Private as its maker set it, and when: said by every page in it, the latest kept -- an open room goes
   // on after its maker left, and its newcomer in seat 1 knows no more of it than the others say: roomPrivate)
   roomPrivate: lobby.roomPrivate ? lobby.roomPrivate.on : undefined, privAt: lobby.roomPrivate ? lobby.roomPrivate.at : undefined,
+  // (this page's game will ask for a password: a pilot with none typed is shown the box and told)
+  pw: roomPassword() ? true : undefined,
   ...buildFields() }, to);
 
 // Another page in the room is another version (build.js): a line once a seat and a verdict, nothing when the same.  A
@@ -1800,7 +1830,15 @@ function onLobbyEvent(ev) {
           renderMission();
         }
         if (ev.from === 0) lobby.hostPrivate = m.private === true;
-        if (typeof m.roomPrivate === "boolean" && typeof m.privAt === "number" && (!lobby.roomPrivate || m.privAt > lobby.roomPrivate.at)) lobby.roomPrivate = { on: m.roomPrivate, at: m.privAt };
+        // (a time ahead of ours is no time a box was ticked at: one far ahead would hold the room's Private for good)
+        if (typeof m.roomPrivate === "boolean" && typeof m.privAt === "number" && m.privAt <= Date.now() + 60000 && (!lobby.roomPrivate || m.privAt > lobby.roomPrivate.at)) lobby.roomPrivate = { on: m.roomPrivate, at: m.privAt };
+        // (a pilot of the room whose game has a password, and ours has none: the box is shown and the pilot told, once)
+        if (m.pw === true && !roomPassword() && !lobby.pwAsked) {
+          lobby.pwAsked = true;
+          $("private").checked = true;
+          showPassword();
+          chatLine(`${esc(lobby.names.get(ev.from) || m.name || "A pilot")}'s game has a password: type the same one in the box beside Private before flying.`, "sys");
+        }
         if (ev.from === 0 && !isHost() && typeof m.capHull === "boolean" && m.capHull !== lobby.capHull) {
           lobby.capHull = m.capHull;
           if (lobbyCapHull()) chatLine(`${esc(m.name)} set ${capHullLabel(lobby.capHull)}`, "sys");
@@ -1812,7 +1850,9 @@ function onLobbyEvent(ev) {
       } else if (m.t === "voice") {
         void voice.signal(ev.from, m.data);
       } else if (m.t === "chat") {
-        chatLine(`<span class="name">${esc(m.name)}:</span> ${esc(m.text)}`);
+        // (the name the seat gave when it came in, not one a line brings: a line could speak as another pilot; and a
+        // line's length is a line's)
+        chatLine(`<span class="name">${esc(lobby.names.get(ev.from) || String(m.name || "").slice(0, 32))}:</span> ${esc(String(m.text || "").slice(0, 400))}`);
       } else if (m.t === "start" && ev.from === 0 && !running) {
         if (typeof m.game === "string" && m.game) lobby.games.set(0, m.game);
         lobby.mission = parseMission(m.mission);
@@ -2136,7 +2176,16 @@ function clearRoomFromAddress() {
 // was, as well as in the status line.
 async function joinFromLobby(code) {
   const tell = (text) => { status(text); hall.note(text); };
-  if (running) { tell(`Reload the page to join ${code}: this page's game has been started.`); return; }
+  if (running) {
+    // (the address takes the code, so that the reload asked for joins it -- the user, 2026-12-04: "when I reload I lose
+    // the room code that I clicked on...it should be in the new URL so I can join and don't forget cus sometimes it was
+    // just in the chat before and not being advertised")
+    const url = new URL(location.href);
+    url.searchParams.set("room", code);
+    history.replaceState(null, "", withServer(url));
+    tell(`Reload the page to join ${code}: this page's game has been started. The address has ${code} in it now, so the reload joins it.`);
+    return;
+  }
   if (lobby.game && lobby.game.code === code) { tell(`You are in room ${code} already (step 2).`); return; }
   let left = "", leftMade = false;
   if (lobby.game) {
@@ -2212,7 +2261,9 @@ $("advertise").addEventListener("click", () => { if (lobby.game) void hall.adver
 // have become confused how others could not join using join open game when
 // that button was accidentally ticked"); what an earlier page kept goes.
 try { localStorage.removeItem(PRIVATE_KEY); } catch (e) { /* nothing kept */ }
-$("private").addEventListener("change", () => { if (lobby.game && lobby.madeRoom) lobby.roomPrivate = { on: privateOn(), at: Date.now() }; sayHello(); });
+$("private").addEventListener("change", () => { showPassword(); if (lobby.game && lobby.madeRoom) lobby.roomPrivate = { on: privateOn(), at: Date.now() }; sayHello(); });
+$("roomPassword").addEventListener("change", () => { if (lobby.game) sayHello(); });
+showPassword();
 // The room this page offers to a pilot looking for an open game, or null.
 function openRoom() {
   const g = lobby.game;
@@ -2319,7 +2370,7 @@ function leaveRoom() {
   voice.stopAll();
   if (lobby.unsubscribe) lobby.unsubscribe();
   if (lobby.game) { try { lobby.game.close(); } catch (e) { /* gone */ } }
-  lobby.game = null; lobby.unsubscribe = null; lobby.adopted = false; lobby.backlog = []; lobby.hostPrivate = false; lobby.roomPrivate = null;
+  lobby.game = null; lobby.unsubscribe = null; lobby.adopted = false; lobby.backlog = []; lobby.hostPrivate = false; lobby.roomPrivate = null; lobby.pwAsked = false;
   if (lobby.seatsBefore) { $("seats").value = lobby.seatsBefore; lobby.seatsBefore = null; }
   lobby.names.clear(); lobby.links.clear(); lobby.flying.clear(); lobby.games.clear(); lobby.builds.clear();
   // (While the game runs, the button stays: the way out of it.)
@@ -2971,6 +3022,7 @@ async function start(fromGesture) {
     if (fpsInForce()) env.WCFPS = String(fpsInForce());
     if (together && lobbyCapHull() && lobby.capHull) env.WCCAPHULL = String(CAP_HULL);
     if (cfg.callsign && !solo) env.WCCALLSIGN = cfg.callsign;
+    if (together && roomPassword()) env.WCPASSWORD = roomPassword();
     env.WCGAME = source.game.id;     // (the game this run is for: the TIE demo's room lives from the boot on, wcnet_tiedemo.cpp)
     if (isTie()) env.WCNET_TIE_MOUSE = tfFlight();
     // (each flight starts with the lasers' recharge one step up, wcnet_tie_controls.cpp: a phone or a tablet has no F9,
@@ -3009,7 +3061,7 @@ async function start(fromGesture) {
     }
     // Any ?env.NAME=value lands in DOSBox's environment: the same knobs as
     // the native build (MIS, SERIES, WCNET_AUTOKEYS, WCNET_LOG, ...).
-    for (const [k, v] of query) if (k.startsWith("env.")) env[k.slice(4)] = v;
+    if (linkOptionsAllowed()) for (const [k, v] of query) if (k.startsWith("env.")) env[k.slice(4)] = v;
     if (env.MIS !== undefined || env.SERIES !== undefined) {
       log(`flying ${missionLabel({ series: Number(env.SERIES || 1), mis: Number(env.MIS || 0) })} straight from the hangar`);
     } else if (missionArgs) {
@@ -3098,7 +3150,7 @@ async function start(fromGesture) {
     // planet too).
     const isRv = gameInfo() && gameInfo().id === "rv";
     const field = isRv ? Math.max(0, Math.min(999, parseInt(query.get("field") || "0", 10) || 0)) : 0;
-    const cmd = query.get("cmd") || source.game.run + missionArgs + (query.get("res") === "1" && isRv ? " /res 1" : "")
+    const cmd = (linkOptionsAllowed() && query.get("cmd")) || source.game.run + missionArgs + (query.get("res") === "1" && isRv ? " /res 1" : "")
       + (field ? ` /field ${field}` : "") + (query.get("nogx") === "1" && isRv ? " /nogx" : "");
     // The emulated CPU speed: the game's own good value (the registry), or
     // ?cycles=N; Ctrl+F11 / Ctrl+F12 still adjust it while playing.  A game
