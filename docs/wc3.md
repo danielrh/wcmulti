@@ -70,6 +70,13 @@ The first mission's objects: PLAYER, HOBBES, Vica1 (the Victory), tcruiser, tdes
 virtual; `[ebx+4]` the object): position += velocity at 0x3855D..0x38671; the orientation turned at 0x0A6949..,
 orthonormalized at 0x0A5457...
 
+### 3.3 One code for WC3 and WC4
+
+The multiplayer here (wcnet_wc3.cpp, wcnet_wc3_session.cpp) is Wing Commander IV's too: the addresses and offsets
+below are the fields of a per-game table (`wc3_table()`; WC4's `wc4_table()`), the game found choosing it; the
+functions' conventions (WC3's MetaWare stack arguments, WC4's MSVC thiscall) are in the table as well.  A new address
+for WC3 goes into `wc3_table()`; docs/wc4.md 6.
+
 ## 4. Following the host (`wcnet_wc3_session.cpp`)
 
 The host's clicks on Flight Control's briefing and flight deck and any choice in the wingman's room go to the guests

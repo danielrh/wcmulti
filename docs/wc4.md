@@ -78,9 +78,38 @@ only when the installer holds that game) to the browser's own storage as innoext
 installer unpacked in about 150 s, the flight 21 to 23.6 frames a second (the game's own 24).
 `scripts/web-wc4.mjs PAGE SETUP.EXE SETUP-1.BIN SETUP-2.BIN` (one page, unpacked, flown from boot: "WC4 PAGE OK").
 
-## 6. Next
+## 6. Multiplayer: Wing Commander III's code, a table of places
 
-Multiplayer, with WC3's code (src/cpu/wcnet_wc3*.cpp) made table-driven: its addresses and offsets, and each hooked
-or called function's convention (WC3's MetaWare stack arguments, WC4's MSVC thiscall/stdcall), chosen when the
-program is found.  Then the WC4 entries: flying together (the wingman's ship the other pilot's), guns, the host's AI,
-hits and kills, missiles, the autopilot and landing, the movies' choices and the rooms led by the host, the campaign.
+The user's rule: one copy of the logic.  src/cpu/wcnet_wc3.cpp and wcnet_wc3_session.cpp are the multiplayer of both
+games: every address and offset the logic uses is a field of a per-game table (`GameTable`: `wc3_table()`,
+`wc4_table()`), the one of the game found when the program turns up (each table's code bytes and data string at fixed
+places from the code segment's base: WC4's the CRT's entry 0x4A2E00 and its source path at 0x4B6E90, base 0 in the
+Win32 layer's flat memory).  The logic keeps the names it always had (`kPlayerShip` is the table's field).  An address
+0 is a place not found in that game yet: its hook is not watched and what needs it is off there (WC4: the gameflow's
+rooms and clicks, collide, deaths, missiles, the autopilot, the campaign).
+
+What differs besides the addresses is in the table too:
+
+- conventions: WC3 is MetaWare's (arguments on the stack, the caller pops them); WC4's functions are MSVC's, a method
+  thiscall (the object in ECX, the rest on the stack, the callee pops them).  The table lists each function not of the
+  stack's kind (`convs`): the hooks read a function's arguments by that (`entry_arg`), a skipped function returns the
+  way it would (`skip_function` pops a callee's arguments), the call queue (`run_calls`) puts the first in ECX;
+- a world object's name: WC3's object is its name record (+0), WC4's a C++ object (its vtable at +0, the name at +4);
+- the speed: WC3's at the ship (+0x5C), WC4's in the flight model (the ship's +0xD4, its +0x3C);
+- the wingmen's names: WC3's begin the object's name (HOBBES), WC4's are inside it (a1maniac).
+
+WC4's entries so far: the player's ship [0x4BD1AC]; a ship's update 0x467120 (thiscall), its brain's think at
+0x46777E (back at 0x467788 with 1, as WC3's), after its flight model 0x4678DB (ESI the ship in both); position +0x28,
+orientation +0x34 (WC3's); the guns: WC3's records (name +0, kind +9, hardpoint +0x0C, ship +0x24, weapons +0x3C),
+the weapons system the ship's +0xD8, fire(gun) 0x42D250 (thiscall); the gameflow's code, flags and registers and
+execute 0x419490.  Found, not used yet: save(slot, description) 0x4515C0 and load(slot) 0x451D60 (cdecl, slots 0..104;
+the death screen's "Replay the Mission" loads slot 100); the flight's exit flag [0x4B39C4] (1 flying; 8 PLAY_MOVIE);
+the dispatcher's refresh 0x401A90 (every frame, in flight too); WC3_BRAINLOG=1 logs the brains' results.
+
+Natively: `scripts/wc4net-duo.sh` (two machines over TCP, both to the first flight).
+
+## 7. Next
+
+The rest of WC3's features need their WC4 places: collide (hits decided by one game), a ship's death (blown up on the
+others' screens), missiles (launch, the hardpoints), the autopilot and the flight's end, the ship maker (more than two
+pilots), and the gameflow's rooms, clicks and the movies' choices led by the host; the campaign by the saves above.
