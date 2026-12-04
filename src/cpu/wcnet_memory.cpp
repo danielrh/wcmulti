@@ -94,6 +94,12 @@ ShipHealthState read_health(int slot) {
     return h;
 }
 
+// A ship's pilot byte off the wire (dseg:D1A2): Wing Commander 1 has 0 to 12 (the eight wingmen, the player, four aces)
+// and 0xff for none, and indexes its pilot tables and the campaign's ace flags with it; Wing Commander II's is a byte.
+bool pilot_byte_valid(Bit32u pilot) {
+    return pilot == 0xff || pilot <= (is_wc1() ? 12u : 0xfeu);
+}
+
 void write_health(int slot, const ShipHealthState &h, bool keepPilot) {
     for (int i = 0; i < 2; i++) {
         wr16((Bit16u)(ds::curShield + 4 * slot + 2 * i), (Bit16u)h.shield[i]);
@@ -105,7 +111,7 @@ void write_health(int slot, const ShipHealthState &h, bool keepPilot) {
     wr16((Bit16u)(ds::damagePoints + 2 * slot), (Bit16u)h.damagePoints);
     wr8((Bit16u)(ds::coreHp + slot), h.coreHp);
     wr8((Bit16u)(ds::hullCounter + slot), h.hullCounter);
-    if (!keepPilot) {
+    if (!keepPilot && pilot_byte_valid(h.stateByte)) {
         wr8((Bit16u)(ds::shipStateByte + slot), h.stateByte);
     }
     wr8((Bit16u)(ds::gunDamage + slot), h.gunDamage);
