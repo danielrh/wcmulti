@@ -1328,6 +1328,12 @@ void wc3_pilot_dead(int seat) {
 }
 
 bool wc3_local_dead() { return g_found && wc3_r8(kPlayerDead) != 0; }
+void wc3_kill_self() {
+    // (the player's death flag: the game's own death follows, its camera on the blast, then Replay / Continue)
+    if (!g_found || !wc3_flying() || wc3_r8(kPlayerDead)) return;
+    wc3_w8(kPlayerDead, 1);
+    wclog(1, "wc3: our ship blown up (another pilot's death: everybody replays the mission)");
+}
 int wc3_flight_status() { return g_found ? (int)wc3_r32(kFlightStatus) : 0; }
 void wc3_land() {
     if (wc3_flying() && wc3_r32(kFlightStatus) == 1) {

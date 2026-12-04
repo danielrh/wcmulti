@@ -280,6 +280,21 @@ only on the guest's screen).  The ship's destructor (0x347BC) drops a ship from 
 instructions can read another program's pages), WC3_TRACKLOG=<id> (that ship as drawn, every frame, and its copy's
 state).
 
+### 5.8 A death: everybody replays the mission (the user's rule, 2026-12-03)
+
+The playtest: the guest crashed into a transport, chose Restart, was autopiloted through several nav points (the
+host's autopilot count from the old flight) and ended where the host was not.  The user: "it might be simpler to just
+destroy both players and have them restart the mission if one dies (option R)".  The player's death is its flag at
+0xE5274 (set: the game's own death follows, the camera on the blast, then the REPLAY / CONTINUE box over space about 8
+s on; a flight object's death countdown on the player's ship does nothing).  R (held: a tap is missed) at that box
+replays the mission from the launch bay.  So: a pilot's own death is told once a flight (Wc3Event kind 3, as the WC4
+session's branch has it: the receivers blow up that pilot's copy); a receiver still flying sets its own flag
+(wc3_kill_self: its own death, the box), and every dead pilot's machine holds R every 2 s from 6 s after the death
+until the mission starts again.  The host's death is no landing (no kind 2 on status 4), and a guest takes neither the
+autopilot count nor the launch from a dead host's reports (they are the old flight's).  Checked natively: the guest's
+death blew up the host's ship, both replayed, the host launched again and the guest followed it out, no autopilot
+taken from the old flight.
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or

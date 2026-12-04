@@ -953,7 +953,8 @@ message Wc3Dead {
 // guests land).
 message Wc3Event {
     optional uint32 player = 1;
-    optional uint32 kind = 2;
+    optional uint32 kind = 2;           // 1 the host's autopilot, 2 the host's flight ended (the guests land), 3 a
+                                        // pilot's ship blown up (everybody's is: all replay the mission, docs/wc3.md 5.8)
     optional sint32 status = 3;
 }
 

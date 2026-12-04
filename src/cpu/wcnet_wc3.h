@@ -94,6 +94,7 @@ void wc3_set_owners(const std::vector<std::pair<std::string, int> > &owners);
 std::string wc3_target_id();
 void wc3_pilot_dead(int seat);      // that pilot's ship blown up: ours of it too
 bool wc3_local_dead();              // our ship blown up
+void wc3_kill_self();               // our ship blown up the game's way (another pilot died: everybody replays)
 int wc3_flight_status();            // 1 flying, 2 landed, others ended
 void wc3_land();                    // our flight ended as landed (the host's ended)
 void wc3_allow_autopilot();         // (a guest's) the host engaged it: ours let through

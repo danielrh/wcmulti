@@ -103,6 +103,11 @@ double g_autoTryAt = -1e9;
 double g_autoKeyAt = 0;
 int g_lastStatus = 0;               // (our flight's status last seen)
 bool g_endSent = false;
+// a death: ours told once a flight; then (anybody's) the game's Replay chosen, R held every 2 s from 6 s on, until the
+// mission starts again
+bool g_deathSent = false;
+double g_deadSince = -1, g_replayAt = -1e9;
+int g_replayKey = 0;
 bool g_wasFlying = false;
 bool g_remoteLaunched = false;      // (the other pilot's ship has left the bay this flight)
 int g_launchKey = 0;                // (a guest's launch: 1 the A key down, 2 up; 0 not yet)
@@ -331,8 +336,9 @@ void handle(Peer *p, NetworkMessage &msg) {
                 for (int i = 0; i < pl.obj_size(); i++) take_obj(pl.obj(i));
             }
             if (pl.dead()) wc3_pilot_dead(seat);
-            if (!g_net->host && seat == 0 && pl.has_autopilots()) g_autoWanted = (int)pl.autopilots();
-            if (seat == 0 && s.launched && !g_remoteLaunched) {
+            // (a dead host's reports are its last flight's: its autopilots and its launch not followed into the replay)
+            if (!g_net->host && seat == 0 && pl.has_autopilots() && !pl.dead()) g_autoWanted = (int)pl.autopilots();
+            if (seat == 0 && s.launched && !pl.dead() && !g_remoteLaunched) {
                 g_remoteLaunched = true;
                 wclog(1, "WC3: %s launched", seat >= 0 && seat < kMaxSeats ? g_net->remotes[seat].callsign.c_str() : "a pilot");
             }
@@ -429,11 +435,27 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_wc3_event()) {
         if (!p->hello) return;
         const Wc3Event &e = msg.wc3_event();
+        if (e.kind() == 3) {
+            // a pilot's ship blown up: its copy here too, and ours (the user's rule: everybody replays the mission)
+            const int seat = g_net->host ? p->player : (int)e.player();
+            if (wc3_flying() && seat >= 0 && seat < kMaxSeats && seat != g_net->self) {
+                wc3_pilot_dead(seat);
+                if (!wc3_local_dead()) {
+                    wc3_kill_self();
+                    notice(g_net->remotes[seat].callsign + " was shot down: everybody replays the mission");
+                }
+            }
+            NetworkMessage out;
+            *out.mutable_wc3_event() = e;
+            out.mutable_wc3_event()->set_player((Bit32u)seat);
+            relay(p, [&](Peer *to) { to->conn.send(out); });
+            return;
+        }
         if (g_net->host) return;                // (the host's own to send)
         if (e.kind() == 1) {
             g_autoTryAt = -1e9;                 // (ours made once launched: Wc3Pilot.autopilots counts them)
             notice(g_net->remotes[0].callsign + " engaged the autopilot");
-        } else if (e.kind() == 2 && wc3_flying() && wc3_flight_status() == 1) {
+        } else if (e.kind() == 2 && wc3_flying() && wc3_flight_status() == 1 && !wc3_local_dead()) {
             wc3_land();
             notice(g_net->remotes[0].callsign + (e.status() == 2 ? " landed: landing with the host" : "'s flight is over: landing"));
         }
@@ -700,6 +722,9 @@ void flight_tick(double now) {
         g_lastFrameSent = 0xFFFFFFFFu;
         g_endSent = false;
         g_lastStatus = 0;
+        g_deathSent = false;
+        g_deadSince = -1;
+        g_replayKey = 0;
         g_autoKey = 0;
         g_autoWanted = g_autoDone = 0;
         g_hostAutopilots = 0;
@@ -730,9 +755,28 @@ void flight_tick(double now) {
         send_pilot(s, frame);
         if (g_net->host) send_world(frame);       // (every frame: the guests' copies smoothed from them)
     }
-    // the host's flight over (landed, blown up, ejected): the guests land
+    // a death (ours, or forced by another's): told once, then the game's Replay chosen until the mission starts again
     const int status = wc3_flight_status();
-    if (g_net->host && !g_endSent && g_lastStatus == 1 && status != 1) {
+    const bool dead = wc3_local_dead();
+    if (dead && g_deadSince < 0) g_deadSince = now;
+    if (dead && !g_deathSent) {
+        g_deathSent = true;
+        wc3_session_event(3, status);
+        wclog(1, "WC3: our ship blown up: told (everybody replays the mission)");
+    }
+    if (dead && now - g_deadSince > 6000) {
+        if (g_replayKey == 0 && now - g_replayAt > 2000) {
+            KEYBOARD_AddKey(KBD_r, true);
+            g_replayKey = 1;
+            g_replayAt = now;
+            wclog(1, "WC3: Replay (the R key)");
+        } else if (g_replayKey == 1 && now - g_replayAt > 300) {
+            KEYBOARD_AddKey(KBD_r, false);
+            g_replayKey = 0;
+        }
+    }
+    // the host's flight over (landed, ejected; not a death: everybody replays then): the guests land
+    if (g_net->host && !g_endSent && g_lastStatus == 1 && status != 1 && !dead && status != 4) {
         g_endSent = true;
         wc3_session_event(2, status);
         wclog(1, "WC3: our flight ended (status %d): the guests land", status);
