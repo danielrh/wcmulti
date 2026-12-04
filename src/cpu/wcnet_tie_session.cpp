@@ -518,11 +518,18 @@ void take_frame(Peer *from, const TieFrame &f) {
             g_net->ackSeen[owner] = f.hit_acks(g_net->self);
         }
     }
-    for (int i = 0; i < f.craft_size() && sameMission && tie_in_flight(); i++) {
+    // (a frame's lists: a game sends a craft for each of its kCraftSlots slots at most, 32 shots and 32 hits, and its
+    // events are a few; what a frame holds past kListMost of each is no game's, and is left -- each goes to the calls'
+    // queue, which drops what it cannot hold)
+    enum { kListMost = 8 * kCraftSlots };
+    for (int i = 0; i < f.craft_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
         const TieCraft &c = f.craft(i);
         const int o = local(c.obj());
         if (o < 0) {
             continue;   // (not here: arrived only there so far, or gone here)
+        }
+        if (c.axes().size() > 18 || c.warheads_size() > 16) {
+            continue;   // (kept whole below: its axes are 18 bytes, its warheads a count for each of 16 weapon slots)
         }
         if (g_net->owner[o] != owner && o != theirs) {
             continue;   // (not its craft by the owners we have: a report of a former owner's, or ahead of the host's word)
@@ -546,13 +553,13 @@ void take_frame(Peer *from, const TieFrame &f) {
             }
         }
     }
-    for (int i = 0; i < f.shots_size() && sameMission && tie_in_flight(); i++) {
+    for (int i = 0; i < f.shots_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
         make_shot(f.shots(i), owner);
     }
-    for (int i = 0; i < f.hits_size() && sameMission && tie_in_flight(); i++) {
+    for (int i = 0; i < f.hits_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
         take_hit(f.hits(i), owner);
     }
-    for (int i = 0; i < f.events_size() && sameMission && tie_in_flight(); i++) {
+    for (int i = 0; i < f.events_size() && i < kListMost && sameMission && tie_in_flight(); i++) {
         take_event(f.events(i), owner);
     }
     if (g_net->host) {
@@ -665,11 +672,11 @@ void take_presence(const TiePresence &pr, int seat) {
     const bool landed = !pr.flying() && p.flying && !first;
     p.known = true;
     if (!pr.callsign().empty()) {
-        p.callsign = pr.callsign();
+        p.callsign = wc_shown_text(pr.callsign(), kWcCallsignMost);
     }
     p.scene = pr.scene();
     p.flying = pr.flying();
-    p.mission = pr.mission();
+    p.mission = wc_shown_text(pr.mission(), 14);     // (a mission's name as a game sends it: tie_mission_name's 14 at most)
     p.challenge = pr.challenge();
     if (launched) {
         notice(pilot_name(seat) + " launched: " + mission_words(p.mission));
@@ -757,21 +764,23 @@ void call_to_action(double now) {
 void handle(Peer *p, NetworkMessage &msg) {
     if (msg.has_tie_hello()) {
         const TieHello &h = msg.tie_hello();
+        // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
+        const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (p->hello) {
                 return;
             }
             int player = free_player();
             if (player < 0) {
-                wclog(1, "TIE: %s came in with no seat left: turned away", h.callsign().c_str());
+                wclog(1, "TIE: %s came in with no seat left: turned away", callsign.c_str());
                 p->conn.close();
                 return;
             }
             p->player = player;
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             if (player < kMaxSeats) {
-                g_net->pilots[player].callsign = h.callsign();
+                g_net->pilots[player].callsign = callsign;
             }
             g_net->sentAt = -1e9;   // (our presence to the newcomer at once)
             NetworkMessage reply;
@@ -789,10 +798,10 @@ void handle(Peer *p, NetworkMessage &msg) {
                 p->conn.close();
                 return;
             }
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
-            g_net->pilots[0].callsign = h.callsign();
+            g_net->pilots[0].callsign = callsign;
             if (h.has_seats() && h.seats() >= 2) {
                 g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());   // (compared unsigned: none negative after a cast)
             }
@@ -836,6 +845,9 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!p->hello) {
             return;
         }
+        // (the line as the others get it too: printable, a callsign's and a chat line's length)
+        msg.mutable_chat()->set_callsign(wc_shown_text(msg.chat().callsign(), kWcCallsignMost));
+        msg.mutable_chat()->set_message(wc_shown_text(msg.chat().message(), kWcChatMost));
         show(msg.chat().callsign() + ": " + msg.chat().message());
         if (g_net->host) {
             // (the other guests', as the presence is)
@@ -1267,6 +1279,14 @@ void take_drop(const TieEvent &e, int from) {
     if (!e.has_ident() || !e.has_fg() || e.fg() >= 48 || local(e.ident()) >= 0) {
         return;
     }
+    // (a group of this mission's, the header's count of them; the craft's number a word, as the game's call has it and
+    // the sender sends it)
+    const int numFg = (Bit16s)tie_r16(tie::kMissionHeader);
+    if ((int)e.fg() >= numFg || e.craft() > 0xFFFF) {
+        wclog(1, "TIE: pilot %d's drop-off of craft %u of flight group %u: no group or craft of this mission's (%d groups), left", from + 1,
+              e.craft(), e.fg(), numFg);
+        return;
+    }
     const int tag = g_net->dropsInNext;
     g_net->dropsInNext = (g_net->dropsInNext + 1) % 16;
     TieNet::DropIn &d = g_net->dropsIn[tag];
@@ -1459,6 +1479,14 @@ void take_board(const TieEvent &e, int from) {
               e.kind() == 6 ? "docked" : "transferred", b, t);
         return;
     }
+    // (the boarder's order is a byte of the game's, the boarding's kind: any byte the sender's game held is taken --
+    // kCdOrderLdr names 0x1C..0x22 and 0x44, and no list here is proven complete -- and nothing that is no byte)
+    if (e.order() > 0xFF) {
+        g_net->boardsLeft++;
+        wclog(1, "TIE: pilot %d's obj %d %s with an order that is no boarding's (%02X): left", from + 1, b,
+              e.kind() == 6 ? "docked" : "transferred", (unsigned)e.order());
+        return;
+    }
     if (e.kind() == 7 && g_net->host && g_net->servingIdent[b] == e.obj() && g_net->servingSeat[b] == from) {
         g_net->servingDoneAt[b] = PIC_FullIndex();      // (it has served the guest who called it)
     }
@@ -1611,6 +1639,10 @@ void make_shot(const TieShot &shot, int owner) {
     if (obj < 0 || owner_of(obj) != owner || !is_craft(obj) || tie_r16(obj_base(obj) + 0x2C) != 0) {
         return;
     }
+    // (the call's arguments as a game sends them: the hardpoint and the projectile's type, a word each)
+    if (shot.hardpoint() > 0xFFFF || shot.type() > 0xFFFF) {
+        return;
+    }
     if (wclab_on) {
         char buf[120];
         snprintf(buf, sizeof(buf), "{\"t\":\"tieshot-in\",\"obj\":%d,\"hp\":%u,\"owner\":%d}", obj, (unsigned)shot.hardpoint(), owner);
@@ -1733,6 +1765,10 @@ void take_hit(const TieHit &hit, int from) {
             g_net->ackDone[from] = g_net->ackLatest[from];
         }
     }
+    // (the bolt's figures as a game sends them: its genus and type bytes, its radius and the hit's offset words)
+    if (hit.offset() > 0xFFFF || hit.bolt_type() > 0xFF || hit.bolt_genus() > 0xFF || hit.bolt_radius() > 0xFFFF) {
+        return;
+    }
     const int target = local(hit.target()), shooter = local(hit.shooter());
     if (target < 0 || shooter < 0 || !is_craft(target) || !mine(target)) {
         wclog(2, "TIE: a hit on obj %d from obj %d not ours to apply (craft %d, ours %d)", target, shooter, (int)is_craft(target),
@@ -1844,6 +1880,9 @@ bool pilot_flies(int obj);
 void take_owners(const TieOwners &t) {
     if (!tie_in_flight() || (t.has_mission() && t.mission() != tie_mission_name()) || t.craft_size() != t.owner_size()) {
         return;
+    }
+    if (t.craft_size() > 8 * kCraftSlots) {
+        return;     // (the host names a craft a slot at most: a longer table is no game's)
     }
     const int own = tie_player_object();
     const double now = PIC_FullIndex();

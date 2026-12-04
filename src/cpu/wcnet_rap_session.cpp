@@ -234,26 +234,28 @@ void take_state(const RapState &st, int seat) {
     r.bank = st.has_bank() ? (int)st.bank() : 3;
     r.shield = st.shield();
     r.shots.assign(st.shot().begin(), st.shot().end());
-    if (!g_net->host && st.has_callsign()) r.callsign = st.callsign();
+    if (!g_net->host && st.has_callsign()) r.callsign = wc_shown_text(st.callsign(), kWcCallsignMost);
     if (r.inWave && r.run && !wasIn) wclog(1, "Raptor: %s flies run %u (sector %d wave %d)", r.callsign.c_str(), r.run, r.game >> 4, r.game & 15);
 }
 
 void handle(Peer *p, NetworkMessage &msg) {
     if (msg.has_rap_hello()) {
         const RapHello &h = msg.rap_hello();
+        // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
+        const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (p->hello) return;
             const int player = free_player();
             if (player < 0) {
-                wclog(1, "Raptor: %s came in with no seat left: turned away", h.callsign().c_str());
+                wclog(1, "Raptor: %s came in with no seat left: turned away", callsign.c_str());
                 p->conn.close();
                 return;
             }
             p->player = player;
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->remotes[player] = Remote();
-            g_net->remotes[player].callsign = h.callsign();
+            g_net->remotes[player].callsign = callsign;
             NetworkMessage reply;
             reply.mutable_rap_hello()->set_callsign(g_net->callsign);
             reply.mutable_rap_hello()->set_player((Bit32u)player);
@@ -269,11 +271,11 @@ void handle(Peer *p, NetworkMessage &msg) {
                 p->conn.close();
                 return;
             }
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
             if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
-            g_net->remotes[0].callsign = h.callsign();
+            g_net->remotes[0].callsign = callsign;
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d", p->callsign.c_str(), g_net->self + 1, g_net->seats);
             notice(line);

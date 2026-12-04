@@ -396,10 +396,11 @@ void take_state(const TvState &st, int seat) {
     }
     r.space = space;
     if (st.has_difficulty()) r.difficulty = st.difficulty();
-    if (st.has_level_name()) r.levelName = st.level_name();
+    // (a level file's name: 0x28 bytes each in the game's table; a longer one is written nowhere, and none is kept whole)
+    if (st.has_level_name()) r.levelName = wc_shown_text(st.level_name(), 0x28);
     if (r.flying && (!wasFlying || st.level() != lastLevel)) r.flyingSince = PIC_FullIndex();
     if (r.flying && !wasFlying) {
-        wclog(1, "Terminal Velocity: %s flies level %d (%s)", r.callsign.c_str(), r.level, st.level_name().c_str());
+        wclog(1, "Terminal Velocity: %s flies level %d (%s)", r.callsign.c_str(), r.level, r.levelName.c_str());
     }
 }
 
@@ -646,18 +647,20 @@ void take_owners(const TvOwners &w) {
 void handle(Peer *p, NetworkMessage &msg) {
     if (msg.has_tv_hello()) {
         const TvHello &h = msg.tv_hello();
+        // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
+        const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (p->hello) return;
             const int player = free_player();
             if (player < 0) {
-                wclog(1, "Terminal Velocity: %s came in with no seat left: turned away", h.callsign().c_str());
+                wclog(1, "Terminal Velocity: %s came in with no seat left: turned away", callsign.c_str());
                 p->conn.close();
                 return;
             }
             p->player = player;
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
-            g_net->remotes[player].callsign = h.callsign();
+            g_net->remotes[player].callsign = callsign;
             g_net->remotes[player].look = kLooks[look_index(h.look())];
             NetworkMessage reply;
             reply.mutable_tv_hello()->set_callsign(g_net->callsign);
@@ -677,11 +680,11 @@ void handle(Peer *p, NetworkMessage &msg) {
                 p->conn.close();
                 return;
             }
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
             if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
-            g_net->remotes[0].callsign = h.callsign();
+            g_net->remotes[0].callsign = callsign;
             g_net->remotes[0].look = kLooks[look_index(h.look())];
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d", p->callsign.c_str(), g_net->self + 1, g_net->seats);
@@ -698,6 +701,9 @@ void handle(Peer *p, NetworkMessage &msg) {
         relay(p, [&](Peer *to) { to->conn.send_best_effort(out); });
     } else if (msg.has_chat()) {
         if (!p->hello) return;
+        // (the line as the others get it too: printable, a callsign's and a chat line's length)
+        msg.mutable_chat()->set_callsign(wc_shown_text(msg.chat().callsign(), kWcCallsignMost));
+        msg.mutable_chat()->set_message(wc_shown_text(msg.chat().message(), kWcChatMost));
         show_line(msg.chat().callsign() + ": " + msg.chat().message());
         relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_tv_looks()) {
@@ -707,6 +713,11 @@ void handle(Peer *p, NetworkMessage &msg) {
               kLookNames[look_index(g_looks[1])]);
     } else if (msg.has_tv_dead()) {
         if (!p->hello) return;
+        // (its lists name objects of the table: none is longer than the table can be -- one that is is no game's, and
+        // is neither kept nor passed on)
+        const TvDead &dd = msg.tv_dead();
+        if (dd.index_size() > kTvMaxObjects || dd.hurt_size() > kTvMaxObjects || dd.hurt_hp_size() > kTvMaxObjects ||
+            dd.hurt_max_size() > kTvMaxObjects || dd.hurt_state_size() > kTvMaxObjects) return;
         // (taken at the frame's top; each list has a cap)
         if (!msg.tv_dead().fight()) {
             if (g_deadIn.size() < 8) g_deadIn.push_back(msg.tv_dead());
@@ -721,6 +732,8 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!p->hello) return;
         const int seat = g_net->host ? p->player : (int)msg.tv_spawn().player();
         if (seat < 0 || seat >= kMaxSeats) return;   // (the host's word for whose it is: take_spawns reads remotes[seat])
+        // (a slot each and 45 words a slot, of a table of kSpawnMax slots: the sender's own lists are 1 and at most 40)
+        if (msg.tv_spawn().index_size() > kSpawnMax || msg.tv_spawn().record_size() > kSpawnMax * (kTvObjSize / 4)) return;
         if (g_spawnsIn.size() < 64) g_spawnsIn.push_back(std::make_pair(seat, msg.tv_spawn()));   // (a list has a cap)
         NetworkMessage out;
         *out.mutable_tv_spawn() = msg.tv_spawn();
@@ -752,6 +765,7 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_tv_shot()) {
         if (!p->hello) return;
         const int seat = g_net->host ? p->player : (msg.tv_shot().has_player() ? (int)msg.tv_shot().player() : 0);
+        if (msg.tv_shot().posmat_size() != 16) return;   // (the fire call's 16 words, as every game sends them: no other is made)
         if (g_shots.size() < 64) g_shots.push_back(std::make_pair(seat, msg.tv_shot()));   // (a list has a cap)
         NetworkMessage out;
         *out.mutable_tv_shot() = msg.tv_shot();
@@ -1316,7 +1330,8 @@ bool tv_session_level_call(int *index) {
             memcpy(words, h.levelName.c_str(), h.levelName.size());
             for (int k = 0; k < 10; k++) tv_w32(at + 4 * k, words[k]);
         }
-        if (h.difficulty >= 0) tv_w32(tv_data(tvsig::D_DIFFICULTY), (Bit32u)h.difficulty);
+        // (the game's difficulties are 0..3, Easy..Terminal: another word is not the host's game's)
+        if (h.difficulty >= 0 && h.difficulty <= 3) tv_w32(tv_data(tvsig::D_DIFFICULTY), (Bit32u)h.difficulty);
         notice("Flying " + (h.levelName.empty() ? std::string("the host's level") : h.levelName) + " with " + h.callsign);
         g_holdSince = -1;
         return false;

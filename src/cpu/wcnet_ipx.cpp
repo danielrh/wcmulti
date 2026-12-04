@@ -158,7 +158,7 @@ void handle(Peer *p, const NetworkMessage &msg) {
     if (msg.has_ipx_hello()) {
         const IpxHello &h = msg.ipx_hello();
         const bool first = !p->known;
-        p->callsign = h.callsign();
+        p->callsign = wc_shown_text(h.callsign(), kWcCallsignMost);     // (another player's bytes, of any length)
         if (h.node().size() == 6) {
             memcpy(p->node, h.node().data(), 6);
             p->known = true;

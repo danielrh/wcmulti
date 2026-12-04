@@ -602,8 +602,40 @@ unsigned priv_crew_own_ship(std::string *file, int *hull) {
     return g_mineSerial;
 }
 
+// The pilot's ship file is another machine's bytes, and becomes the PLAYTYPE.IFF our game reads: an IFF, as the game
+// writes it.  A FORM whose length is the file's (the game's own leaves the last chunk's pad byte unwritten: a FORM
+// may end one byte past the file), and inside it chunk after chunk, each within the one that holds it and its bytes
+// within the file (a FORM's own chunks likewise, FORMs within FORMs as the game nests them: REAL, FITE, WEAP...).
+static Bit32u iff_be32(const std::string &f, size_t at) {
+    return (Bit32u)(Bit8u)f[at] << 24 | (Bit32u)(Bit8u)f[at + 1] << 16 | (Bit32u)(Bit8u)f[at + 2] << 8 | (Bit32u)(Bit8u)f[at + 3];
+}
+static bool iff_chunks_ok(const std::string &f, size_t at, size_t end, int depth) {
+    while (at < end && at < f.size()) {
+        if (end - at < 8 || f.size() - at < 8) return false;
+        const size_t len = iff_be32(f, at + 4);
+        if (len > end - at - 8) return false;
+        if (f.compare(at, 4, "FORM") == 0) {
+            if (len < 4 || depth >= 8 || f.size() - at < 12 || !iff_chunks_ok(f, at + 12, at + 8 + len, depth + 1)) return false;
+        } else if (len > f.size() - at - 8) {
+            return false;
+        }
+        at += 8 + len + (len & 1);
+    }
+    return true;
+}
+static bool iff_file_ok(const std::string &f) {
+    if (f.size() < 12 || f.compare(0, 4, "FORM") != 0) return false;
+    const size_t len = iff_be32(f, 4);
+    return len >= 4 && len <= f.size() + 1 - 8 && iff_chunks_ok(f, 12, 8 + len, 1);
+}
+
 void priv_crew_take_ship(const std::string &file, int hull, unsigned serial) {
     if (g_role != 2 || file.empty() || file.size() > 4096 || hull < 0 || hull > 3) return;
+    if (!iff_file_ok(file)) {
+        wclog(1, "Privateer: crew: the pilot's ship told is no ship file of the game's (%u bytes, no IFF whose chunks are all in it): left",
+              (unsigned)file.size());
+        return;
+    }
     g_pilot.file.assign(file.begin(), file.end());
     g_pilot.hull = hull;
     g_pilotSerial = serial;

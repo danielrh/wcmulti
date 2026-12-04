@@ -656,6 +656,12 @@ PrivPresence own_presence(int why) {
     return pr;
 }
 
+// A seat's bit in a mask of seats (none for what is no seat: ours before the host gave it, an owner the wire named)
+unsigned seat_bit(int seat) { return seat >= 0 && seat < 32 ? 1u << seat : 0; }
+
+// A system's name as a game sends it: the game's own, its printable characters, 31 at most (priv_system_name)
+enum { kSystemNameMost = 31, kShipNameMost = 8 };
+
 // Who is at (system, nav) by the presences we hold (ourselves too), as a bitmask of seats; in our own system a pilot
 // whose latest reported place (its state, 15 a second when near) is inside the sphere counts too: fresher than its
 // presence, which goes out as it arrives (pilots arriving together)
@@ -774,7 +780,7 @@ void decide_owners(double now, bool &changed) {
             continue;
         }
         o.occupied = true;
-        if (o.owner >= 0 && (present & (1u << o.owner))) {
+        if (o.owner >= 0 && (present & seat_bit(o.owner))) {
             continue;                   // (the owner is still there: it stays)
         }
         unsigned mission = 0;
@@ -820,12 +826,15 @@ void take_owners(const PrivOwners &po) {
     for (size_t i = 0; i < g_net->owners.size(); i++) {
         g_net->owners[i].owner = -1;
     }
-    for (int i = 0; i < po.owners_size(); i++) {
+    // (the sender's table is 256 entries at most, as ours; a system's name is the game's, kSystemNameMost at most: a
+    // longer one is no system's, and is not kept; an owner is a seat, or none)
+    for (int i = 0; i < po.owners_size() && i < 256; i++) {
         const PrivOwner &o = po.owners(i);
+        if (o.system().size() > kSystemNameMost) continue;
         NavOwner *e = owner_entry(o.system(), (int)o.nav(), true);
         if (e) {
             const int was = e->owner;
-            e->owner = o.owner() == 0xFF ? -1 : (int)o.owner();
+            e->owner = o.owner() < (Bit32u)kMaxSeats ? (int)o.owner() : -1;
             e->occupied = e->owner >= 0;
             e->done = o.done();
             if (e->owner != was && (e->owner == g_net->self || was == g_net->self)) {
@@ -901,10 +910,10 @@ void take_presence(const PrivPresence &pr, int seat) {
     const std::string wasSystem = p.system;
     p.known = true;
     if (pr.has_callsign() && !pr.callsign().empty()) {
-        p.callsign = pr.callsign();
+        p.callsign = wc_shown_text(pr.callsign(), kWcCallsignMost);
     }
     p.flying = pr.flying();
-    p.system = pr.system();
+    p.system = wc_shown_text(pr.system(), kSystemNameMost);
     p.x = pr.x();
     p.y = pr.y();
     p.z = pr.z();
@@ -918,9 +927,13 @@ void take_presence(const PrivPresence &pr, int seat) {
         if (pr.missions(i) < 32) p.missions |= 1u << pr.missions(i);
     }
     if (g_net->crew && seat == 0) {
+        // (the pilot's way: 48 systems at most as its game keeps it -- a longer one is left at 256; its base and that
+        // base's system are a byte each of the game's, written as one)
         std::vector<int> path;
-        for (int i = 0; i < pr.path_size(); i++) path.push_back((int)pr.path(i));
-        priv_crew_pilot_presence(p.flying, p.system, (int)pr.system_id(), pr.has_base() ? (int)pr.base() : -1, pr.has_base_system() ? (int)pr.base_system() : -1, path);
+        for (int i = 0; i < pr.path_size() && i < 256; i++) path.push_back((int)pr.path(i));
+        const int base = pr.has_base() && pr.base() <= 0xFF ? (int)pr.base() : -1;
+        const int baseSystem = pr.has_base_system() && pr.base_system() <= 0xFF ? (int)pr.base_system() : -1;
+        priv_crew_pilot_presence(p.flying, p.system, (int)pr.system_id(), base, baseSystem, path);
     }
     const int why = (int)pr.why();
     wclog(2, "Privateer: %s (pilot %d) %s in %s at %d, %d, %d (why %d)", p.callsign.c_str(), seat + 1, p.flying ? "flying" : "landed",
@@ -963,15 +976,17 @@ void take_state(const PrivState &st, int seat) {
             const bool damage = st.armor_size() == 4 && st.shield_size() == 4;
             for (int i = 0; damage && i < 4; i++) { a[i] = st.armor(i); sh[i] = st.shield(i); }
             if (st.has_ms()) priv_crew_pilot_clock(st.ms());
-            priv_crew_pilot_state(st.system(), pos, vel, m, a, sh, damage, st.destroyed(), st.has_energy() ? st.energy() : -1);
+            priv_crew_pilot_state(wc_shown_text(st.system(), kSystemNameMost), pos, vel, m, a, sh, damage, st.destroyed(), st.has_energy() ? st.energy() : -1);
         }
         return;
     }
     Puppet &p = g_net->puppets[seat];
     p.reported = true;
     p.at = PIC_FullIndex();
-    p.system = st.system();
-    p.appearance = st.appearance();
+    // (the names are the game's: a system's kSystemNameMost at most, an appearance's kShipNameMost -- one more kept of a
+    // longer one, which the game's call is then not made for)
+    p.system = wc_shown_text(st.system(), kSystemNameMost);
+    p.appearance = wc_shown_text(st.appearance(), kShipNameMost + 1);
     if (const PrivAddedShip *added = st.has_added_ship() ? priv_added_ship_by_id((int)st.added_ship()) : 0) p.appearance = added->appearance;
     p.x = st.x();
     p.y = st.y();
@@ -1063,10 +1078,10 @@ void take_mesh_hello(Peer *p, const PrivHello &h) {
     if (alone) g_net->listenSince = PIC_FullIndex();
     p->hello = true;
     p->helloAt = PIC_FullIndex();
-    p->callsign = h.callsign();
+    p->callsign = wc_shown_text(h.callsign(), kWcCallsignMost);     // (another player's bytes, of any length)
     const int seat = p->player;
     Pilot &q = g_net->pilots[seat];
-    q.callsign = h.callsign();
+    q.callsign = p->callsign;
     parse_face(h.face(), q.cast, q.faceId);
     if (h.has_friendly_fire() && h.friendly_fire() <= 2 && seat < g_net->ffSeat) {
         g_net->ffSeat = seat;
@@ -1098,20 +1113,22 @@ void handle(Peer *p, NetworkMessage &msg) {
     }
     if (msg.has_priv_hello()) {
         const PrivHello &h = msg.priv_hello();
+        // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
+        const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (p->hello) {
                 return;
             }
             const int player = free_player();
             if (player < 0) {
-                wclog(1, "Privateer: %s came in with no seat left: turned away", h.callsign().c_str());
+                wclog(1, "Privateer: %s came in with no seat left: turned away", callsign.c_str());
                 p->conn.close();
                 return;
             }
             p->player = player;
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
-            g_net->pilots[player].callsign = h.callsign();
+            g_net->pilots[player].callsign = callsign;
             parse_face(h.face(), g_net->pilots[player].cast, g_net->pilots[player].faceId);
             NetworkMessage reply;
             reply.mutable_priv_hello()->set_callsign(g_net->callsign);
@@ -1161,10 +1178,10 @@ void handle(Peer *p, NetworkMessage &msg) {
             else snprintf(line, sizeof(line), "%s joined as pilot %d of %d", p->callsign.c_str(), player + 1, g_net->seats);
             notice(line);
         } else {
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
-            g_net->pilots[0].callsign = h.callsign();
+            g_net->pilots[0].callsign = callsign;
             parse_face(h.face(), g_net->pilots[0].cast, g_net->pilots[0].faceId);
             if (h.has_seats() && h.seats() >= 2) {
                 g_net->seats = (int)h.seats();
@@ -1331,7 +1348,8 @@ void handle(Peer *p, NetworkMessage &msg) {
         }
     } else if (msg.has_priv_crew_line()) {
         if (p->hello && !g_net->host && g_net->crew && g_net->crewLines.size() < 8) {
-            g_net->crewLines.push_back(std::make_pair(msg.priv_crew_line().id(), msg.priv_crew_line().text()));
+            // (the comm's line: printable as the pilot's game reads it, 120 characters there; kept a chat line's length at most)
+            g_net->crewLines.push_back(std::make_pair(msg.priv_crew_line().id(), wc_shown_text(msg.priv_crew_line().text(), kWcChatMost)));
         }
     } else if (msg.has_priv_crew_key()) {
         if (p->hello && g_net->host && g_net->crew && p->player >= 1) priv_crew_take_key(p->player, (int)msg.priv_crew_key().key());
@@ -1341,7 +1359,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             Bit32s m[9] = { 256, 0, 0, 0, 256, 0, 0, 0, 256 };
             for (int i = 0; i < 9 && i < t.m_size(); i++) m[i] = t.m(i);
             // (the turret it mans: the ship's first that is there for seat 1, the next for seat 2)
-            for (int i = 0; i < t.volleys_size(); i++) {
+            for (int i = 0; i < t.volleys_size() && i < 32; i++) {     // (a gunner's game sends its last 4 at most)
                 // (before the count: the volley that count shows is here when it is fired)
                 const PrivVolley &pv = t.volleys(i);
                 PrivVolleyData v;
@@ -1359,6 +1377,9 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!p->hello) {
             return;
         }
+        // (the line as the others get it too: printable, a callsign's and a chat line's length)
+        msg.mutable_chat()->set_callsign(wc_shown_text(msg.chat().callsign(), kWcCallsignMost));
+        msg.mutable_chat()->set_message(wc_shown_text(msg.chat().message(), kWcChatMost));
         take_chat(msg.chat(), direct() ? p->player : -1);
         if (g_net->host) {
             for (size_t i = 0; i < g_net->peers.size(); i++) {
@@ -2274,8 +2295,11 @@ void take_scene(const PrivScene &sc, int seat) {
         return;
     }
     const double now = PIC_FullIndex();
-    for (int i = 0; i < sc.npc_size(); i++) {
+    // (a game's scene is 16 pods, 48 ships and 48 lately gone at most: 112; what a scene holds past 512 is left)
+    for (int i = 0; i < sc.npc_size() && i < 512; i++) {
         const PrivNpc &c = sc.npc(i);
+        // (its names are the game's, kShipNameMost characters at most: one with a longer name is no ship of a game's)
+        if (c.type().size() > kShipNameMost || c.appearance().size() > kShipNameMost || c.cast().size() > kShipNameMost) continue;
         if (c.type() == kDroneType && seat < g_net->self) {
             drone_adopt(seat, c);
         }
@@ -2317,6 +2341,16 @@ void npc_made(int tag, Bit16u obj) {
     if (!obj) {
         wclog(1, "Privateer: an encounter ship of pilot %d's (%s) could not be made", p.seat + 1, p.type.c_str());
         p.used = false;
+        return;
+    }
+    // (a pod by its owner's word that our game made a ship of, its type a ship's, or a ship that is a pod here: it is
+    // not what it is kept as -- a ship so made flew on with its AI free, the next report made another: given back)
+    if (p.pod != priv_pod_is(obj)) {
+        if (g_net->dying.size() < 32) g_net->dying.push_back(std::make_pair(obj, priv_ship_type(obj)));
+        release_obj(obj);
+        p.obj = 0;
+        p.used = false;
+        wclog(1, "Privateer: pilot %d's %s made here is %s: not shown", p.seat + 1, p.type.c_str(), p.pod ? "no cargo pod" : "a cargo pod, not a ship");
         return;
     }
     p.obj = obj;
@@ -2838,7 +2872,7 @@ bool priv_session_allow_wing(int sphereId) {
     if (owner < 0) {
         NavOwner *o = owner_entry(g_system, sphereId, true);
         unsigned done = o ? o->done : 0;
-        const unsigned present = present_at(g_system, sphereId) | (1u << g_net->self) | pilots_with_us();
+        const unsigned present = present_at(g_system, sphereId) | seat_bit(g_net->self) | pilots_with_us();
         owner = choose_owner(present, sphereId, done, NULL, g_system);
         if (owner == kOwnerReserved) {
             wclog(1, "Privateer: %s nav %d is a mission's of a pilot not here yet: its wings are left to that pilot's game (present %02x, "
@@ -2848,7 +2882,7 @@ bool priv_session_allow_wing(int sphereId) {
         if (o && owner >= 0) {
             o->owner = owner;
             o->occupied = true;
-            o->done = done | (1u << owner);
+            o->done = done | seat_bit(owner);
             wclog(1, "Privateer: %s nav %d: pilot %d owns it by the rule, no word yet (present %02x)", g_system.c_str(), sphereId, owner + 1,
                   present);
             if (deciding()) send_owners();
@@ -3561,7 +3595,7 @@ int priv_session_wing_extras(int sphereId, const char *cast, int count) {
     }
     // the pilots here or coming: present, or within 20 km of the sphere's edge by their latest places (a group flying
     // together arrives seconds apart, and the game spawns the encounter as the first one enters)
-    unsigned present = present_at(g_system, sphereId) | (1u << g_net->self);
+    unsigned present = present_at(g_system, sphereId) | seat_bit(g_net->self);
     PrivSphere sp[16];
     const int ns = priv_spheres(sp, 16);
     const double now = PIC_FullIndex();

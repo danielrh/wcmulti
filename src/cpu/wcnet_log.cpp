@@ -37,3 +37,14 @@ void wclog(int level, const char *fmt, ...) {
     fputc('\n', stderr);
     va_end(ap);
 }
+
+std::string wc_shown_text(const std::string &text, size_t most) {
+    std::string out;
+    for (size_t i = 0; i < text.size() && out.size() < most; i++) {
+        const unsigned char c = (unsigned char)text[i];
+        if (c >= 0x20 && c <= 0x7e) {
+            out.push_back((char)c);
+        }
+    }
+    return out;
+}

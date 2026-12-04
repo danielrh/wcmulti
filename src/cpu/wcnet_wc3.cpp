@@ -1904,7 +1904,9 @@ void wc3_set_pilot(int seat, const Wc3Ship &in, const std::string &type, double 
     p.known = true;
     p.at = PIC_FullIndex();
     copy_take(p.copy, in, sentAt);
-    if (!type.empty()) p.type = type;
+    // (its ship's type is another machine's word, and the name the game's own spawn is called with: a name of the
+    // game's, as a missile's is checked -- 8 characters at most, capitals, digits, '_')
+    if (missile_name(type)) p.type = type;
 }
 void wc3_pilots_reset() {
     for (int i = 0; i < kWc3Seats; i++) g_pilots[i].known = false;

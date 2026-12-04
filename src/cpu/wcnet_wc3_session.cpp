@@ -249,13 +249,19 @@ void take_state(const Wc3State &st, int seat) {
     r.inFlight = st.in_flight();
     r.following = st.following();
     r.flagsHash = st.flags_hash();
-    if (!g_net->host && st.has_callsign()) r.callsign = st.callsign();
+    if (!g_net->host && st.has_callsign()) r.callsign = wc_shown_text(st.callsign(), kWcCallsignMost);
     if (r.room != wasRoom) wclog(1, "WC3: %s in room %d (act %d scene %d%s)", r.callsign.c_str(), r.room, r.act, r.scene,
                                  r.inFlight ? ", flying" : "");
 }
 
+// The game's names (a ship's, a gun's, a missile's, a ship's type) are 8 bytes at most (wcnet_wc3.cpp's name_at); a ship
+// is told by its name, '#' and its ordinal as a number.  A longer one is no game's: it is neither kept nor passed on.
+// The lists a game sends: a guest's 16 ships and 16 missiles, the host's 96 ships, 32 missiles and 256 owners; past
+// kListMost of any, the rest is left.
+enum { kNameMost = 8, kIdMost = kNameMost + 12, kListMost = 512 };
+
 void take_obj(const Wc3Obj &o) {
-    if (o.pos_size() != 3 || o.mat_size() != 9) return;
+    if (o.pos_size() != 3 || o.mat_size() != 9 || o.name().size() > kNameMost) return;
     Wc3Ship sh;
     for (int k = 0; k < 3; k++) sh.pos[k] = o.pos(k);
     for (int k = 0; k < 9; k++) sh.mat[k] = o.mat(k);
@@ -271,7 +277,7 @@ void add_missile_state(Wc3MslState *out, const Wc3MissileState &st) {
     for (int k = 0; k < 9; k++) out->add_mat(st.mat[k]);
 }
 template <class List> void take_missile_states(const List &list) {
-    for (int i = 0; i < list.size(); i++) {
+    for (int i = 0; i < list.size() && i < kListMost; i++) {
         const Wc3MslState &m = list.Get(i);
         if (m.pos_size() != 3 || m.mat_size() != 9) continue;
         Wc3MissileState st;
@@ -286,19 +292,21 @@ template <class List> void take_missile_states(const List &list) {
 void handle(Peer *p, NetworkMessage &msg) {
     if (msg.has_wc3_hello()) {
         const Wc3Hello &h = msg.wc3_hello();
+        // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
+        const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (p->hello) return;
             const int player = free_player();
             if (player < 0) {
-                wclog(1, "WC3: %s came in with no seat left: turned away", h.callsign().c_str());
+                wclog(1, "WC3: %s came in with no seat left: turned away", callsign.c_str());
                 p->conn.close();
                 return;
             }
             p->player = player;
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->remotes[player] = Remote();
-            g_net->remotes[player].callsign = h.callsign();
+            g_net->remotes[player].callsign = callsign;
             NetworkMessage reply;
             reply.mutable_wc3_hello()->set_callsign(g_net->callsign);
             reply.mutable_wc3_hello()->set_player((Bit32u)player);
@@ -315,11 +323,11 @@ void handle(Peer *p, NetworkMessage &msg) {
                 p->conn.close();
                 return;
             }
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
             if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
-            g_net->remotes[0].callsign = h.callsign();
+            g_net->remotes[0].callsign = callsign;
             if (h.choice_serial() > g_choiceTaken) g_choiceTaken = h.choice_serial();  // (the host's choices before us: not ours to wait for)
             char line[200];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d: %s leads you into the briefing and the launch",
@@ -350,8 +358,8 @@ void handle(Peer *p, NetworkMessage &msg) {
             wc3_set_pilot(seat, s, pl.ship_type(), pl.has_t() ? pl.t() : PIC_FullIndex());
             if (wc3_flying()) {
                 take_missile_states(pl.msl());
-                if (g_net->host) wc3_set_claim(seat, pl.want());
-                for (int i = 0; i < pl.obj_size(); i++) take_obj(pl.obj(i));
+                if (g_net->host && pl.want().size() <= kIdMost) wc3_set_claim(seat, pl.want());
+                for (int i = 0; i < pl.obj_size() && i < kListMost; i++) take_obj(pl.obj(i));
             }
             if (pl.dead()) wc3_pilot_dead(seat);
             // (a dead host's reports are its last flight's: its autopilots and its launch not followed into the replay)
@@ -368,6 +376,7 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_wc3_shot()) {
         if (!p->hello) return;
         const Wc3Shot &sh = msg.wc3_shot();
+        if (sh.gun().size() > kNameMost || sh.shooter().size() > kNameMost) return;     // (no game's names)
         const int seat = g_net->host ? p->player : (int)sh.player();
         if (sh.at_size() == 3 && seat >= 0 && seat < kMaxSeats && seat != g_net->self && wc3_flying()) {
             const Bit32s at[3] = { sh.at(0), sh.at(1), sh.at(2) };
@@ -398,6 +407,7 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_wc3_missile()) {
         if (!p->hello) return;
         const Wc3Missile &mi = msg.wc3_missile();
+        if (mi.type().size() > kNameMost || mi.shooter().size() > kNameMost || mi.target().size() > kIdMost) return;   // (no game's names)
         const int seat = g_net->host ? p->player : (int)mi.player();
         if (seat >= 0 && seat < kMaxSeats && seat != g_net->self && wc3_flying()) {
             if (mi.has_shooter() && !mi.shooter().empty()) {
@@ -437,17 +447,18 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!wc3_flying()) return;
         std::vector<std::pair<std::string, int> > owners;
         for (int i = 0; i < w.own_size() && i < 256; i++) {
+            if (w.own(i).name().size() > kNameMost) continue;
             char n[16];
             snprintf(n, sizeof(n), "#%u", (unsigned)w.own(i).ordinal());
             owners.push_back(std::make_pair(w.own(i).name() + n, (int)w.own(i).seat()));
         }
         wc3_set_owners(owners);
-        for (int i = 0; i < w.obj_size(); i++) take_obj(w.obj(i));
+        for (int i = 0; i < w.obj_size() && i < kListMost; i++) take_obj(w.obj(i));
         take_missile_states(w.msl());
         g_worldsTaken++;
     } else if (msg.has_wc3_dead()) {
         // (an AI ship's death, told by its owner: the host's to the guests, a guest's to the host and on)
-        if (!p->hello) return;
+        if (!p->hello || msg.wc3_dead().name().size() > kNameMost) return;
         if (wc3_flying()) wc3_remote_dead(msg.wc3_dead().name(), (int)msg.wc3_dead().ordinal());
         relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_wc3_event()) {
@@ -479,10 +490,20 @@ void handle(Peer *p, NetworkMessage &msg) {
         }
     } else if (msg.has_chat()) {
         if (!p->hello) return;
+        // (the line as the others get it too: printable, a callsign's and a chat line's length)
+        msg.mutable_chat()->set_callsign(wc_shown_text(msg.chat().callsign(), kWcCallsignMost));
+        msg.mutable_chat()->set_message(wc_shown_text(msg.chat().message(), kWcChatMost));
         notice(msg.chat().callsign() + ": " + msg.chat().message());
         relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_wc3_save()) {
         if (!p->hello || g_net->host) return;
+        // (written to our drive as the game's saved game and its index, then loaded: the host's are the two files as it
+        // read them, 1 MiB each at most -- wcnet_wc3.cpp's read_drive_file -- and a saved game is never empty)
+        if (msg.wc3_save().save().empty() || msg.wc3_save().save().size() > (1u << 20) || msg.wc3_save().index().size() > (1u << 20)) {
+            wclog(1, "WC3: the host's campaign came as no saved game of the game's (%u + %u bytes): left",
+                  (unsigned)msg.wc3_save().save().size(), (unsigned)msg.wc3_save().index().size());
+            return;
+        }
         g_saveIn = msg.wc3_save();
         g_savePending = true;
         wclog(1, "WC3: the host's campaign came (save %u: %u + %u bytes)", (unsigned)g_saveIn.serial(),

@@ -633,7 +633,8 @@ void rap_set_wave(int game, int wave, Bit32u diff, int plrdiff) {
     w32(D(D_CUR_GAME), (Bit32u)game);
     w32(D(D_GAME_WAVE) + 4 * (Bit32u)game, (Bit32u)wave);
     w32(D(D_CUR_DIFF), diff);
-    w32(D(D_CURPLR_DIFF), (Bit32u)plrdiff);
+    // (the pilot's difficulty is 0 training .. 3 elite: another word is not a game's, and ours stays)
+    if (plrdiff >= 0 && plrdiff <= 3) w32(D(D_CURPLR_DIFF), (Bit32u)plrdiff);
 }
 
 void rap_take_hits(const std::vector<std::pair<int, int> > &hits) {
@@ -681,7 +682,11 @@ void rap_draw_flames(int bank, int x, int y) {
 // ship's current one (the game would load it from its archive in the middle of the frame).
 void rap_add_shadow(Bit32u item, int x, int y) {
     if (!g_found) return;
-    if (!item_mem(item, NULL)) item = r32(D(D_CURSHIP) + 4 * r32(D(D_PLAYERPIC)));
+    // (the game itself draws what its table holds: another pilot's frame is one of the ship's 16, curship's, as its game
+    // sends it -- any other item is not put there)
+    bool ships = false;
+    for (Bit32u k = 0; k < 16 && !ships; k++) ships = item != 0 && r32(D(D_CURSHIP) + 4 * k) == item;
+    if (!ships || !item_mem(item, NULL)) item = r32(D(D_CURSHIP) + 4 * r32(D(D_PLAYERPIC)));
     const Bit32s n = (Bit32s)r32(D(D_NUM_SHADOWS));
     if (n < 0 || n >= g_maxShadows) return;
     const Bit32u at = D(D_SHADS) + 12 * (Bit32u)n;

@@ -64,6 +64,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <math.h>
 #include <string>
 #include <vector>
@@ -566,13 +567,32 @@ void send_state(bool reliable) {
     g_stateAt = PIC_FullIndex();
 }
 
+#ifdef TDM_XWING
+// The host's mission file, as a game sends it (its own path less the drive: "\\mission\\defect.xwi"): a path this game
+// opens.  A mission file's (.xwi), of a file name's characters and backslashes, on the game's own drive (no ':') and
+// no way up from where it stands (no "..").
+bool mission_path_ok(const std::string &path) {
+    const size_t n = path.size();
+    if (n < 5 || n > 40 || path.find("..") != std::string::npos) return false;
+    for (int k = 0; k < 4; k++) {
+        if (tolower((unsigned char)path[n - 4 + (size_t)k]) != ".xwi"[k]) return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        const unsigned char c = (unsigned char)path[i];
+        if (c <= 0x20 || c > 0x7e || strchr(":/*?\"<>|", c)) return false;
+    }
+    return true;
+}
+#endif
+
 void take_state(const TdmState &st, int seat) {
     if (seat < 0 || seat >= kMaxSeats || seat == g_net->self) return;
     Remote &r = g_net->remotes[seat];
     r.known = true;
     r.at = PIC_FullIndex();
 #ifdef TDM_XWING
-    if (!g_net->host && seat == 0 && st.has_rec() && !st.rec().empty()) g_net->hostGoals = st.rec();
+    // (the flight groups' status: kFgStatusSize bytes each of kFgMax at most; a longer one is no game's, and not kept)
+    if (!g_net->host && seat == 0 && st.has_rec() && !st.rec().empty() && st.rec().size() <= (size_t)kFgMax * kFgStatusSize) g_net->hostGoals = st.rec();
 #ifdef TDM_XWING
     if (st.has_rec() && !st.rec().empty() && st.in_flight()) merge_goals(st.rec(), seat);
 #endif
@@ -605,7 +625,12 @@ void take_state(const TdmState &st, int seat) {
         r.seed = st.seed();
         r.seed2 = st.seed2();
 #ifdef TDM_XWING
-        r.mission = st.mission_name();
+        // (the path our game opens: only a mission file's; another is left, and our game makes its own mission)
+        r.mission = mission_path_ok(st.mission_name()) ? st.mission_name() : std::string();
+        if (r.mission.empty() && !st.mission_name().empty()) {
+            wclog(1, TDM_GAME ": %s's mission file is no mission's path (%s): left", pilot_name(seat).c_str(),
+                  wc_shown_text(st.mission_name(), 64).c_str());
+        }
         r.pilots = st.has_pilots() ? st.pilots() : 2;
 #else
         r.mission = st.mission();
@@ -1330,6 +1355,7 @@ void take_board(const TieEvent &e, int from) {
               e.kind() == 6 ? "docked" : "transferred", b, t);
         return;
     }
+    if (e.order() > 0xFF) return;       // (the boarder's order: a byte of its record, sent as one)
     const int tag = g_net->boardsInNext;
     g_net->boardsInNext = (g_net->boardsInNext + 1) % 16;
     Net::BoardIn &d = g_net->boardsIn[tag];
@@ -1388,6 +1414,7 @@ void send_owners() {
 // it, it would fly on straight forever.
 void take_owners(const TieOwners &t) {
     if (!tdm_in_flight() || t.craft_size() != t.owner_size()) return;
+    if (t.craft_size() > 8 * kCraftSlots) return;       // (the host names a craft a slot at most: a longer table is no game's)
     const int own = tdm_player_object();
     const double now = PIC_FullIndex();
     bool named[kCraftSlots] = { false };
@@ -1494,8 +1521,13 @@ void decide_owners(double now) {
 
 // --- the frames --------------------------------------------------------------------------------------------------
 
+// (a frame's lists: a game sends a craft for each of its kCraftSlots slots at most, 32 shots and 32 hits, and its events
+// are a few; what a frame holds past kListMost of each is no game's, and is left -- each goes to the calls' queue, which
+// drops what it cannot hold)
+enum { kListMost = 256 };
+
 void make_shot_list(const TieFrame &f, int owner) {
-    for (int i = 0; i < f.shots_size() && tdm_in_flight(); i++) make_shot(f.shots(i), owner);
+    for (int i = 0; i < f.shots_size() && i < kListMost && tdm_in_flight(); i++) make_shot(f.shots(i), owner);
 }
 
 void take_frame(Peer *from, const TieFrame &f) {
@@ -1521,10 +1553,11 @@ void take_frame(Peer *from, const TieFrame &f) {
         g_net->ackKnown[owner] = true;
         if (g_net->self >= 0 && g_net->self < f.hit_acks_size() && f.hit_acks(g_net->self) > g_net->ackSeen[owner]) g_net->ackSeen[owner] = f.hit_acks(g_net->self);
     }
-    for (int i = 0; i < f.craft_size() && tdm_in_flight(); i++) {
+    for (int i = 0; i < f.craft_size() && i < kListMost && tdm_in_flight(); i++) {
         const TieCraft &c = f.craft(i);
         const int o = local(c.obj());
         if (o < 0 || (g_net->owner[o] != owner && o != theirs)) continue;
+        if (c.axes().size() > 18 || c.warheads_size() > 16) continue;   // (kept whole below: its axes are 18 bytes, its warheads a count a weapon slot, 8 at most)
         Puppet &p = g_net->puppets[o];
         p.used = true;
         p.owner = owner;
@@ -1539,8 +1572,8 @@ void take_frame(Peer *from, const TieFrame &f) {
         }
     }
     make_shot_list(f, owner);
-    for (int i = 0; i < f.hits_size() && tdm_in_flight(); i++) take_hit(f.hits(i), owner);
-    for (int i = 0; i < f.events_size() && tdm_in_flight(); i++) take_event(f.events(i), owner);
+    for (int i = 0; i < f.hits_size() && i < kListMost && tdm_in_flight(); i++) take_hit(f.hits(i), owner);
+    for (int i = 0; i < f.events_size() && i < kListMost && tdm_in_flight(); i++) take_event(f.events(i), owner);
     if (g_net->host) {
         NetworkMessage msg;
         *msg.mutable_tie_frame() = f;
@@ -1552,19 +1585,21 @@ void take_frame(Peer *from, const TieFrame &f) {
 void handle(Peer *p, NetworkMessage &msg) {
     if (msg.has_tdm_hello()) {
         const TdmHello &h = msg.tdm_hello();
+        // (another player's bytes, of any length: kept, shown and logged as a callsign's printable characters)
+        const std::string callsign = wc_shown_text(h.callsign(), kWcCallsignMost);
         if (g_net->host) {
             if (p->hello) return;
             const int player = free_player();
             if (player < 0) {
-                wclog(1, TDM_GAME ": %s came in with no seat left: turned away", h.callsign().c_str());
+                wclog(1, TDM_GAME ": %s came in with no seat left: turned away", callsign.c_str());
                 p->conn.close();
                 return;
             }
             p->player = player;
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->remotes[player] = Remote();
-            g_net->remotes[player].callsign = h.callsign();
+            g_net->remotes[player].callsign = callsign;
             NetworkMessage reply;
             reply.mutable_tdm_hello()->set_callsign(g_net->callsign);
             reply.mutable_tdm_hello()->set_player((Bit32u)player);
@@ -1582,11 +1617,11 @@ void handle(Peer *p, NetworkMessage &msg) {
                 p->conn.close();
                 return;
             }
-            p->callsign = h.callsign();
+            p->callsign = callsign;
             p->hello = true;
             g_net->self = h.has_player() ? (int)h.player() : 1;
             if (h.has_seats() && h.seats() >= 2) g_net->seats = (int)std::min((Bit32u)kMaxSeats, h.seats());
-            g_net->remotes[0].callsign = h.callsign();
+            g_net->remotes[0].callsign = callsign;
             char line[160];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d", p->callsign.c_str(), g_net->self + 1, g_net->seats);
             notice(line);
@@ -1607,6 +1642,9 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_chat()) {
         // (a pilot's line, the CD's session's way: over the picture, and on from the host to the other guests)
         if (!p->hello) return;
+        // (the line as the others get it too: printable, a callsign's and a chat line's length)
+        msg.mutable_chat()->set_callsign(wc_shown_text(msg.chat().callsign(), kWcCallsignMost));
+        msg.mutable_chat()->set_message(wc_shown_text(msg.chat().message(), kWcChatMost));
         show(msg.chat().callsign() + ": " + msg.chat().message());
         relay(p, [&](Peer *to) { to->conn.send(msg); });
     }
