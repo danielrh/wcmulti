@@ -806,6 +806,25 @@ bool missile_launching(Bit32u hp) {
         return true;
 }
 
+// (research: !w3dump's dumps, made in the game's own mapping)
+struct PendingDump { std::string name; Bit32u off, len; };
+std::vector<PendingDump> g_dumps;
+void write_dumps() {
+    const char *dir = getenv("WCNET_DUMP_DIR");
+    for (size_t i = 0; i < g_dumps.size(); i++) {
+        const PendingDump &d = g_dumps[i];
+        const std::string path = std::string(dir && dir[0] ? dir : ".") + "/" + d.name + ".bin";
+        FILE *f = fopen(path.c_str(), "wb");
+        if (!f) continue;
+        std::vector<Bit8u> buf(std::min<Bit32u>(d.len, 0x1000000));
+        for (size_t k = 0; k < buf.size(); k++) buf[k] = wc3_r8(d.off + (Bit32u)k);
+        fwrite(buf.data(), 1, buf.size(), f);
+        fclose(f);
+        wclog(1, "wc3: dump %s: %u bytes from %06x", d.name.c_str(), (unsigned)buf.size(), (unsigned)d.off);
+    }
+    g_dumps.clear();
+}
+
 // (the launch aid's: its launch told and shared as the game's own are)
 Bit32u g_aidHp = 0;
 bool aid_launch_begin(int) { return missile_launching(g_aidHp); }
@@ -1338,6 +1357,7 @@ void wc3_check_hooks(Bit32u eip) {
     joy_ready();
     if (eip == kFnObjectUpdate) {
         if (!g_traced.empty()) trace_missiles();
+        if (!g_dumps.empty()) write_dumps();
         object_update(wc3_r32(reg_esp + 4));
         return;
     }
@@ -1626,6 +1646,20 @@ bool wc3_script_item(const std::string &item, double t) {
         wc_net_watch32[g_callPlace & 0xFFFF] = true;
         if (g_callPlace < 0x10000) wc_net_watch[g_callPlace] = true;
         wclog(1, "key script %.1fs: wc3 calls at %06x", t, (unsigned)g_callPlace);
+        return true;
+    }
+    if (item.compare(0, 8, "!w3dump=") == 0) {
+        // !w3dump=<name>:<hex offset>:<hex length>: the game's memory (segment offsets) written to
+        // WCNET_DUMP_DIR/<name>.bin at the next ship update (the game's own mapping: a dump made between instructions
+        // can see another program's pages)
+        const std::string spec = item.substr(8);
+        const size_t c1 = spec.find(':'), c2 = c1 == std::string::npos ? c1 : spec.find(':', c1 + 1);
+        if (c2 != std::string::npos && g_dumps.size() < 8) {
+            PendingDump d = { spec.substr(0, c1), (Bit32u)strtoul(spec.substr(c1 + 1, c2 - c1 - 1).c_str(), NULL, 16),
+                              (Bit32u)strtoul(spec.substr(c2 + 1).c_str(), NULL, 16) };
+            g_dumps.push_back(d);
+        }
+        wclog(1, "key script %.1fs: wc3 dump %s", t, spec.c_str());
         return true;
     }
     if (item.compare(0, 8, "!w3save=") == 0) {
