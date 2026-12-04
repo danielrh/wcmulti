@@ -152,8 +152,10 @@ WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines o
   only with `-chicken`, the invulnerability, whose flag [0x4C441C] it checks; otherwise "Trying to cheat, eh?").  It
   puts the name at 0x4C4428 (9 bytes), 1 at 0x4C43C8 and 0x4C43DC and 0 in the story's mission number [0x4B516C]; the
   mission launch (0x4548E7: the autosave "Current Mission" in slot 102, the name from LOOKMISN for the number unless
-  the override's there, the flight 0x41D590(name)) flies it.  The hooks write those when the program is found
-  (WC4MISSION=<name>).  The names, from the running game's LOOKMISN for the numbers 0..38: missa1, missb1, missb2a,
+  the override's there, the flight 0x41D590(name)) flies it.  The hooks write the name alone at that launch's entry,
+  every launch (a replay's too; WC4MISSION=<name>).  (Writing -m's other values at the start took the game down its
+  command line's way with no act given, "The value -1 for Script::act is not valid!", when the hooks found the game
+  early: a guest in a gate.)  The names, from the running game's LOOKMISN for the numbers 0..38: missa1, missb1, missb2a,
   missb2b, missb3, missb4a, missb4b, missc1..3, missd1..3, misse1..2, missf1..3, missg1..3, missj1, missj2a,
   missj2b, misska_1, misskb1, misskc1, missk31, missk4a1, missk4a2, misk4b1a, misk4b1b, misslab, misslbb, misslcb,
   missl3b, missl4a, missl4b, missm1.  Nine fly from the start: A1, B1, B2a, B2b, B3, B4a, B4b, C1 and KA1 (the

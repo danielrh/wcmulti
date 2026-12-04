@@ -159,9 +159,9 @@ struct GameTable {
     Bit32u kFnShipDtor;         // (a ship's destructor)
     Bit32u kDeathReplays;       // (1: a death's REPLAY / CONTINUE box takes R: everybody replays; 0 the game left alone)
     // a mission picked by the page (WC4MISSION=<its name>) and the first two pilots' ships (WC4SHIPS=<type>,<type>):
-    // kMisName the game's own mission override (a name, 9 bytes: its developer switch -m), set with kMisJump1/2 to
-    // 1 and the story's mission number kMisNumber to 0; kScratch a few bytes of our own for a type's name
-    Bit32u kMisName, kMisJump1, kMisJump2, kMisNumber, kScratch;
+    // kMisName the game's own mission override (a name, 9 bytes: its developer switch -m), written at the entry of the
+    // mission launch kFnMisLaunch, which takes it for that flight; kScratch a few bytes of our own for a type's name
+    Bit32u kMisName, kFnMisLaunch, kScratch;
     int replayClickX, replayClickY; // (thousandths of the screen: the game's Replay chosen with a click there once its
                                 // flight is over: WC4's "Replay the Mission"; 0 the R key in the flight: WC3)
 };
@@ -308,11 +308,14 @@ GameTable wc4_table() {
     // objectives screen and the flight again
     t.kDeathReplays = 1; t.replayClickX = 500; t.replayClickY = 467;
     // a mission picked (the page's mission menu): the command line's -m<name> (allowed with -chicken only: the
-    // invulnerability's flag [0x4C441C]) puts the name at 0x4C4428 (9 bytes), 1 at 0x4C43C8 and 0x4C43DC, 0 in the
-    // mission's number [0x4B516C]; the mission launch (0x4548E7) takes that name for the next flight instead of the
-    // story's (LOOKMISN's name for the number: missa1, missb1 .. missm1).  Written when the program is found.  The
-    // ships: the mission's spawn (kFnMakeShip) given another type's name, ours in the Win32 layer's scratch bytes
-    t.kMisName = 0x4C4428; t.kMisJump1 = 0x4C43C8; t.kMisJump2 = 0x4C43DC; t.kMisNumber = 0x4B516C;
+    // invulnerability's flag [0x4C441C]) puts the name at 0x4C4428 (9 bytes); the mission launch (0x4548E7, cdecl, no
+    // arguments) takes a name there for its flight instead of the story's (LOOKMISN's for the mission's number:
+    // missa1, missb1 .. missm1) and clears it.  So the hooks write it at that entry, every launch (a replay's too).
+    // (-m also sets 0x4C43C8, 0x4C43DC and the number [0x4B516C]: written at the start, those took the game down its
+    // command line's way with no act given, "The value -1 for Script::act is not valid!", when the hooks found the
+    // game early.)  The ships: the mission's spawn (kFnMakeShip) given another type's name, ours in the Win32 layer's
+    // scratch bytes
+    t.kMisName = 0x4C4428; t.kFnMisLaunch = 0x4548E7;
     t.kScratch = 0x12C000;
     t.kObjPos = 0x28; t.kObjMat = 0x34;
     t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
@@ -1587,14 +1590,11 @@ void read_picks() {
         }
     }
 }
-// The mission override written (the game reads it at its next launch).
-void apply_mission_pick(bool again = false) {
+// The mission override written (at the mission launch's entry: that launch flies it).
+void apply_mission_pick() {
     if (g_pickMission.empty() || !kMisName) return;
     for (int i = 0; i < 9; i++) wc3_w8(kMisName + (Bit32u)i, i < (int)g_pickMission.size() ? (Bit8u)g_pickMission[i] : 0);
-    wc3_w32(g_t->kMisJump1, 1);
-    wc3_w32(g_t->kMisJump2, 1);
-    wc3_w32(g_t->kMisNumber, 0);
-    wclog(1, "wc3: the mission picked: %s (the game's next launch%s)", g_pickMission.c_str(), again ? ": again" : "");
+    wclog(1, "wc3: the mission picked: %s (this launch)", g_pickMission.c_str());
 }
 // A mission's ship about to be made (the spawn's entry): ours of the pilot's picked type, the wingman's (the other
 // pilot's) of the other's.  The type's name written to our scratch bytes, the spawn's argument pointed there.
@@ -1622,10 +1622,6 @@ void pick_ship_type() {
 
 void wc3_tick() {
     const double now = PIC_FullIndex();
-    // (a picked mission: every launch flies it, a replay's too: the game takes the override once, its first byte
-    // cleared, so it is written again out of a flight)
-    if (g_found && !g_pickMission.empty() && kMisName && SegValue(cs) == g_cs && !wc3_flying() && wc3_r8(kMisName) == 0)
-        apply_mission_pick(true);
     if (g_found && SegValue(cs) == g_cs && getenv("WC3_GFLOG")) gameflow_watch();
     // (the session reads and writes the game's memory: only while the game's own code runs, its pages mapped; in the
     // extender's or DOS's code the same linear addresses are other memory)
@@ -1672,7 +1668,7 @@ void wc3_tick() {
     watch_place(kFnAutopilot);
     watch_place(kAtChoiceReturn);
     read_picks();
-    apply_mission_pick();
+    if (!g_pickMission.empty()) watch_place(g_t->kFnMisLaunch);
     if (!g_pickShips[0].empty() || !g_pickShips[1].empty()) watch_place(kFnMakeShip);
     g_room = kNoRoom;
     if (getenv("WC3_GFCALLS")) watch_place(kFnGfExecute);
@@ -2095,6 +2091,10 @@ void wc3_check_hooks(Bit32u eip) {
         if (wc3_session_active() && wc3_flying() && !g_saved.active && elsewhere) {
             skip_function(eip, 0);
         }
+        return;
+    }
+    if (eip == g_t->kFnMisLaunch && g_t->kFnMisLaunch && !g_pickMission.empty()) {
+        apply_mission_pick();
         return;
     }
     if (eip == kFnMakeShip && !g_saved.active && (!g_pickShips[0].empty() || !g_pickShips[1].empty())) {
