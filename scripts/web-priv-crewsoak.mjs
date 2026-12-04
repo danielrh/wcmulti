@@ -307,7 +307,7 @@ async function cycle(n) {
     // watching
     const watch = {};
     for (const p of pages) watch[p.name] = { blackSince: -1, hash: 0, sameSince: Date.now(), lastSample: null, seen: 0 };
-    let jumpsMade = 0;
+    let jumpsMade = 0, jShots = 0;
     const expect = [];          // the pilot's jumps: { to, at, by gunner: times put at its jump point }
     const mon = path.join(dir, "monitor.tsv");
     fs.writeFileSync(mon, "t\tpage\tlit\tfps\thash\n");
@@ -334,6 +334,16 @@ async function cycle(n) {
           if (/PAGE ERROR|PAGE CRASHED/.test(l)) finish("FINDING", `${p.name}: ${l.slice(0, 200)}`);
           if (p.name === "PILOT") {
             let m;
+            // (the pilot's screen as J is pressed and when J has done nothing: what the game said -- the user, 2026-12-04:
+            // "j should still work near a jump point ... when I fly and retros chase me I can get away with j at the jump point")
+            if (/soak: (J pressed|no jump in system)/.test(l)) {
+              jShots++;
+              const tag = /J pressed/.test(l) ? "pressed" : "nojump";
+              try {
+                const box = await p.page.$eval("#canvas", (c) => { const b = c.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
+                await p.page.screenshot({ path: path.join(dir, `j${String(jShots).padStart(2, "0")}-${tag}-PILOT.png`), clip: box, timeout: 10000 });
+              } catch (e) { /* (no picture) */ }
+            }
             if ((m = /soak: jump (\d+) of \d+ made: system (\d+) -> (\d+)/.exec(l))) {
               jumpsMade = Number(m[1]);
               expect.push({ k: jumpsMade, to: Number(m[3]), at: now, puts: {}, arrived: {} });

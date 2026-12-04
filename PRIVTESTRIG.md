@@ -131,6 +131,8 @@ map in flight and find a nav button whose nav point is a jump point (`NAV`).
   - `monitor.tsv`: every 5 s, for each page: the share of the picture that is not black, the frames a second in flight,
     and a hash of the picture.
   - `end-*.png` or `finding-*.png`: each page's picture at the end, and `*-pagelog.txt`, the page's log box.
+  - `jNN-pressed-PILOT.png`, `jNN-nojump-PILOT.png`: the pilot's screen soon after each J and when a J has done nothing
+    (the emulator's log then has a `soak: no jump` line: the jump drive, the ships within 20 km, the comm).
   - `FINDING.txt`: what was found.
 
 ## Results
