@@ -86,6 +86,11 @@ bool g_tried = false;
 Bit32u g_followSerial = 0;          // (the host's) follows sent
 std::deque<Follow> g_follows;       // (a guest's) the host's follows not yet taken, in order
 Bit32u g_followTaken = 0;           // (a guest's) the last serial taken
+// (WC4) the scenes' choices: the host's sent in order; a guest takes them in order, the next one waited for
+Bit32u g_choiceSerial = 0;          // (the host's) choices sent
+Bit32u g_choiceTaken = 0;           // (a guest's) the last one taken
+std::map<Bit32u, int> g_choices;    // (a guest's) the host's not taken yet, by serial
+double g_choiceWaitSince = 0;       // (a guest's) waiting for the host's next since then (emulated ms), 0 not
 bool g_followRunning = false;       // (a guest's) a follow's code queued or under way
 double g_roomMoveAt = -1e9;
 // the campaign: (the host's) a save under way, its serial; (a guest's) the host's save to load
@@ -279,6 +284,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             reply.mutable_wc3_hello()->set_callsign(g_net->callsign);
             reply.mutable_wc3_hello()->set_player((Bit32u)player);
             reply.mutable_wc3_hello()->set_seats((Bit32u)g_net->seats);
+            reply.mutable_wc3_hello()->set_choice_serial(g_choiceSerial);
             p->conn.send(reply);
             char line[160];
             snprintf(line, sizeof(line), "%s joined as pilot %d of %d", p->callsign.c_str(), player + 1, g_net->seats);
@@ -289,6 +295,7 @@ void handle(Peer *p, NetworkMessage &msg) {
             g_net->self = h.has_player() ? (int)h.player() : 1;
             if (h.has_seats() && h.seats() >= 2) g_net->seats = std::min((int)kMaxSeats, (int)h.seats());
             g_net->remotes[0].callsign = h.callsign();
+            if (h.choice_serial() > g_choiceTaken) g_choiceTaken = h.choice_serial();  // (the host's choices before us: not ours to wait for)
             char line[200];
             snprintf(line, sizeof(line), "In %s's room as pilot %d of %d: %s leads you into the briefing and the launch",
                      p->callsign.c_str(), g_net->self + 1, g_net->seats, p->callsign.c_str());
@@ -459,6 +466,13 @@ void handle(Peer *p, NetworkMessage &msg) {
         g_follows.push_back(fl);
         wclog(1, "WC3: the host ran gump %d's code (index %u) in room %d: to follow (serial %u)", fl.gump,
               (unsigned)fl.index, fl.room, (unsigned)fl.serial);
+    } else if (msg.has_wc3_choice()) {
+        if (!p->hello || g_net->host) return;   // (the host's to send)
+        const Wc3Choice &c = msg.wc3_choice();
+        if (c.serial() <= g_choiceTaken) return;
+        if (g_choices.size() >= 64) g_choices.erase(g_choices.begin());     // (a list has a cap)
+        g_choices[c.serial()] = (int)c.value();
+        wclog(1, "WC3: the host's choice %u: %d", (unsigned)c.serial(), (int)c.value());
     }
 }
 
@@ -540,6 +554,7 @@ void campaign_saved(bool ok, const std::string &save, const std::string &index) 
     Wc3Save *sv = msg.mutable_wc3_save();
     sv->set_serial(++g_saveSerial);
     sv->set_follow_serial(g_followSerial);
+    sv->set_choice_serial(g_choiceSerial);
     sv->set_save(save);
     sv->set_index(index);
     send_all(msg, false);
@@ -591,6 +606,10 @@ void follow_think(double now) {
         g_savePending = false;
         while (!g_follows.empty() && g_follows.front().serial <= g_saveIn.follow_serial()) g_follows.pop_front();
         if (g_saveIn.follow_serial() > g_followTaken) g_followTaken = g_saveIn.follow_serial();
+        if (g_saveIn.choice_serial() > g_choiceTaken) {     // (the host's choices up to its save are in it)
+            g_choiceTaken = g_saveIn.choice_serial();
+            while (!g_choices.empty() && g_choices.begin()->first <= g_choiceTaken) g_choices.erase(g_choices.begin());
+        }
         if (wc3_load_campaign(g_saveIn.save(), g_saveIn.index())) notice("Taking " + g_net->remotes[0].callsign + "'s campaign");
         return;
     }
@@ -786,6 +805,9 @@ void wc3_session_shutdown() {
     g_tried = false;
     g_follows.clear();
     g_followRunning = false;
+    g_choices.clear();
+    g_choiceSerial = g_choiceTaken = 0;
+    g_choiceWaitSince = 0;
 }
 
 bool wc3_session_active() { return others() > 0; }
@@ -917,11 +939,13 @@ void wc3_session_notice_autopilot() {
 
 bool wc3_session_gump(int room, int gump, Bit32u index) {
     if (!g_net || !others()) return false;
-    const bool follows = (room == kWc3RoomFlightControl && (gump == kWc3GumpBriefing || gump == kWc3GumpFlightDeck)) ||
+    const bool follows = wc3_follow_all() ||
+                         (room == kWc3RoomFlightControl && (gump == kWc3GumpBriefing || gump == kWc3GumpFlightDeck)) ||
                          room == kWc3RoomWingman;
     if (!follows) return false;
     if (!g_net->host) {
-        notice("The briefing and the launch are " + g_net->remotes[0].callsign + "'s: you follow");
+        notice(wc3_follow_all() ? g_net->remotes[0].callsign + " leads the way: you follow"
+                                : "The briefing and the launch are " + g_net->remotes[0].callsign + "'s: you follow");
         return true;                    // (swallowed)
     }
     NetworkMessage msg;
@@ -935,6 +959,43 @@ bool wc3_session_gump(int room, int gump, Bit32u index) {
     wclog(1, "WC3: gump %d's code (index %u) in room %d: the guests follow (serial %u)", gump, (unsigned)index, room,
           (unsigned)g_followSerial);
     return false;
+}
+
+bool wc3_session_choice(int *value) {
+    if (!g_net || !others()) return false;
+    if (g_net->host) {
+        NetworkMessage msg;
+        Wc3Choice *c = msg.mutable_wc3_choice();
+        c->set_serial(++g_choiceSerial);
+        c->set_value(*value);
+        send_all(msg, false);
+        wclog(1, "WC3: our choice %u: %d, the guests' too", (unsigned)g_choiceSerial, *value);
+        return false;
+    }
+    const Bit32u want = g_choiceTaken + 1;
+    const double now = PIC_FullIndex();
+    std::map<Bit32u, int>::iterator it = g_choices.find(want);
+    if (it != g_choices.end()) {
+        wclog(1, "WC3: choice %u: the host's %d (ours %d)", (unsigned)want, it->second, *value);
+        if (it->second != *value) notice(g_net->remotes[0].callsign + " chose otherwise: the story goes their way");
+        *value = it->second;
+        g_choices.erase(it);
+        g_choiceTaken = want;
+        g_choiceWaitSince = 0;
+        return false;
+    }
+    if (g_choiceWaitSince == 0) {
+        g_choiceWaitSince = now;
+        notice("Waiting for " + g_net->remotes[0].callsign + "'s choice");
+        wclog(1, "WC3: choice %u: waiting for the host's", (unsigned)want);
+    } else if (now - g_choiceWaitSince > 180000) {
+        // (none came in three minutes: ours, and the campaign is the host's again at the next room)
+        wclog(1, "WC3: choice %u: the host's never came, ours (%d) kept", (unsigned)want, *value);
+        g_choiceTaken = want;
+        g_choiceWaitSince = 0;
+        return false;
+    }
+    return true;
 }
 
 }  // namespace wc

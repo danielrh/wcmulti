@@ -60,6 +60,8 @@ struct W32Api {
 };
 
 void W32_Register(const char *dll, const char *name, int nargs, W32Fn fn, W32Fn cont = 0);
+// A call's work in the emulated machine's time (milliseconds): taken from the CPU's next cycles (w32_core.cpp).
+void W32_ChargeMs(double ms);
 Bit32u W32_ThunkFor(const char *dll, const char *name);   // made on demand (logs an unknown one)
 const W32Api *W32_ApiAt(Bit32u thunk);
 

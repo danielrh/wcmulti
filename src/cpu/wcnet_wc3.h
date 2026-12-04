@@ -48,7 +48,8 @@ enum {
     kWc3GumpBriefing = 4, kWc3GumpFlightDeck = 19,                          // Flight Control's hotspots
 };
 int wc3_room();                     // the room the gameflow last entered (-1 none yet)
-bool wc3_room_idle();               // the gameflow idle in that room (its frames running, no scene or movie)
+bool wc3_room_idle();
+bool wc3_follow_all();              // (WC4) every click of the host's in a room followed, the guests' own swallowed               // the gameflow idle in that room (its frames running, no scene or movie)
 int wc3_gameflow_act();
 int wc3_gameflow_scene();
 bool wc3_in_flight();
@@ -126,6 +127,8 @@ bool wc3_session_has_seat(int seat);    // another pilot in that seat now
 bool wc3_cheat();                   // (a test aid) a callsign with CHEAT in it: our ship takes no damage
 // A click ran a gump's code in a room: told to the guests (the host's) or swallowed (true: a guest's own)
 bool wc3_session_gump(int room, int gump, Bit32u index);
+// A scene's choice made here (WC4): the host's sent; a guest's replaced by the host's (true: not come yet, wait)
+bool wc3_session_choice(int *value);
 // a gun fired: ours (`shooter` "") or the host's AI's
 void wc3_session_shot(const std::string &shooter, int ordinal, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose);
 // a missile launched: ours (`shooter` "") or the host's AI's

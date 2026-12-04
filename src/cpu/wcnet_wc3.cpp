@@ -21,6 +21,9 @@
 #include "cpu.h"
 #include "pic.h"
 #include "lazyflags.h"
+
+// (the Win32 layer, src/w32: WC4's thread put to sleep a while, resumed at that place)
+void W32_SleepAt(Bit32u eip, double ms);
 #include "wcnet_perf.h"
 #include "dos_inc.h"
 #include "../dos/drives.h"
@@ -48,6 +51,11 @@ struct GameTable {
     const Bit8u *head; size_t headLen; Bit32u headAt;
     const char *name; Bit32u nameAt;
     const Bit32u *clickReturns; size_t clickReturnsLen;     // (a gump's click: execute's return addresses)
+    const char *driveFile;      // (a file of the game's own on the drive its saves are written to: WC3\WC3.CFG)
+    bool followAll;             // (WC4: every click of the host's in a room is the guests' too, theirs swallowed; WC3:
+                                // the briefing, the wingman and the flight deck only)
+    Bit32u kAtChoiceReturn;     // (WC4: a scene's choice made: the gameflow's statement 0x18 back from the scene player,
+                                // the choice in EAX: a guest's is the host's)
     const char *const *wingmen; size_t wingmenLen;          // (the wingmen's objects' names)
     bool wingmanAnywhere;       // (WC4's are "a1maniac": the wingman's name anywhere in the object's, any case)
     const FnConv *convs; size_t convsLen;                   // (the functions not of the stack convention)
@@ -164,6 +172,7 @@ GameTable wc3_table() {
     t.title = "Wing Commander III"; t.tag = "wc3";
     t.head = kWc3Head; t.headLen = sizeof(kWc3Head); t.headAt = 0x1000;
     t.name = "Wing Commander III -- Version"; t.nameAt = 0x10FBCC;
+    t.driveFile = "WC3\\WC3.CFG";
     t.clickReturns = kWc3ClickReturns; t.clickReturnsLen = sizeof(kWc3ClickReturns) / sizeof(kWc3ClickReturns[0]);
     t.wingmen = kWc3Wingmen; t.wingmenLen = sizeof(kWc3Wingmen) / sizeof(kWc3Wingmen[0]);
     t.kObjName = 0; t.kObjSpeedVia = 0; t.kObjType = 0x24; t.kTypeName = 0x29; t.kGunName = 0; t.kHpName = 0;
@@ -240,6 +249,7 @@ const Bit8u kWc4Head[] = { 0x55, 0x8B, 0xEC, 0x6A, 0xFF, 0x68, 0xE0, 0xFD, 0x4A,
 // The wingmen (the objects' names carry their flight's: "a1maniac").
 const char *const kWc4Wingmen[] = { "maniac", "catscratch", "catscr", "hawk", "panther", "vaquero", "dekker", "seether",
                                      "paladin", "troy", "scratch" };
+const Bit32u kWc4ClickReturns[] = { 0x429B20 };
 const FnConv kWc4Convs[] = {
     { 0x467120, kConvThis, 1 },     // a ship's update: its class's method 2 (the ship in ECX)
     { 0x42D250, kConvThis, 1 },     // fire(gun): a gun's method (the gun in ECX)
@@ -262,6 +272,17 @@ GameTable wc4_table() {
     t.wingmanAnywhere = true;
     t.convs = kWc4Convs; t.convsLen = sizeof(kWc4Convs) / sizeof(kWc4Convs[0]);
     t.kObjName = 4; t.kObjSpeedVia = 0xD4; t.kObjSpeed = 0x3C;
+    // the rooms: a room's code (a CODE chunk loaded at index 0, FACE0032 <room id>: the hangar -12) run from 0x454BF3;
+    // a hotspot clicked (0x429AA0, the gump class's method: its id to register 6, execute(its code, -1)) runs it from
+    // 0x429B20; the room's event loop 0x49D930 asks 0x49D2B0 for each event (thiscall): our calls are made there.  A
+    // scene (statement 0x2D n, or 0x13 n then 0x18) is played by 0x42B5F0 on 0x4C23D0, its choice back in EAX at
+    // 0x4198FD (put in register 0 for the 0x16 ... 0x17 blocks)
+    t.kAtGfRoomCode = 0x454BF3; t.kFnGfFrame = 0x49D2B0;
+    t.clickReturns = kWc4ClickReturns; t.clickReturnsLen = sizeof(kWc4ClickReturns) / sizeof(kWc4ClickReturns[0]);
+    t.followAll = true; t.kAtChoiceReturn = 0x4198FD;
+    // the campaign: save(slot 0..104, description) 0x4515C0 and load(slot) 0x451D60 (cdecl), C:\000000NN.WSG and the
+    // index C:\WSG_NDX.WSG beside the program (the game's own autosave: slot 102)
+    t.kFnSave = 0x4515C0; t.kFnLoad = 0x451D60; t.driveFile = "WC4DVD.EXE";
     t.kObjPos = 0x28; t.kObjMat = 0x34;
     t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
     t.kMissileHitsMslArg = 1; t.kMissileHitsOtherArg = 2;
@@ -377,6 +398,7 @@ const GameTable *g_t = &kGames[0];     // (the game found)
 #define kObjDeath (g_t->kObjDeath)
 #define kObjDying (g_t->kObjDying)
 #define kFnCollide (g_t->kFnCollide)
+#define kAtChoiceReturn (g_t->kAtChoiceReturn)
 #define kFnAutopilot (g_t->kFnAutopilot)
 #define kFlightStatus (g_t->kFlightStatus)
 #define kPlayerDead (g_t->kPlayerDead)
@@ -403,7 +425,8 @@ const GameTable *g_t = &kGames[0];     // (the game found)
 
 
 bool g_found = false;
-int g_room = -1;
+const int kNoRoom = -0x7FFFFFFF;    // (WC4's rooms' ids are negative)
+int g_room = kNoRoom;
 // flight
 struct SpaceObj { std::string name; int ordinal; double seen; bool dying; };
 std::map<Bit32u, SpaceObj> g_objects;   // (live objects by their name record, pruned when not seen for 2 s; at most 512)
@@ -1315,7 +1338,8 @@ void wc3_queue_call(Bit32u fn, int nargs, const Bit32u *args, bool (*before)(int
 bool wc3_in_call() { return g_saved.active; }
 
 int wc3_room() { return g_room; }
-bool wc3_room_idle() { return g_found && g_room >= 0 && PIC_FullIndex() - g_frameAt < 250 && !g_saved.active; }
+bool wc3_room_idle() { return g_found && g_room != kNoRoom && PIC_FullIndex() - g_frameAt < 250 && !g_saved.active; }
+bool wc3_follow_all() { return g_found && g_t->followAll; }
 int wc3_gameflow_act() { return g_found && kGfAct ? (int)wc3_r32(kGfAct) : -1; }
 int wc3_gameflow_scene() { return g_found && kGfScene ? (int)wc3_r32(kGfScene) : -1; }
 bool wc3_in_flight() {
@@ -1389,7 +1413,8 @@ void wc3_tick() {
     watch_place(kFnMissileDtor);
     watch_place(kFnCollide);
     watch_place(kFnAutopilot);
-    g_room = -1;
+    watch_place(kAtChoiceReturn);
+    g_room = kNoRoom;
     if (getenv("WC3_GFCALLS")) watch_place(kFnGfExecute);
     if (getenv("WC3_BRAINLOG")) watch_place(kAtBrainReturn);     // (research: what the brains' think returns)
     wclog(1, "wc3: %s found, segment base %08x (CS %04x), paging %s", g_t->title, (unsigned)base, (unsigned)g_cs,
@@ -1595,13 +1620,13 @@ Bit32u wc3_flags_hash() {
 }
 
 namespace {
-// The drive the game's hard-disk files are on (WC3\WC3.CFG: C:), a host directory.
+// The drive the game's hard-disk files are on (WC3\WC3.CFG, WC4DVD.EXE: C:), a host directory.
 localDrive *game_drive() {
     for (int d = 0; d < DOS_DRIVES; d++) {
         if (!Drives[d]) continue;
         const char *info = Drives[d]->GetInfo();
         if (!info || strncmp(info, "local directory", 15)) continue;
-        if (Drives[d]->FileExists("WC3\\WC3.CFG")) return static_cast<localDrive *>(Drives[d]);
+        if (g_t && g_t->driveFile && Drives[d]->FileExists(g_t->driveFile)) return static_cast<localDrive *>(Drives[d]);
     }
     return NULL;
 }
@@ -1752,6 +1777,16 @@ void wc3_check_hooks(Bit32u eip) {
                                 : ship != wc3_r32(kPlayerShip))) {
             skip_function(eip, 0);
         }
+        return;
+    }
+    if (eip == kAtChoiceReturn && kAtChoiceReturn) {
+        // a scene's choice: a guest's is the host's (one not come yet waited for, the thread asleep a while)
+        int value = (int)reg_eax;
+        if (wc3_session_choice(&value)) {
+            ::W32_SleepAt(eip, 40);
+            return;
+        }
+        reg_eax = (Bit32u)value;
         return;
     }
     if (eip == kFnAutopilot) {

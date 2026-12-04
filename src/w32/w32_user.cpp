@@ -4,6 +4,7 @@
  */
 #include "w32.h"
 #include "regs.h"
+#include "mem.h"
 #include <string.h>
 #include <algorithm>
 
@@ -599,6 +600,33 @@ static void StretchDIBits(W32Call &c) {
 	if (bpp == 16 && comp == 3) { rm = mem_readd(bmi + hsize); gm = mem_readd(bmi + hsize + 4); bm = mem_readd(bmi + hsize + 8); }
 	int fw, fh; Bit32u *fb = W32_GdiPixels(fw, fh);
 	if (wd == 0 || hd == 0 || ws == 0 || hs == 0) { c.ret = 0; return; }
+	// (a whole window's 640x480 took a few milliseconds through GDI then: 4 ms for 307200 pixels)
+	W32_ChargeMs(4.0 * (double)((Bit64s)(wd < 0 ? -wd : wd) * (hd < 0 ? -hd : hd)) / 307200.0);
+	const Bit64u memTop = (Bit64u)MEM_TotalPages() * 4096;
+	if (bpp == 8 && wd == ws && hd == hs && wd > 0 && hd > 0) {
+		// one to one (WC4's rooms): rows straight from memory through the palette
+		for (Bit32s y = 0; y < hd; y++) {
+			const Bit32s ty = yd + y, sy = ys + y;
+			if (ty < 0 || ty >= fh || sy < 0 || sy >= bh) continue;
+			const Bit32s row = topdown ? sy : bh - 1 - sy;
+			const Bit32u src = bits + (Bit32u)row * pitch;
+			Bit32s x0 = 0, x1 = wd;
+			if (xd + x0 < 0) x0 = -xd;
+			if (xs + x0 < 0) x0 = -xs;
+			if (xd + x1 > fw) x1 = fw - xd;
+			if (xs + x1 > bw) x1 = bw - xs;
+			if (x1 <= x0 || (Bit64u)src + (Bit64u)(xs + x1) > memTop) continue;
+			const Bit8u *in = (const Bit8u *)MemBase + src + xs;
+			Bit32u *out = fb + ty * fw + xd;
+			for (Bit32s x = x0; x < x1; x++) out[x] = pal[in[x]];
+		}
+		W32_GdiDirty();
+		c.ret = (Bit32u)hs;
+		return;
+	}
+	int rs = 0, gs = 0, bs = 0;
+	{ Bit32u t; for (t = rm; t && !(t & 1); t >>= 1) rs++; for (t = gm; t && !(t & 1); t >>= 1) gs++; for (t = bm; t && !(t & 1); t >>= 1) bs++; }
+	const Bit32u rmax = (rm >> rs) ? (rm >> rs) : 1, gmax = (gm >> gs) ? (gm >> gs) : 1, bmax = (bm >> bs) ? (bm >> bs) : 1;
 	for (Bit32s y = 0; y < (hd < 0 ? -hd : hd); y++) {
 		Bit32s ty = yd + y;
 		if (ty < 0 || ty >= fh) continue;
@@ -615,11 +643,7 @@ static void StretchDIBits(W32Call &c) {
 			if (bpp == 8) v = pal[mem_readb(src + sx)];
 			else if (bpp == 16) {
 				Bit32u p = mem_readw(src + 2 * sx);
-				int rs = 0, gs = 0, bs = 0; Bit32u t;
-				for (t = rm; t && !(t & 1); t >>= 1) rs++;
-				for (t = gm; t && !(t & 1); t >>= 1) gs++;
-				for (t = bm; t && !(t & 1); t >>= 1) bs++;
-				Bit32u r = ((p & rm) >> rs) * 255 / (rm >> rs), g = ((p & gm) >> gs) * 255 / (gm >> gs), b = ((p & bm) >> bs) * 255 / (bm >> bs);
+				Bit32u r = ((p & rm) >> rs) * 255 / rmax, g = ((p & gm) >> gs) * 255 / gmax, b = ((p & bm) >> bs) * 255 / bmax;
 				v = (r << 16) | (g << 8) | b;
 			} else if (bpp == 24) v = mem_readb(src + 3 * sx) | (mem_readb(src + 3 * sx + 1) << 8) | (mem_readb(src + 3 * sx + 2) << 16);
 			else v = mem_readd(src + 4 * sx) & 0xffffff;
