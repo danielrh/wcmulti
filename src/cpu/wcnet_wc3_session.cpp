@@ -103,6 +103,7 @@ double g_autoTryAt = -1e9;
 double g_autoKeyAt = 0;
 int g_lastStatus = 0;               // (our flight's status last seen)
 bool g_endSent = false;
+bool g_deathSent = false;           // (each machine's) our ship's end told: blown up (WC4: the flag set as the flight ends)
 bool g_wasFlying = false;
 bool g_remoteLaunched = false;      // (the other pilot's ship has left the bay this flight)
 int g_launchKey = 0;                // (a guest's launch: 1 the A key down, 2 up; 0 not yet)
@@ -415,6 +416,16 @@ void handle(Peer *p, NetworkMessage &msg) {
     } else if (msg.has_wc3_event()) {
         if (!p->hello) return;
         const Wc3Event &e = msg.wc3_event();
+        if (e.kind() == 3) {                    // (any pilot's: its ship blown up; the host passes a guest's on)
+            const int seat = g_net->host ? p->player : (int)e.player();
+            if (seat >= 0 && seat < kMaxSeats && seat != g_net->self) wc3_pilot_dead(seat);
+            if (g_net->host) {
+                NetworkMessage out = msg;
+                out.mutable_wc3_event()->set_player((Bit32u)seat);
+                relay(p, [&](Peer *to) { to->conn.send(out); });
+            }
+            return;
+        }
         if (g_net->host) return;                // (the host's own to send)
         if (e.kind() == 1) {
             g_autoTryAt = -1e9;                 // (ours made once launched: Wc3Pilot.autopilots counts them)
@@ -661,6 +672,7 @@ void flight_tick(double now) {
         g_launchKey = 0;
         g_lastFrameSent = 0xFFFFFFFFu;
         g_endSent = false;
+        g_deathSent = false;
         g_lastStatus = 0;
         g_autoKey = 0;
         g_autoWanted = g_autoDone = 0;
@@ -694,6 +706,12 @@ void flight_tick(double now) {
     }
     // the host's flight over (landed, blown up, ejected): the guests land
     const int status = wc3_flight_status();
+    // our ship blown up: told (the last report may have gone before the game's flag: WC4 sets it as the flight ends)
+    if (!g_deathSent && g_lastStatus == 1 && status != 1 && (status == 4 || wc3_local_dead())) {
+        g_deathSent = true;
+        wc3_session_event(3, status);
+        wclog(1, "WC3: our ship blown up: told");
+    }
     if (g_net->host && !g_endSent && g_lastStatus == 1 && status != 1) {
         g_endSent = true;
         wc3_session_event(2, status);

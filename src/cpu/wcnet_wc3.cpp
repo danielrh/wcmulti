@@ -248,6 +248,8 @@ const FnConv kWc4Convs[] = {
     { 0x439840, kConvThis, 2 },     // a missile's destructor (method 0: (this, 1 freed))
     { 0x4398D0, kConvThis, 4 },     // hits?(missile, other, ?): the missile type's method 4
     { 0x482050, kConvThis, 2 },     // set(&reference, object): the reference's method
+    { 0x412090, kConvThis, 3 },     // contact(a, b): the frame's contacts' method (a ship hit: collide's place)
+    { 0x404FA0, kConvStd, 1 },      // autopilot(0): the A key's (stdcall)
 };
 
 GameTable wc4_table() {
@@ -281,7 +283,9 @@ GameTable wc4_table() {
     t.kObjWeapons = 0xD8; t.kGunShip = 0x24; t.kGunWeapons = 0x3C; t.kGunAt = 0x0C;
     t.kFnGunFire = 0x42D250;
     // the flight's exit flag (WC3's status: 1 flying, 2 landed, 4 the player's ship blown up, 3 ejected; 8 PLAY_MOVIE
-    // and others WC4's own); the player's death (set in the ship's update as the player's ship dies)
+    // and others WC4's own); the player's death [0x4BD1F0] (set by the ship's update at the end of its dying: the flight
+    // then ends as 4.  Before it the ship spins out of control for seconds, +0xC0 nonzero: its brain no longer called,
+    // the turn rates +0x64/+0x68 set, +0x2C drifting; the copies follow that in the pilot's reports)
     t.kFlightStatus = 0x4B39C4; t.kPlayerDead = 0x4BD1F0;
     // missiles: WC3's hardpoints (0x38 apart, from the weapons system's +0x1C, as many as its type's +0xC: the missiles'
     // name +0, kind +9, count +0x10, weapons +0x24, ship +0x28, the missile waiting +0x2C); launch(hardpoint) puts the
@@ -298,6 +302,13 @@ GameTable wc4_table() {
     // a ship's death: WC3's at other offsets (+0x84 set: dead, its update spawns the explosion and counts +0xCC, 0x300
     // until then, down by the frame's time to its removal)
     t.kObjDying = 0x84; t.kObjDeath = 0xCC;
+    // what hits what: the frame's contacts (0x412090(a, b), thiscall on the list at [0x4C5238]: two objects whose
+    // shapes meet, either order; resolved later: damage, a missile's hits?); one not recorded never hits (WC3's
+    // collide skipped)
+    t.kFnCollide = 0x412090; t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
+    // the autopilot: the A key's command (0x404FA0(0), stdcall): its scene (the camera AUTOPILT) to the next nav point,
+    // or at the last with the mission done (the nav map's state 0xFEED00A2) the flight's end ([0x4B39C4] = 2)
+    t.kFnAutopilot = 0x404FA0;
     t.kCampaignSlot = 99;
     return t;
 }
@@ -1464,7 +1475,14 @@ void wc3_pilot_dead(int seat) {
     wclog(1, "wc3: pilot %d's ship blown up", seat + 1);
 }
 
-bool wc3_local_dead() { return g_found && kPlayerDead && wc3_r8(kPlayerDead) != 0; }
+bool wc3_local_dead() {
+    if (!g_found) return false;
+    if (!kPlayerDead) {         // (a game with no flag of its own: the player's ship dying)
+        const Bit32u player = wc3_r32(kPlayerShip);
+        return player && ship_dying(player);
+    }
+    return wc3_r8(kPlayerDead) != 0;
+}
 int wc3_flight_status() {
     if (!g_found) return 0;
     if (!kFlightStatus) return wc3_flying() ? 1 : 0;      // (a game whose status is not known: flying or not)
@@ -1704,10 +1722,13 @@ void wc3_check_hooks(Bit32u eip) {
         return;
     }
     if (eip == kFnCollide) {
-        // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's the host's)
-        const Bit32u ship = entry_arg(kFnCollide, kCollideShipArg);
+        // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's the host's).  (WC4's is a
+        // contact of two objects in either order: the ship the one of them that is a flight's ship.)
+        Bit32u ship = entry_arg(kFnCollide, kCollideShipArg), otherObj = entry_arg(kFnCollide, kCollideOtherArg);
+        if ((!g_objects.count(ship) && g_objects.count(otherObj)) || otherObj == wc3_r32(kPlayerShip)) std::swap(ship, otherObj);
         {
-            const Msl *m = msl_of(entry_arg(kFnCollide, kCollideOtherArg));     // (a missile's copy not ours to decide hits nothing)
+            const Msl *m = msl_of(otherObj);     // (a missile's copy not ours to decide hits nothing)
+            if (!m) m = msl_of(ship);
             if (m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self())) {
                 skip_function(eip, 0);
                 return;

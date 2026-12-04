@@ -938,7 +938,7 @@ message Wc3Dead {
 }
 
 // Events (reliable): 1 the host engaged the autopilot (the guests' too), 2 the host's flight ended (`status`: the
-// guests land).
+// guests land), 3 a pilot's ship blown up (any machine's own, as its flight ends; the host passes a guest's on).
 message Wc3Event {
     optional uint32 player = 1;
     optional uint32 kind = 2;
