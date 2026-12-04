@@ -73,7 +73,8 @@ bool wc3_local_ship(Wc3Ship *out);  // our own (false: not flying)
 // mission without a wingman.
 enum { kWc3Seats = 4 };
 bool wc3_pilot_ship(int seat, Wc3Ship *out);   // that pilot's ship as it is here (false: none yet)
-void wc3_set_pilot(int seat, const Wc3Ship &in, const std::string &type);   // its latest report (`type` its ship's)
+void wc3_set_pilot(int seat, const Wc3Ship &in, const std::string &type, double sentAt);   // its latest report (`type`
+                                    // its ship's; `sentAt` the sender's clock then, its emulated ms)
 void wc3_pilots_reset();            // (out of the flight: the reports forgotten)
 std::string wc3_local_type();       // our ship's type ("HELLCATP": the maker's name, the cockpit's P)
 // Another machine's gun fired: fired here too.  `shooter` "@<seat>": that pilot's (its ship here; `pose` where it was
@@ -82,9 +83,15 @@ void wc3_remote_shot(const std::string &shooter, const std::string &gun, const B
 // (the host's) the AI's ships now, at most cap
 struct Wc3AiShip { std::string name; int ordinal; Wc3Ship s; };
 int wc3_ai_ships(std::vector<Wc3AiShip> &out, int cap);
-// (a guest's) the host's AI ship as reported; one the host blew up
-void wc3_host_ship(const std::string &name, int ordinal, const Wc3Ship &s);
-void wc3_host_dead(const std::string &name, int ordinal);
+// Another's AI ship as its owner reports it; one its owner told dead (docs/wc3.md 5.7).
+void wc3_remote_ship(const std::string &name, int ordinal, const Wc3Ship &s, double sentAt);
+void wc3_remote_dead(const std::string &name, int ordinal);
+// Owners: (the host's) a guest's claim (its target's id); the owners' map as the host has it (guest-owned ids only),
+// taken by a guest; our own target's id ("" none, or not an AI's ship).
+void wc3_set_claim(int seat, const std::string &id);
+void wc3_get_owners(std::vector<std::pair<std::string, int> > &out);
+void wc3_set_owners(const std::vector<std::pair<std::string, int> > &owners);
+std::string wc3_target_id();
 void wc3_pilot_dead(int seat);      // that pilot's ship blown up: ours of it too
 bool wc3_local_dead();              // our ship blown up
 int wc3_flight_status();            // 1 flying, 2 landed, others ended
@@ -132,7 +139,7 @@ void wc3_session_shot(const std::string &shooter, int ordinal, const std::string
 void wc3_session_missile(const std::string &shooter, int ordinal, const std::string &type, int kind, int hardpoint, const std::string &target, const Wc3Ship *pose,
                          Bit32u serial, int authority);
 void wc3_session_missile_gone(int seat, Bit32u serial);    // (a missile ours to decide is gone)
-void wc3_session_dead(const std::string &name, int ordinal);       // (the host's) an AI ship began to die
+void wc3_session_dead(const std::string &name, int ordinal);       // an AI ship we own began to die
 void wc3_session_chat(const std::string &text);                     // a line typed at the 0 key's prompt, to the room
 void wc3_session_event(int kind, int status);                       // 1 autopilot, 2 the flight ended
 void wc3_session_notice_autopilot();                                // (a guest's own autopilot held)

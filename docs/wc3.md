@@ -249,6 +249,37 @@ the reports; shooters and missile targets are named by seat ("@n").  Checked nat
 and the first guest see each other in Hobbes's ship and the third pilot in a Hellcat made for it; the third pilot's
 missile, launched from its made ship on the host, killed a Darket there, the kill on every machine.
 
+### 5.7 Owners and smooth copies (the user's playtest, 2026-12-03)
+
+The playtest: as the guest, the Darkets "wobbling all around due to network lag ... hard to hit except with
+missiles", hits not shown on the guest's HUD, the ITTS "pretty random since the network would override its moves".
+So, as in the TIE Fighter port: every AI ship has an owner, the seat whose game flies it (its brain), decides its hits
+(collide), fires its guns and missiles for everyone and tells its death; the host's unless a guest owns it.  The host
+decides: a guest gets the ship it targets (our target: the dword at 0xE4FA4; the guest's Wc3Pilot.want) unless the
+host targets it, and gives it back two seconds after the guest stops wanting it; the map goes in Wc3World.own.  The
+owner reports its ships every frame (the host in Wc3World, a guest in its Wc3Pilot.obj), each report stamped with the
+sender's clock (Wc3Obj.t, Wc3Pilot.t).  So the ship a pilot chases is flown by its own game: exact, its hits at once
+(its own bolts), its damage on its own HUD, the ITTS leading a ship that moves as the game moves it.  WC3 auto-targets
+the nearest ship in view unless one is locked, so the owner follows what the pilot fights.
+
+Everybody else's copy of a ship (another's AI ship, another pilot's ship) is drawn smoothly: the last twelve reports
+kept, the ship drawn where they put it 100 ms before the newest, between the two around that moment (attitudes mixed
+and made square again), the drawing's clock running on our frames and pulled a tenth of the way each frame to the
+newest report less 100 ms.  Two machines' emulated clocks run at their own paces (a slower machine falls further behind
+every second: ~7% measured), so no mapping of one clock to the other is needed.  Measured with WCNET_LAG=80
+WCNET_JITTER=30, the host flying turns at 4,000 units a frame, the guest's drawing of it (WC3_TRACKLOG, the per-frame
+change of its per-frame motion): before, median 658, 90% 3,726, 99% 7,989, worst 9,295 (reports carried along the nose,
+each one a jump: WC3_NOSMOOTH=1 still does it); now 127 / 433 / 748 / 920 (the game's own path: 0 / 84 / 123 / 211).
+Tried first and dropped: carrying reports on by the time between arrivals (bunched or late arrivals), and mapping the
+sender's clock to ours by the quickest delivery (the clocks drift apart faster than it follows).
+
+A guest's deaths are told too (wc3_session_dead was the host's alone: a Darket the guest owned and shot down died
+only on the guest's screen).  The ship's destructor (0x347BC) drops a ship from the catalogue; it is not a death to tell
+(an autopilot's jump unloads the nav point's ships through it).  Aids: `!w3target=<id>`, `@t` (our target) in
+`!w3near`/`!w3face`/`!w3launch`, `!w3dump=<name>:<offset>:<length>` (made at a ship's update: a dump between
+instructions can read another program's pages), WC3_TRACKLOG=<id> (that ship as drawn, every frame, and its copy's
+state).
+
 ## 6. In the browser
 
 The installer is two files (`setup_..._(76763).exe`, 0.8 MB, and its `-1.bin`, 1.8 GB): the page takes them chosen or

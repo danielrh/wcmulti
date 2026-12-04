@@ -913,6 +913,9 @@ message Wc3Pilot {
     optional string ship_type = 10;     // its ship's type ("HELLCATP"): the others make theirs of it when the mission's
                                         // wingman's ship is not this pilot's
     repeated Wc3MslState msl = 11;      // (a guest's) its own missiles to decide (those aimed at it)
+    optional string want = 12;          // (a guest's) its target's id: the AI ship it would own (docs/wc3.md 5.7)
+    repeated Wc3Obj obj = 13;           // (a guest's) the AI ships it owns, where they are
+    optional double t = 14;             // the sender's clock (its emulated ms) when its ship was there
 }
 
 // The host's ships besides the pilots' (the AI's: fighters, capital ships), twelve times a second (best effort): each
@@ -924,11 +927,20 @@ message Wc3Obj {
     repeated sint32 pos = 3 [packed=true];
     repeated sint32 mat = 4 [packed=true];
     optional sint32 speed = 5;
+    optional double t = 6;              // the sender's clock (its emulated ms) when it was there
 }
 message Wc3World {
     optional uint32 frame = 1;
     repeated Wc3Obj obj = 2;
     repeated Wc3MslState msl = 3;       // the host's own missiles to decide
+    repeated Wc3Own own = 4;            // the AI ships the guests own (the rest are the host's)
+}
+
+// An AI ship a guest owns (its game flies it, decides its hits, fires for it, tells its death).
+message Wc3Own {
+    optional string name = 1;
+    optional uint32 ordinal = 2;
+    optional uint32 seat = 3;
 }
 
 // A ship of the host's began to die (reliable): the guests blow up their copy.

@@ -239,6 +239,16 @@ void take_state(const Wc3State &st, int seat) {
                                  r.inFlight ? ", flying" : "");
 }
 
+void take_obj(const Wc3Obj &o) {
+    if (o.pos_size() != 3 || o.mat_size() != 9) return;
+    Wc3Ship sh;
+    for (int k = 0; k < 3; k++) sh.pos[k] = o.pos(k);
+    for (int k = 0; k < 9; k++) sh.mat[k] = o.mat(k);
+    sh.speed = o.speed();
+    sh.launched = true;
+    wc3_remote_ship(o.name(), (int)o.ordinal(), sh, o.has_t() ? o.t() : PIC_FullIndex());
+}
+
 void add_missile_state(Wc3MslState *out, const Wc3MissileState &st) {
     out->set_seat((Bit32u)st.seat);
     out->set_serial(st.serial);
@@ -314,8 +324,12 @@ void handle(Peer *p, NetworkMessage &msg) {
             for (int i = 0; i < 9; i++) s.mat[i] = pl.mat(i);
             s.speed = pl.speed();
             s.launched = pl.launched();
-            wc3_set_pilot(seat, s, pl.ship_type());
-            if (wc3_flying()) take_missile_states(pl.msl());
+            wc3_set_pilot(seat, s, pl.ship_type(), pl.has_t() ? pl.t() : PIC_FullIndex());
+            if (wc3_flying()) {
+                take_missile_states(pl.msl());
+                if (g_net->host) wc3_set_claim(seat, pl.want());
+                for (int i = 0; i < pl.obj_size(); i++) take_obj(pl.obj(i));
+            }
             if (pl.dead()) wc3_pilot_dead(seat);
             if (!g_net->host && seat == 0 && pl.has_autopilots()) g_autoWanted = (int)pl.autopilots();
             if (seat == 0 && s.launched && !g_remoteLaunched) {
@@ -397,21 +411,21 @@ void handle(Peer *p, NetworkMessage &msg) {
         if (!p->hello || g_net->host) return;   // (the host's to send)
         const Wc3World &w = msg.wc3_world();
         if (!wc3_flying()) return;
-        for (int i = 0; i < w.obj_size(); i++) {
-            const Wc3Obj &o = w.obj(i);
-            if (o.pos_size() != 3 || o.mat_size() != 9) continue;
-            Wc3Ship sh;
-            for (int k = 0; k < 3; k++) sh.pos[k] = o.pos(k);
-            for (int k = 0; k < 9; k++) sh.mat[k] = o.mat(k);
-            sh.speed = o.speed();
-            sh.launched = true;
-            wc3_host_ship(o.name(), (int)o.ordinal(), sh);
+        std::vector<std::pair<std::string, int> > owners;
+        for (int i = 0; i < w.own_size() && i < 256; i++) {
+            char n[16];
+            snprintf(n, sizeof(n), "#%u", (unsigned)w.own(i).ordinal());
+            owners.push_back(std::make_pair(w.own(i).name() + n, (int)w.own(i).seat()));
         }
+        wc3_set_owners(owners);
+        for (int i = 0; i < w.obj_size(); i++) take_obj(w.obj(i));
         take_missile_states(w.msl());
         g_worldsTaken++;
     } else if (msg.has_wc3_dead()) {
-        if (!p->hello || g_net->host) return;
-        if (wc3_flying()) wc3_host_dead(msg.wc3_dead().name(), (int)msg.wc3_dead().ordinal());
+        // (an AI ship's death, told by its owner: the host's to the guests, a guest's to the host and on)
+        if (!p->hello) return;
+        if (wc3_flying()) wc3_remote_dead(msg.wc3_dead().name(), (int)msg.wc3_dead().ordinal());
+        relay(p, [&](Peer *to) { to->conn.send(msg); });
     } else if (msg.has_wc3_event()) {
         if (!p->hello) return;
         const Wc3Event &e = msg.wc3_event();
@@ -621,7 +635,20 @@ void send_pilot(const Wc3Ship &s, Bit32u frame) {
     pl->set_dead(wc3_local_dead());
     pl->set_status(wc3_flight_status());
     pl->set_ship_type(wc3_local_type());
+    pl->set_t(PIC_FullIndex());
     if (!g_net->host) {
+        pl->set_want(wc3_target_id());
+        std::vector<Wc3AiShip> owned;       // (the AI ships we own: ours to report)
+        wc3_ai_ships(owned, 16);
+        for (size_t i = 0; i < owned.size(); i++) {
+            Wc3Obj *o = pl->add_obj();
+            o->set_name(owned[i].name);
+            o->set_ordinal((Bit32u)owned[i].ordinal);
+            for (int k = 0; k < 3; k++) o->add_pos(owned[i].s.pos[k]);
+            for (int k = 0; k < 9; k++) o->add_mat(owned[i].s.mat[k]);
+            o->set_speed(owned[i].s.speed);
+            o->set_t(PIC_FullIndex());
+        }
         std::vector<Wc3MissileState> msls;
         wc3_missile_states(msls, 16);
         for (size_t i = 0; i < msls.size(); i++) add_missile_state(pl->add_msl(), msls[i]);
@@ -644,10 +671,21 @@ void send_world(Bit32u frame) {
         for (int k = 0; k < 3; k++) o->add_pos(ships[i].s.pos[k]);
         for (int k = 0; k < 9; k++) o->add_mat(ships[i].s.mat[k]);
         o->set_speed(ships[i].s.speed);
+        o->set_t(PIC_FullIndex());
     }
     std::vector<Wc3MissileState> msls;
     wc3_missile_states(msls, 32);
     for (size_t i = 0; i < msls.size(); i++) add_missile_state(w->add_msl(), msls[i]);
+    std::vector<std::pair<std::string, int> > owners;
+    wc3_get_owners(owners);
+    for (size_t i = 0; i < owners.size(); i++) {
+        const size_t hash = owners[i].first.rfind('#');
+        if (hash == std::string::npos) continue;
+        Wc3Own *own = w->add_own();
+        own->set_name(owners[i].first.substr(0, hash));
+        own->set_ordinal((Bit32u)atoi(owners[i].first.c_str() + hash + 1));
+        own->set_seat((Bit32u)owners[i].second);
+    }
     send_all(msg, true);
     g_worldsSent++;
 }
@@ -690,7 +728,7 @@ void flight_tick(double now) {
     if (frame != g_lastFrameSent && wc3_local_ship(&s)) {
         g_lastFrameSent = frame;
         send_pilot(s, frame);
-        if (g_net->host && (frame & 1) == 0) send_world(frame);
+        if (g_net->host) send_world(frame);       // (every frame: the guests' copies smoothed from them)
     }
     // the host's flight over (landed, blown up, ejected): the guests land
     const int status = wc3_flight_status();
@@ -862,7 +900,7 @@ void wc3_session_chat(const std::string &text) {
 }
 
 void wc3_session_dead(const std::string &name, int ordinal) {
-    if (!g_net || !others() || !g_net->host) return;
+    if (!g_net || !others()) return;       // (any owner's: the host relays a guest's)
     NetworkMessage msg;
     msg.mutable_wc3_dead()->set_name(name);
     msg.mutable_wc3_dead()->set_ordinal((Bit32u)ordinal);
