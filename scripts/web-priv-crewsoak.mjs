@@ -157,7 +157,7 @@ const pilotScript = (seed) => `${PILOT_LOAD},50:!mouse=${PAD[0]}:${PAD[1]},50.5:
   + `59:n,61.5:!mouse=${navX}:0.94,62:!button=0:1,62.3:!button=0:0,63.5:esc,`
   + `65:!privsoakpilot=${JUMPS}:${MAXWAIT}:${seed}${TOUGH ? ":tough" : ""}`;
 const gunnerScript = "4:esc,8:!mouse=0.14:0.94,8.3:!button=0:1,8.6:!button=0:0,10:j,10.3:o,10.6:e,11:enter,11.5:a,11.8:c,12.1:e,12.5:enter,"
-  + "20:!privsoakgunner,89:!mouse=0.45:0.6,90:!button=0:1,90.3:!button=0:0";
+  + "20:!privsoakgunner,57:!mouse=0.45:0.6,58:!button=0:1,58.3:!button=0:0";     // (held at the pad until the pilot has flown 3 s)
 
 // What ends a cycle as a finding, read in any page's console
 const FINDINGS = [

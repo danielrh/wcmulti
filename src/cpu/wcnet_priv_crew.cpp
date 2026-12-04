@@ -229,6 +229,9 @@ struct JumpLoop {
     enum State { LAUNCH, AUTO, ESCAPE, APPROACH, STOPPING, JUMPING, WAITING, DONE } state;
     int autoTries, escapes;
     double fightSince, retryAt;     // (J kept from jumping by hostile ships: since when; the next J not before)
+    double commAt;                  // (the next talk: C, a ship, message 4)
+    Bit32s lastPos[3];              // (our place at the last frame, while stopping: its speed)
+    int talks;
     bool burning;
     Bit32s autoFrom[3];
     int system;                 // the system J was pressed in
@@ -252,6 +255,32 @@ void jl_burner(bool on) {
     g_jl.burning = on;
 }
 
+// The soak's keys, pressed as the keyboard presses them (the crew's key filter sees them as a player's): each held
+// 100 ms, one at a time, in order; at most 16 waiting (the list's cap)
+struct SoakKey { int key; double at; };
+std::deque<SoakKey> g_soakKeys;
+int g_soakKeyDown = -1;
+double g_soakKeyUpAt;
+void soak_key(int key, double at) {
+    if (g_soakKeys.size() < 16) g_soakKeys.push_back(SoakKey{ key, at });
+}
+bool soak_keys_busy() { return !g_soakKeys.empty() || g_soakKeyDown >= 0; }
+void soak_keys_step() {
+    const double now = PIC_FullIndex();
+    if (g_soakKeyDown >= 0) {
+        if (now >= g_soakKeyUpAt || now < g_soakKeyUpAt - 1000) {
+            KEYBOARD_AddKey((KBD_KEYS)g_soakKeyDown, false);
+            g_soakKeyDown = -1;
+        }
+        return;
+    }
+    if (g_soakKeys.empty() || now < g_soakKeys.front().at) return;
+    g_soakKeyDown = g_soakKeys.front().key;
+    g_soakKeys.pop_front();
+    KEYBOARD_AddKey((KBD_KEYS)g_soakKeyDown, true);
+    g_soakKeyUpAt = now + 100;
+}
+
 // A gunner's bot: !privsoakgunner[=off] -- the turret turned by the stick (the page's, as a pad's) round and round until a
 // ship (any but ours) within 10 km comes within 25 degrees of its sight, then held on it, led, the guns fired when it is
 // within 3 degrees and 8 km (the ships about a jump point pass at 4-7 km: fired at only within 3 km, none was); another found when it dies, goes past 12 km or 90 degrees off, or the sight cannot be
@@ -266,7 +295,13 @@ struct GunBot {
     double stuckSince;          // (the sight 20 degrees or more off it since then: out of the turret's reach)
     Bit16u skip[4];             // ... such ships left alone for a while
     double skipUntil[4];
+    double burstUntil, nextBurst, nextT;  // (random bursts while searching; T pressed every 3-6 s)
+    unsigned rng;
 } g_bot;
+unsigned bot_rand() {
+    g_bot.rng = g_bot.rng * 1103515245u + 12345u;
+    return (g_bot.rng >> 8) & 0xFFFFFF;
+}
 
 void bot_trigger(bool on) {
     if (on == g_bot.firing) return;
@@ -485,6 +520,7 @@ bool priv_crew_script_item(const std::string &item, double t) {
         j.on = true;
         j.fightSince = -1;
         j.retryAt = 0;
+        j.commAt = 0;
         j.frameAt = PIC_FullIndex();
         jl_state(JumpLoop::LAUNCH, -1);
         wclog(1, "key script %.1fs: the soak's pilot: %d jumps, waits of 0 to %d s (seed %u)%s%s", t, j.want, j.maxWait, seed,
@@ -498,6 +534,7 @@ bool priv_crew_script_item(const std::string &item, double t) {
         g_bot = GunBot();
         g_bot.on = on;
         g_bot.stuckSince = -1;
+        g_bot.rng = 0x5A17u ^ (unsigned)(PIC_FullIndex() * 1000.0);
         g_bot.spinSince = PIC_FullIndex();
         wclog(1, "key script %.1fs: the soak's gunner %s", t, on ? "on" : "off");
         return true;
@@ -1055,6 +1092,7 @@ void soak_pilot_frame(double now) {
             // (measured: J does nothing while hostile ships fight us -- the Retros at Saxtogue's jump point: the gunners
             // are left to it, J again every 10 s; two minutes of it and the cycle is given up)
             const int left = priv_ship_jump_fuel_atleast(0);
+            soak_key(KBD_d, now);           // (the damage report shown: the jump drive destroyed? -- the user: "The d key would reveal that")
             jl_why_no_jump(own, pos, sys);
             const ShipsNear near = ships_near(own, pos);
             if (near.hostile) {
@@ -1070,8 +1108,15 @@ void soak_pilot_frame(double now) {
                 return;
             }
             wclog(1, "Privateer: soak: J did not jump in 25 s (system %d, jumps left %d; no hostile ship near): to the jump point again", sys, left);
-            if (++j.fails >= 3) {
-                wclog(1, "Privateer: soak: STUCK: three tries at a jump came to nothing, no hostile ship near");
+            if (++j.fails >= 3 && j.restores) {
+                // (a fight's damage this flight: the jump drive shot away, most likely -- D's damage report in the picture)
+                wclog(1, "Privateer: soak: ABORT: three tries at a jump came to nothing after the armour had been hit (%d times put back): "
+                      "the jump drive shot away? (D pressed: the damage report)", j.restores);
+                jl_state(JumpLoop::DONE, now);
+                return;
+            }
+            if (j.fails >= 3) {
+                wclog(1, "Privateer: soak: STUCK: three tries at a jump came to nothing, no hostile ship near, the armour never hit");
                 jl_state(JumpLoop::DONE, now);
                 return;
             }
@@ -1080,7 +1125,43 @@ void soak_pilot_frame(double now) {
         return;
     }
     if (j.state == JumpLoop::WAITING) {
-        if (now >= j.waitUntil) jl_state(JumpLoop::APPROACH, now);
+        // (hostile ships closing in -- within 3 km, or after us -- end the wait: J at once, as a player gets away from
+        // Retros by the jump; waited out under fire with the armour kept, the ship's systems were shot away, the jump
+        // drive with them, and J did nothing -- the user, 2026-12-04: "when I fly and retros chase me I can get away
+        // with j at the jump point....and that's exactly when the bug happened when retros were chasing"; "The jump
+        // drive was destroyed")
+        const ShipsNear near = ships_near(own, pos);
+        bool closing = false;
+        {
+            Bit16u ships[48];
+            const int ns = priv_scene_ships(ships, 48);
+            for (int i = 0; i < ns && !closing; i++) {
+                if (ships[i] == own || !priv_ship_is_alive(ships[i]) || priv_session_is_puppet(ships[i], 0)) continue;
+                const bool after = priv_ship_target_now(ships[i]) == own || priv_ai_target(ships[i]) == own;
+                Bit32s sp[3];
+                priv_ship_pos(ships[i], sp);
+                const double dx = (double)pos[0] - sp[0], dy = (double)pos[1] - sp[1], dz = (double)pos[2] - sp[2];
+                closing = after && dx * dx + dy * dy + dz * dz < 256.0 * 256.0 * 3000.0 * 3000.0;
+            }
+        }
+        if (near.hostile && closing && now < j.waitUntil) {
+            wclog(1, "Privateer: soak: hostile ships closing in:%s: J now, %.0f s of the wait left", near.who.c_str(), (j.waitUntil - now) / 1000.0);
+            j.waitUntil = now;
+        }
+        // (now and then a talk: C, a ship of the comm's list, message 4 -- the user, 2026-12-04: "Maybe the main
+        // character should also communicate using c and selecting a ship and using option 4"; not within 4 s of J)
+        if (now >= j.commAt && j.waitUntil - now > 4000 && near.all && !soak_keys_busy()) {
+            static const int digits[5] = { KBD_2, KBD_2, KBD_2, KBD_1, KBD_3 };
+            const int pickKey = digits[jl_rand() % 5];
+            soak_key(KBD_c, now);
+            soak_key(pickKey, now + 700);
+            soak_key(KBD_4, now + 1400);
+            j.talks++;
+            j.commAt = now + 15000 + jl_rand() % 20000;
+            wclog(1, "Privateer: soak: a talk (%d): C, %s, 4 (ships within 10 km:%s)", j.talks, pickKey == KBD_1 ? "1" : pickKey == KBD_2 ? "2" : "3",
+                  near.who.c_str());
+        }
+        if (now >= j.waitUntil && !soak_keys_busy()) jl_state(JumpLoop::APPROACH, now);
         return;
     }
     // (the nearest jump point, for the autopilot's drop: "the jump area" within 25 km of it)
@@ -1203,15 +1284,21 @@ void soak_pilot_frame(double now) {
         const double tgt[3] = { v[0] / d, v[1] / d, v[2] / d };
         turn_rows_toward(m, tgt, 1.5 * dt);         // (some 86 degrees a second)
         const double off = angle_off(m, tgt);
+        // nose on: the afterburner (Tab held, the game's own speed) while more than 2.5 km off, then Backspace; and our
+        // own 500 m/s on top, to the middle (the user, 2026-12-04: "Maybe tab should be held to go faster to the jump
+        // point before stopping")
+        const bool burn = off < 0.35 && d > 256.0 * 2500;
+        if (!burn && j.burning) priv_tap_key(KBD_backspace);
+        jl_burner(burn);
         if (off < 0.35 && d > 256.0 * 150) {
-            // flown in at 500 m/s, nose on
             const double step = std::min(d - 256.0 * 100, 256.0 * 500 * dt);
             for (int k = 0; k < 3; k++) pos[k] += (Bit32s)(tgt[k] * step);
         }
         priv_ship_set(own, pos, m);
         if (d <= 256.0 * 150) {
+            jl_burner(false);
             priv_tap_key(KBD_backspace);
-            for (int k = 0; k < 3; k++) j.hold[k] = pos[k];
+            for (int k = 0; k < 3; k++) j.hold[k] = j.lastPos[k] = pos[k];
             wclog(1, "Privateer: soak: inside the jump point to system %d (%.0f m from its middle, radius %d): stopped", p.what, d / 256, p.radius);
             jl_state(JumpLoop::STOPPING, now);
         } else if (now - j.at > 120000) {
@@ -1221,10 +1308,18 @@ void soak_pilot_frame(double now) {
         return;
     }
     if (j.state == JumpLoop::STOPPING) {
-        // (held there while the ship comes to rest; J after 1.5 s)
+        // (held there while the ship comes to rest -- after the afterburner it still runs on; J once it moves under
+        // 40 m/s between frames, after 1.5 s, or after 8 s whatever)
+        const double mx = (double)pos[0] - j.lastPos[0], my = (double)pos[1] - j.lastPos[1], mz = (double)pos[2] - j.lastPos[2];
+        const double speed = dt > 0 ? sqrt(mx * mx + my * my + mz * mz) / 256.0 / dt : 0;
         const double hx = (double)pos[0] - j.hold[0], hy = (double)pos[1] - j.hold[1], hz = (double)pos[2] - j.hold[2];
-        if (hx * hx + hy * hy + hz * hz > 256.0 * 256.0 * 30 * 30) priv_ship_set(own, j.hold, NULL);
-        if (now - j.at > 1500 && now >= j.retryAt) {
+        if (hx * hx + hy * hy + hz * hz > 256.0 * 256.0 * 30 * 30) {
+            priv_ship_set(own, j.hold, NULL);
+            for (int k = 0; k < 3; k++) j.lastPos[k] = j.hold[k];
+        } else {
+            for (int k = 0; k < 3; k++) j.lastPos[k] = pos[k];
+        }
+        if (now - j.at > 1500 && now >= j.retryAt && (speed < 40 || now - j.at > 8000)) {
             j.system = sys;
             const int left = priv_ship_jump_fuel_atleast(0);
             priv_tap_key(KBD_j);
@@ -1310,11 +1405,21 @@ void soak_gunner_frame(double now) {
     }
     double sx, sy;
     double off = 0;
+    // T every 3-6 s, as a player cycling targets (the user, 2026-12-04: "They should keep hitting t")
+    if (now >= b.nextT) {
+        b.nextT = now + 3000 + bot_rand() % 3000;
+        soak_key(KBD_t, now);
+    }
     if (!pick) {
-        // round and round, the sight sweeping up and down as it goes
+        // round and round, the sight sweeping up and down as it goes, firing bursts at random once in the jump area
+        // (the user, 2026-12-04: "The turrets should shoot randomly even if they don't identify targets")
         sx = 1.0;
         sy = 0.6 * sin((now - b.spinSince) / 2500.0);
-        bot_trigger(false);
+        if (now >= b.nextBurst) {
+            b.burstUntil = now + 500 + bot_rand() % 1500;
+            b.nextBurst = b.burstUntil + 1000 + bot_rand() % 4000;
+        }
+        bot_trigger(armed && now < b.burstUntil);
     } else {
         double aim[3] = { (double)pickP[0], (double)pickP[1], (double)pickP[2] };
         if (now > b.lastAt && now - b.lastAt < 500) {
@@ -1585,6 +1690,8 @@ bool priv_crew_hit(Bit16u target, Bit16u source) {
 }
 
 void priv_crew_tick() {
+    soak_keys_step();
+    if (!priv_in_flight() && !g_soakKeys.empty() && g_soakKeyDown < 0) g_soakKeys.clear();
     if (g_bot.firing && !priv_in_flight()) bot_trigger(false);
     if (g_jl.burning && !priv_in_flight()) jl_burner(false);
     if (g_role == 1 && priv_found() && !priv_in_flight()) {

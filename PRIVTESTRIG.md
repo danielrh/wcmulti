@@ -8,23 +8,30 @@ landed or left behind.
 
 1. **The pilot's page** keeps a saved game with a two-turret ship (`SAVE`). It picks *Wing Commander: Privateer - one
    ship, crewed* in the Game menu, makes a room of three and clicks Fly.
-2. **Two gunner pages** join by the room's code, register new pilots and click their ship on the pad. The launch gate
-   holds each of them until the pilot has flown 3 s.
+2. **Two gunner pages** join by the room's code, register new pilots and click their ship on the pad (58 s into
+   their game). The launch gate holds each of them until the pilot has flown 3 s.
 3. **The pilot's game** loads the save and launches. It opens the nav map (N), picks the nav point on button `NAV` and
    closes the map. Then the emulator's `!privsoakpilot` aid takes over:
    - **A** (the game's own autopilot) to the jump area, within 25 km of a jump point.
    - If ships keep the autopilot from flying, it turns away from them, holds the afterburner (Tab) for 15 s and
      presses A again. After two such escapes the cycle is given up ("aborted").
-   - It flies into the jump point, stops (Backspace) and presses **J**.
-   - J does nothing while hostile ships attack (measured: Retros at Saxtogue's jump point). The pilot then leaves them
-     to the gunners and presses J again every 10 s. After two minutes of that, the cycle is given up ("aborted").
-   - On arrival it stops and waits a random 0 to `MAXWAIT` seconds. Then it presses J again; if the ship has drifted out
-     of the point, it flies back in first.
+   - It flies into the jump point on the afterburner (Tab held while more than 2.5 km off, then Backspace), waits for
+     the ship to slow under 40 m/s and presses **J**.
+   - On arrival it stops and waits a random 0 to `MAXWAIT` seconds. Hostile ships closing in (after us, within 3 km)
+     end the wait at once: J, the way a player gets away from Retros.
+   - During a wait it talks now and then: **C**, a ship of the comm's list (mostly 2), message **4**.
+   - A J that does nothing (in a long fight the jump drive gets shot away: the armour is kept, the systems are not)
+     presses **D**, so the damage report is in the picture, and J is tried again every 10 s; after two minutes with
+     hostile ships near, or after three tries once the armour has been hit this flight, the cycle is given up
+     ("aborted"); with no hit taken it is a finding.
+   - After the wait it presses J again; if the ship has drifted out of the point, it flies back in first.
    - It does this `JUMPS` times (default 6), back and forth between two systems.
 4. **Each gunner's game** runs `!privsoakgunner`. It turns its turret with the stick, round and round with the sight
    sweeping up and down, until a ship within 10 km comes within 25 degrees of the sight. It holds the sight on that
    ship and leads it, friend or foe.
+   - **T** every 3 to 6 s, as a player cycling targets.
    - **When it fires:** only once the ship is in the jump area, so no enemies are made at the launch. Then it fires
+     random bursts (0.5 to 2 s) while searching, and
      whenever the ship is within 3 degrees of the sight and 8 km. Ships about a jump point mostly pass 4 to 7 km
      out, so most bolts fall short until a ship comes closer.
    - **When it lets go:** when the ship dies, goes past 12 km or 90 degrees, or the turret cannot reach it (4 s more
@@ -156,7 +163,7 @@ What counts as a finding:
 - **A gunner left behind**:
   - not arrived `FOLLOW_S` seconds after one of the pilot's jumps, or
   - put at the same jump point three times without jumping.
-- **The pilot stuck at a jump**: three tries at J came to nothing with no hostile ship near.
+- **The pilot stuck at a jump**: three tries at J came to nothing with no hostile ship near and no hit taken.
 - **A cycle past `CYCLE_MIN` minutes.**
 
 ## Without a browser
