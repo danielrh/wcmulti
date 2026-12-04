@@ -85,6 +85,8 @@ struct Peer {
     /// The C side holds a stream for the current generation.
     attached: bool,
     inbox: VecDeque<Bytes>,
+    /// The bytes `inbox` holds.
+    inbox_bytes: usize,
     /// Best-effort datagrams, the newest `BEST_EFFORT_KEPT` of them.
     be_inbox: VecDeque<Bytes>,
 }
@@ -92,6 +94,16 @@ struct Peer {
 const BEST_EFFORT_KEPT: usize = 64;
 /// The page's lobby messages not yet read, the newest kept.
 const PAGE_MESSAGES_KEPT: usize = 256;
+/// A page's lobby message is a line of JSON: anything longer is not kept.
+const PAGE_MESSAGE_MOST: usize = 64 * 1024;
+/// What a peer has sent that the game has not read: so many messages and
+/// bytes at most while the game holds its link, and fewer of a peer whose
+/// link nobody has taken (another guest's, which no guest reads). A peer
+/// that sends more has its link dropped: reliable messages cannot lose one.
+const INBOX_MOST: usize = 65536;
+const INBOX_BYTES: usize = 64 << 20;
+const UNTAKEN_INBOX_MOST: usize = 4096;
+const UNTAKEN_INBOX_BYTES: usize = 16 << 20;
 
 impl Peer {
     fn new() -> Self {
@@ -101,6 +113,7 @@ impl Peer {
             gen: 0,
             attached: false,
             inbox: VecDeque::new(),
+            inbox_bytes: 0,
             be_inbox: VecDeque::new(),
         }
     }
@@ -123,6 +136,7 @@ impl Peer {
         self.gen = self.gen.wrapping_add(1);
         self.attached = false;
         self.inbox.clear();
+        self.inbox_bytes = 0;
         self.be_inbox.clear();
     }
 }
@@ -204,6 +218,9 @@ impl State {
             // in the game's inbox, a browser guest's hello made the host accept
             // a peer whose game had not said a word.
             self.link_up(from);
+            if data.len() > PAGE_MESSAGE_MOST {
+                return;
+            }
             if self.page_inbox.len() >= PAGE_MESSAGES_KEPT {
                 self.page_inbox.pop_front();
             }
@@ -226,6 +243,14 @@ impl State {
         // "connected" yet, this is as good as that.
         self.link_up(from);
         if let Some(p) = self.peer(from) {
+            let (most, bytes) =
+                if p.attached { (INBOX_MOST, INBOX_BYTES) } else { (UNTAKEN_INBOX_MOST, UNTAKEN_INBOX_BYTES) };
+            if p.inbox.len() >= most || p.inbox_bytes + data.len() > bytes {
+                log(LOG_INFO, format!("player {from} sent more than is kept unread: its link dropped"));
+                p.new_generation();
+                return;
+            }
+            p.inbox_bytes += data.len();
             p.inbox.push_back(data);
         }
     }
@@ -764,6 +789,7 @@ pub unsafe extern "C" fn wclobby_recv(
             return Some(Err(()));
         }
         if let Some(data) = p.inbox.pop_front() {
+            p.inbox_bytes = p.inbox_bytes.saturating_sub(data.len());
             return Some(Ok(data));
         }
         if !p.live() {

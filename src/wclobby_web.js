@@ -41,7 +41,7 @@ addToLibrary({
     hub(h) { return WCLOBBY.hubs[h]; },
 
     newPeer() {
-      return { occupied: false, link: WCLOBBY.LINK_DOWN, gen: 0, attached: false, inbox: [], beInbox: [] };
+      return { occupied: false, link: WCLOBBY.LINK_DOWN, gen: 0, attached: false, inbox: [], inboxBytes: 0, beInbox: [] };
     },
     live(p) {
       return p.occupied && (p.link === WCLOBBY.LINK_UP || p.link === WCLOBBY.LINK_FLAKY);
@@ -57,6 +57,7 @@ addToLibrary({
       p.gen = (p.gen + 1) >>> 0;
       p.attached = false;
       p.inbox.length = 0;
+      p.inboxBytes = 0;
       p.beInbox.length = 0;
     },
 
@@ -130,6 +131,19 @@ addToLibrary({
       // Data can only flow over an open channel; if we have not heard
       // "connected" yet, this is as good as that.
       WCLOBBY.linkUp(hub, from);
+      // What a peer has sent that the game has not read: so many messages
+      // and bytes at most while the game holds its link, and fewer of a peer
+      // whose link nobody has taken (another guest's, which no guest reads).
+      // A peer that sends more has its link dropped: reliable messages
+      // cannot lose one.  (wclobby/src/lib.rs: INBOX_MOST and the rest.)
+      var most = p.attached ? 65536 : 4096, mostBytes = p.attached ? (64 << 20) : (16 << 20);
+      if (p.inbox.length >= most || p.inboxBytes + data.length > mostBytes) {
+        WCLOBBY.log(1, 'player ' + from + ' sent more than is kept unread: its link dropped');
+        WCLOBBY.newGeneration(p);
+        WCLOBBY.notify(hub);
+        return;
+      }
+      p.inboxBytes += data.length;
       p.inbox.push(data);
       WCLOBBY.notify(hub);
     },
@@ -478,6 +492,7 @@ addToLibrary({
     if (p.beInbox.length) {
       var bytes = p.beInbox.shift();
       var ptr = _malloc(bytes.length || 1);
+      if (!ptr) return 0;  // no memory for it: a best-effort message is lost, and nothing is written at address 0
       HEAPU8.set(bytes, ptr);
       HEAPU32[out >> 2] = ptr;
       HEAPU32[(out + 4) >> 2] = bytes.length;
@@ -498,7 +513,9 @@ addToLibrary({
       if (p.gen !== (gen >>> 0)) return -1;
       if (p.inbox.length) {
         var bytes = p.inbox.shift();
+        p.inboxBytes -= bytes.length;
         var ptr = _malloc(bytes.length || 1);
+        if (!ptr) return -1;  // no memory for it: the link is lost, and nothing is written at address 0
         HEAPU8.set(bytes, ptr);
         HEAPU32[out >> 2] = ptr;
         HEAPU32[(out + 4) >> 2] = bytes.length;
