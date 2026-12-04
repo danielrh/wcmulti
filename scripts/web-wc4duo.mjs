@@ -2,7 +2,8 @@
 // profile that already keeps the game (scripts/web-wc4.mjs with USER_DATA made it: the movies and TRE files in the
 // profile's own file storage), the room's code in each page's address.  Both key scripts go through the opening (Esc
 // through the movies, Up and Enter at their choices, 1 to Maniac's first question): the guest's choices are the
-// host's.  In the first flight the host fires a missile at a pirate and blows the other up, the guest fires one too;
+// host's.  In the first flight the host fires a missile at one pirate and blows the other up, the guest fires one at
+// that other (alive till then: the host's missile may end the first before a later one is fired);
 // the host ends the flight (the guest lands), then clicks "Take shuttle to Confed HQ" in the hangar: the guest follows.
 // Checked: the guest joined; its scenes' choices the host's; each flies the other as Maniac's ship (positions from
 // reports); each one's missile launched on the other's game at the same pirate; the host's kill made on the guest's;
@@ -39,7 +40,7 @@ const hostScript = DEATH ? sorted([opening.join(","), spaces(0.5), process.env.H
   "150:!w3launch=genpir1#0,160:!w3kill=genpir2#0,180:!w3status=2,196:!mouse=0.15:0.5,197:!button=0:1,197.2:!button=0:0",
   after(206, 280, 0).join(",")]);
 const guestScript = DEATH ? sorted([opening.join(","), spaces(0.7), process.env.GUEST_EXTRA || "140:!w3poke=4bd1f0:1"])
-  : sorted([opening.join(","), process.env.GUEST_EXTRA || "155:!w3launch=genpir1#0",
+  : sorted([opening.join(","), process.env.GUEST_EXTRA || "153:!w3launch=genpir2#0",
   after(186, 280, 1).join(",")]);
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
@@ -148,8 +149,8 @@ if (!DEATH) {
   check(has(host, /pilot 2 flies the wingman's ship here \(a1maniac\)/) && has(guest, /pilot 1 flies the wingman's ship here \(a1maniac\)/),
     "both: the other pilot in Maniac's ship");
   check(has(guest, /wc3: @0's \w+ missile launched here at genpir1#0/), "guest: the host's missile launched from its ship there, at the same pirate");
-  check(has(host, /wc3: @1's \w+ missile launched here at genpir1#0/), "host: the guest's missile launched from its ship there, at the same pirate");
-  check(has(guest, /wc3: genpir2#0 blown up \(the host's\)/), "guest: the pirate the host blew up blown up there");
+  check(has(host, /wc3: @1's \w+ missile launched here at genpir2#0/), "host: the guest's missile launched from its ship there, at the same pirate");
+  check(has(guest, /wc3: genpir2#0 blown up \((the host's|its owner's)\)/), "guest: the pirate the host blew up blown up there");
   check(has(guest, /flight is over: landing|landed: landing with the host/), "guest: landed when the host's flight ended");
   check(has(guest, /WC3: following the host: gump \d+'s code \(index \d+\) in room -12/), "guest: followed the host's click in the hangar");
 }
