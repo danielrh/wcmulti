@@ -64,7 +64,7 @@ started it goes away), with a report you can read as it goes:
 HOURS=4 scripts/web-priv-crewsoak-bg.sh /home/sandbox/dev/dosbox3d/reports
 ```
 
-That makes `reports/crewsoak-<UTC date-time>/` and prints how to stop it (`kill -- -<pid>`). Its defaults differ from
+That makes `reports/crewsoak-<UTC date-time>/` and prints how to stop it: `scripts/web-priv-crewsoak-stop.sh <its folder>` (the report then says "stopped"). Its defaults differ from
 the plain script's: findings are counted and the soak goes on (`STOP=0`), and each cycle gets a player's link (`LAG=20-250`,
 `JITTER=0-100`; set `LAG= JITTER=` for none).
 

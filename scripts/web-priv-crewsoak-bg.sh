@@ -7,7 +7,7 @@
 #   scripts/web-priv-crewsoak-bg.sh [reports folder, default ./reports]
 #     HOURS= (default 4), STOP= (default 0: findings counted, the soak goes on), LAG= / JITTER= (default a player's
 #     link, 20-250 and 0-100 ms; LAG= JITTER= empty for none), and every other setting of web-priv-crewsoak.sh
-#   Stop it: kill -- -<the pid in its folder's pid file>
+#   Stop it: scripts/web-priv-crewsoak-stop.sh <its folder>
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPORTS=$(realpath -m "${1:-$PWD/reports}")
@@ -21,4 +21,4 @@ if [ -f "$REAP" ]; then CMD=(python3 "$REAP" "$LIMIT" scripts/web-priv-crewsoak.
 setsid nohup "${CMD[@]}" > "$OUT/console.log" 2>&1 < /dev/null &
 echo $! > "$OUT/pid"
 echo "soak started for $HOURS hours (pid $(cat "$OUT/pid")): $OUT/REPORT.md"
-echo "stop it: kill -- -$(cat "$OUT/pid")"
+echo "stop it: $ROOT/scripts/web-priv-crewsoak-stop.sh $OUT"

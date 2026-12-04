@@ -52,6 +52,7 @@ const CYCLE_MIN = Number(env("CYCLE_MIN", "30"));
 const SEED0 = Number(env("SEED", String(Date.now() % 100000)));
 const EXTRA_ENV = env("PAGE_ENV", "");                                // "K=V,K=V": more of the emulator's environment
 fs.mkdirSync(OUT, { recursive: true });
+fs.writeFileSync(path.join(OUT, "node.pid"), String(process.pid));     // (scripts/web-priv-crewsoak-stop.sh: TERM here first)
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const t0 = Date.now();

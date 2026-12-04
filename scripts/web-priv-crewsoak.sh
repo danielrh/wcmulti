@@ -18,6 +18,9 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export OUT=${OUT:-/tmp/web-priv-crewsoak}; mkdir -p "$OUT"
+# (who to stop: this script's session -- the lobby, the page's server, node and Chrome are all in it --
+# scripts/web-priv-crewsoak-stop.sh)
+ps -o sid= -p $$ | tr -d ' ' > "$OUT/soak.sid"
 PORT=${PORT:-8895}; LOBBY_PORT=${LOBBY_PORT:-8896}
 for p in $PORT $LOBBY_PORT; do
   (echo > /dev/tcp/127.0.0.1/$p) 2>/dev/null && { echo "port $p is taken: PORT= / LOBBY_PORT= others"; exit 2; }
