@@ -978,7 +978,6 @@ public:
             delete clients_[i];
         }
         for (size_t i = 0; i < arriving_.size(); i++) {
-            arriving_[i]->close();
             delete arriving_[i];
         }
         delete listener_;
@@ -1769,7 +1768,10 @@ private:
             delete s;
             return false;
         }
-        arriving_.push_back(s);
+        // (a Connection from the first: the room's password is its business, and comes before the Connect)
+        Connection *arriving = new Connection();
+        arriving->adopt(s);
+        arriving_.push_back(arriving);
         return true;
     }
 
@@ -1778,35 +1780,32 @@ private:
     // alone over TCP waits for its first wingman): then the first one is waited for.
     void take_introductions(bool wait) {
         for (size_t i = 0; i < arriving_.size();) {
-            Stream *s = arriving_[i];
-            std::string bytes;
-            RecvStatus st = s->recv(bytes, wait && i == 0);
+            Connection *arriving = arriving_[i];
+            NetworkMessage msg;
+            RecvStatus st = wait && i == 0 ? arriving->recv(CAT_GAME, msg) : arriving->poll(CAT_GAME, msg);
             if (st.no_data()) {
                 i++;
                 continue;
             }
             arriving_.erase(arriving_.begin() + i);
-            NetworkMessage msg;
-            if (!st.ok() || !msg.ParseFromString(bytes) || !msg.has_connect()) {
-                wclog(0, "client did not introduce itself (%s)", s->describe().c_str());
-                s->close();
-                delete s;
+            if (!st.ok() || !msg.has_connect()) {
+                wclog(0, "client did not introduce itself (%s)", arriving->describe().c_str());
+                delete arriving;
                 continue;
             }
-            adopt_client(s, msg.connect());
+            adopt_client(arriving, msg.connect());
+            delete arriving;
         }
     }
 
-    void adopt_client(Stream *s, const Connect &connect) {
+    void adopt_client(Connection *arriving, const Connect &connect) {
         RemoteClient *c = allocate_client();
         if (!c) {
-            wclog(1, "no free player slot; refusing %s", s->describe().c_str());
-            s->close();
-            delete s;
+            wclog(1, "no free player slot; refusing %s", arriving->describe().c_str());
             return;
         }
-        c->roomSeat = s->room_seat();
-        c->conn.adopt(s);
+        c->roomSeat = arriving->room_seat();
+        c->conn.take_over(*arriving);
         c->callsign = shown_text(connect.callsign(), kCallsignMost);
         c->leftThisMission = false;
         presencePlace_ = -1;            // (the newcomer told where the host is at the next tick)
@@ -2767,7 +2766,7 @@ private:
     }
 
     Listener *listener_;
-    std::vector<Stream *> arriving_;  // connections whose Connect has not come yet (take_introductions)
+    std::vector<Connection *> arriving_;  // connections whose Connect has not come yet (take_introductions)
     std::vector<RemoteClient *> clients_;
     std::vector<int> allowedIds_;
     Bit32u epoch_;

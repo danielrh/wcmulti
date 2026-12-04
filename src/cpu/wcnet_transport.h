@@ -109,6 +109,9 @@ public:
 
     // Takes ownership; closes any previous stream first.
     void adopt(Stream *stream);
+    // Another Connection's link with all that has passed on it (its password, what it has read): that one is left empty.
+    void take_over(Connection &from);
+    int room_seat() const { return stream_ ? stream_->room_seat() : -1; }
     void close();
     bool is_open() const { return stream_ != NULL && stream_->is_open(); }
     std::string describe() const { return stream_ ? stream_->describe() : "not connected"; }
@@ -143,6 +146,11 @@ private:
     std::deque<std::pair<double, std::string> > heldBestEffort_;
     double heldAfter_ = 0;
     bool heldFailed_ = false;
+    // The room's password (wc.proto: Auth): ours sent before our first message, the other side's wanted before its first.
+    bool send_auth();
+    bool take_auth(const NetworkMessage &msg);
+    std::string password_;
+    bool authSent_ = false, authSeen_ = true;
     bool park(MessageCategory cat, const NetworkMessage &msg);
     bool unpark(MessageCategory cat, NetworkMessage &msg);
     size_t parkedBytes_[NUM_CATEGORIES] = { 0 };

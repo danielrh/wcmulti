@@ -62,9 +62,97 @@ const char *message_type_name(const NetworkMessage &msg) {
 Connection::Connection() : stream_(NULL) {}
 Connection::~Connection() { close(); }
 
+// The password of the games made and joined from here (WCPASSWORD: the page's Private box, a launcher, the command
+// line), read as each link is taken up; 64 characters of it at most.
+static std::string link_password() {
+    const char *env = getenv("WCPASSWORD");
+    std::string password = env ? env : "";
+    if (password.size() > 64) {
+        password.resize(64);
+    }
+    return password;
+}
+
+static bool g_passwordRefused = false;
+bool link_password_refused() { return g_passwordRefused; }
+
 void Connection::adopt(Stream *stream) {
     close();
     stream_ = stream;
+    password_ = link_password();
+    authSent_ = false;
+    authSeen_ = password_.empty();
+}
+
+void Connection::take_over(Connection &from) {
+    close();
+    stream_ = from.stream_;
+    password_ = from.password_;
+    authSent_ = from.authSent_;
+    authSeen_ = from.authSeen_;
+    held_.swap(from.held_);
+    heldBestEffort_.swap(from.heldBestEffort_);
+    heldAfter_ = from.heldAfter_;
+    heldFailed_ = from.heldFailed_;
+    for (int i = 0; i < NUM_CATEGORIES; i++) {
+        queues_[i].swap(from.queues_[i]);
+        parkedBytes_[i] = from.parkedBytes_[i];
+        from.parkedBytes_[i] = 0;
+    }
+    from.stream_ = NULL;
+}
+
+// Our password goes first on a link, once (wc.proto: Auth).
+bool Connection::send_auth() {
+    if (authSent_ || password_.empty() || !stream_) {
+        return true;
+    }
+    authSent_ = true;
+    NetworkMessage auth;
+    auth.mutable_auth()->set_password(password_);
+    std::string out;
+    return auth.SerializeToString(&out) && stream_->send(out);
+}
+
+// The other side's first message, when we have a password: its own, the same.  false: the link is not for us.
+bool Connection::take_auth(const NetworkMessage &msg) {
+    if (msg.has_auth() && msg.auth().refused()) {
+        wclog(0, "wrong password: %s has another than ours%s", describe().c_str(), password_.empty() ? " (we gave none)" : "");
+        g_passwordRefused = true;
+        return false;
+    }
+    const bool ok = msg.has_auth() ? !password_.empty() && msg.auth().password() == password_ : authSeen_;
+    if (!ok && stream_) {
+        // (told why, so that its player is: the link closes after this)
+        NetworkMessage refusal;
+        refusal.mutable_auth()->set_refused(true);
+        std::string out;
+        if (refusal.SerializeToString(&out)) {
+            stream_->send(out);
+        }
+    }
+    if (msg.has_auth()) {
+        if (password_.empty()) {
+            // (the other side has one and we have none: it will not take our messages)
+            wclog(0, "wrong password: %s has one and we have none", describe().c_str());
+            g_passwordRefused = true;
+            return false;
+        }
+        if (msg.auth().password() != password_) {
+            wclog(0, "wrong password from %s: closed", describe().c_str());
+            g_passwordRefused = true;
+            return false;
+        }
+        authSeen_ = true;
+        g_passwordRefused = false;
+        return true;
+    }
+    if (!authSeen_) {
+        wclog(0, "no password from %s, and ours is set: closed", describe().c_str());
+        g_passwordRefused = true;
+        return false;
+    }
+    return true;
 }
 
 void Connection::close() {
@@ -84,7 +172,7 @@ void Connection::close() {
 }
 
 bool Connection::send(const NetworkMessage &msg) {
-    if (!stream_) {
+    if (!stream_ || !send_auth()) {
         return false;
     }
     if (wclog_level() >= 3) {
@@ -300,7 +388,7 @@ RecvStatus Connection::read_raw_best_effort(std::string &data) {
 }
 
 bool Connection::send_best_effort(const NetworkMessage &msg) {
-    if (!stream_) {
+    if (!stream_ || !send_auth()) {
         return false;
     }
     std::string out;
@@ -323,6 +411,10 @@ RecvStatus Connection::poll_best_effort(NetworkMessage &msg) {
         wclog(0, "protobuf parse failed (best effort)");
         return RecvStatus::STATUS_NO_DATA;
     }
+    // (nothing is taken from a link before its password, and that comes the reliable way)
+    if (!authSeen_ || msg.has_auth()) {
+        return RecvStatus::STATUS_NO_DATA;
+    }
     return RecvStatus::STATUS_OK;
 }
 
@@ -330,19 +422,28 @@ RecvStatus Connection::read_one(NetworkMessage &msg, bool blocking) {
     if (!stream_) {
         return RecvStatus::STATUS_FAIL;
     }
-    std::string data;
-    RecvStatus st = read_raw(data, blocking);
-    if (!st.ok()) {
-        return st;
+    for (;;) {
+        std::string data;
+        RecvStatus st = read_raw(data, blocking);
+        if (!st.ok()) {
+            return st;
+        }
+        if (!msg.ParseFromArray(data.data(), (int)data.size())) {
+            wclog(0, "protobuf parse failed");
+            return RecvStatus::STATUS_FAIL;
+        }
+        if (!take_auth(msg)) {
+            close();
+            return RecvStatus::STATUS_FAIL;
+        }
+        if (msg.has_auth()) {
+            continue;   // (the password itself is no message of the game's)
+        }
+        if (wclog_level() >= 3) {
+            wclog(3, "RECV %s", msg.DebugString().c_str());
+        }
+        return RecvStatus::STATUS_OK;
     }
-    if (!msg.ParseFromArray(data.data(), (int)data.size())) {
-        wclog(0, "protobuf parse failed");
-        return RecvStatus::STATUS_FAIL;
-    }
-    if (wclog_level() >= 3) {
-        wclog(3, "RECV %s", msg.DebugString().c_str());
-    }
-    return RecvStatus::STATUS_OK;
 }
 
 // A message of the kind nobody asked for waits for whoever takes that kind.  A session that takes none of it (a game

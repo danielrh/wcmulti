@@ -793,6 +793,19 @@ message PrivState {
     // (FIGHTER), which is what a game without the added ships shows; a game with them shows the ship itself.
     optional uint32 added_ship = 19;
 }
+// A room's or a TCP game's password (WCPASSWORD), when it has one: the first
+// message each side sends on a link, before any of the game's.  A side with
+// a password takes nothing from a link until this has come with the same
+// one, and closes a link whose first message is another or whose password
+// differs; a side with none ignores it.  Sent as it is: it keeps strangers
+// out of a game, and is no secret from whoever carries the link.
+message Auth {
+    optional string password = 1;
+    // Sent, with no password, by a side about to close the link over it: the
+    // other side's was missing or not the same.
+    optional bool refused = 2;
+}
+
 message NetworkMessage {
     optional Connect connect = 1;
     optional Game game = 2;
@@ -801,6 +814,7 @@ message NetworkMessage {
     optional uint32 epoch = 5;
     optional uint64 frame_number = 6;
     optional Chat chat = 7;
+    optional Auth auth = 8;
 
 // handshake
     optional ClientStartBriefingReq start_briefing_req = 16;
