@@ -21,6 +21,8 @@
 #include <vector>
 #include <deque>
 
+bool GFX_DumpLastFrame(const char *path);     // (src/gui/sdlmain.cpp: the window's last picture)
+
 namespace wc {
 
 namespace {
@@ -218,6 +220,60 @@ void log_callers(const char *what, const char *fullname) {
     wclog(1, "%s", line);
 }
 
+// The pilot's loop: !privsoakpilot=<jumps>:<most seconds of a wait>:<seed>[:tough][:to=<system>]
+struct JumpLoop {
+    bool on, tough;
+    int want, maxWait, to;
+    unsigned rng;
+    int made, fails;
+    enum State { LAUNCH, AUTO, ESCAPE, APPROACH, STOPPING, JUMPING, WAITING, DONE } state;
+    int autoTries, escapes;
+    double fightSince, retryAt;     // (J kept from jumping by hostile ships: since when; the next J not before)
+    bool burning;
+    Bit32s autoFrom[3];
+    int system;                 // the system J was pressed in
+    double at, waitUntil, frameAt, toughAt;
+    Bit32s hold[3];
+    Bit32s armor0[4], shield0[4];
+    bool haveArmor;
+    int restores;
+    Bit16u ship;
+} g_jl;
+
+unsigned jl_rand() {
+    g_jl.rng = g_jl.rng * 1103515245u + 12345u;
+    return (g_jl.rng >> 8) & 0xFFFFFF;
+}
+
+void jl_state(JumpLoop::State s, double now) { g_jl.state = s; g_jl.at = now; }
+void jl_burner(bool on) {
+    if (on == g_jl.burning) return;
+    KEYBOARD_AddKey(KBD_tab, on);
+    g_jl.burning = on;
+}
+
+// A gunner's bot: !privsoakgunner[=off] -- the turret turned by the stick (the page's, as a pad's) round and round until a
+// ship (any but ours) within 10 km comes within 25 degrees of its sight, then held on it, led, the guns fired when it is
+// within 3 degrees and 8 km (the ships about a jump point pass at 4-7 km: fired at only within 3 km, none was); another found when it dies, goes past 12 km or 90 degrees off, or the sight cannot be
+// brought onto it (a turret's limits: 4 s at 20 degrees or more off -- then it is left alone for 15 s)
+struct GunBot {
+    bool on, firing;
+    Bit16u target;
+    Bit32s last[3];
+    double lastAt, toldAt, spinSince;
+    unsigned found, volleysAt;
+    double sx, sy;
+    double stuckSince;          // (the sight 20 degrees or more off it since then: out of the turret's reach)
+    Bit16u skip[4];             // ... such ships left alone for a while
+    double skipUntil[4];
+} g_bot;
+
+void bot_trigger(bool on) {
+    if (on == g_bot.firing) return;
+    KEYBOARD_AddKey(KBD_space, on);
+    g_bot.firing = on;
+}
+
 }  // namespace
 
 // A saved game open (a load writes PLAYTYPE.IFF too, and reads it back)
@@ -413,6 +469,47 @@ bool priv_crew_script_item(const std::string &item, double t) {
         // next frame; with a number its jumps left made that (a rig's: a crew member's empty drive)
         g_jdrvAsked = true;
         g_jdrvSet = item.size() > 10 ? atoi(item.c_str() + 10) : -1;
+        return true;
+    }
+    if (item.compare(0, 15, "!privsoakpilot=") == 0 && priv_found()) {
+        // !privsoakpilot=<jumps>:<most seconds of a wait>:<seed>[:tough][:to=<system>]: the soak's pilot (see soak_pilot_frame)
+        JumpLoop &j = g_jl;
+        j = JumpLoop();
+        j.want = 6; j.maxWait = 90; j.rng = 1;
+        unsigned seed = 1;
+        sscanf(item.c_str() + 15, "%d:%d:%u", &j.want, &j.maxWait, &seed);
+        j.rng = seed ? seed : 1;
+        j.tough = item.find(":tough") != std::string::npos;
+        const size_t to = item.find(":to=");
+        j.to = to != std::string::npos ? atoi(item.c_str() + to + 4) : 0;
+        j.on = true;
+        j.fightSince = -1;
+        j.retryAt = 0;
+        j.frameAt = PIC_FullIndex();
+        jl_state(JumpLoop::LAUNCH, -1);
+        wclog(1, "key script %.1fs: the soak's pilot: %d jumps, waits of 0 to %d s (seed %u)%s%s", t, j.want, j.maxWait, seed,
+              j.tough ? ", its armour kept" : "", j.to ? (", first to system " + std::to_string(j.to)).c_str() : "");
+        return true;
+    }
+    if (item.compare(0, 15, "!privsoakgunner") == 0 && priv_found()) {
+        // !privsoakgunner[=off]: the soak's gunner (see soak_gunner_frame)
+        const bool on = item.compare(15, 4, "=off") != 0;
+        if (!on) bot_trigger(false);
+        g_bot = GunBot();
+        g_bot.on = on;
+        g_bot.stuckSince = -1;
+        g_bot.spinSince = PIC_FullIndex();
+        wclog(1, "key script %.1fs: the soak's gunner %s", t, on ? "on" : "off");
+        return true;
+    }
+    if (item.compare(0, 12, "!privdsdump=") == 0 && priv_found()) {
+        // !privdsdump=<name>: the game's data segment (64 KB) to WCNET_DUMP_DIR/<name>.ds (a rig's: a byte found by diffs)
+        const char *dir = getenv("WCNET_DUMP_DIR");
+        const std::string path = std::string(dir && dir[0] ? dir : ".") + "/" + item.substr(12) + ".ds";
+        FILE *f = fopen(path.c_str(), "wb");
+        for (Bit32u off = 0; f && off < 0x10000; off++) fputc(priv_r8((Bit16u)off), f);
+        if (f) fclose(f);
+        wclog(1, "key script %.1fs: the data segment to %s", t, path.c_str());
         return true;
     }
     if (item.compare(0, 8, "!privr8=") == 0 && priv_found()) {
@@ -791,6 +888,475 @@ void pilot_frame(double now) {
     g_holdWas = used;
 }
 
+// ---- The crew's soak rig (scripts/web-priv-crewsoak.mjs, PRIVTESTRIG.md): the pilot jumps back and forth, the gunners
+// shoot at whatever they find (the user, 2026-12-03: "The host should launch and fly inside a jump point then stop and
+// hit j and then wait for 0 to 90 seconds randomly and then hit j again ... for a total of 6 jumps.  In the meanwhile
+// each turret should spin until they find a target and aim at the target to try to hit.  and keep doing that, friend or
+// foe" -- to bring out the crash players meet after jumps).  Key-script aids only: nothing runs without them.
+
+// a matrix's rows (right, forward, up: the ship's) turned toward a direction by at most `step` radians
+void turn_rows_toward(Bit32s m[9], const double tgt[3], double step) {
+    double r[3], f[3], u[3];
+    for (int k = 0; k < 3; k++) { r[k] = m[k] / 256.0; f[k] = m[3 + k] / 256.0; u[k] = m[6 + k] / 256.0; }
+    const double dot = f[0] * tgt[0] + f[1] * tgt[1] + f[2] * tgt[2];
+    const double ang = acos(dot > 1 ? 1 : dot < -1 ? -1 : dot);
+    if (ang < 0.002) return;
+    double axis[3] = { f[1] * tgt[2] - f[2] * tgt[1], f[2] * tgt[0] - f[0] * tgt[2], f[0] * tgt[1] - f[1] * tgt[0] };
+    const double al = sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    if (al < 1e-6) { axis[0] = u[0]; axis[1] = u[1]; axis[2] = u[2]; } else { for (int k = 0; k < 3; k++) axis[k] /= al; }
+    const double th = ang < step ? ang : step, c = cos(th), sn = sin(th);
+    double *rows[3] = { r, f, u };
+    for (int i = 0; i < 3; i++) {
+        double *v = rows[i];
+        const double ad = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+        const double cr[3] = { axis[1] * v[2] - axis[2] * v[1], axis[2] * v[0] - axis[0] * v[2], axis[0] * v[1] - axis[1] * v[0] };
+        for (int k = 0; k < 3; k++) {
+            const double o = v[k] * c + cr[k] * sn + axis[k] * ad * (1 - c);
+            m[3 * i + k] = (Bit32s)(o * 256.0 + (o < 0 ? -0.5 : 0.5));
+        }
+    }
+}
+
+double angle_off(const Bit32s m[9], const double tgt[3]) {
+    const double dot = (m[3] * tgt[0] + m[4] * tgt[1] + m[5] * tgt[2]) / 256.0;
+    return acos(dot > 1 ? 1 : dot < -1 ? -1 : dot);
+}
+
+
+// The ships about us within 10 km (not ours, not another machine's): how many, how many hostile (by their cast, or angry
+// at us), the way away from them, and a list for the log
+struct ShipsNear { int all, hostile; double away[3]; std::string who; };
+ShipsNear ships_near(Bit16u own, const Bit32s pos[3]) {
+    ShipsNear r;
+    r.all = r.hostile = 0;
+    r.away[0] = r.away[1] = r.away[2] = 0;
+    Bit16u ships[48];
+    const int ns = priv_scene_ships(ships, 48);
+    for (int i = 0; i < ns; i++) {
+        if (ships[i] == own || !priv_ship_is_alive(ships[i]) || priv_session_is_puppet(ships[i], 0)) continue;
+        const std::string c = priv_ship_cast_name(ships[i]);
+        const bool hostile = c.compare(0, 3, "PIR") == 0 || c.compare(0, 3, "KIL") == 0 || c.compare(0, 3, "RET") == 0 ||
+                             c.compare(0, 3, "BOU") == 0 || c.compare(0, 3, "COM") == 0 || priv_ship_pilot_anger(ships[i]) > 0;
+        Bit32s sp[3];
+        priv_ship_pos(ships[i], sp);
+        const double dx = (double)pos[0] - sp[0], dy = (double)pos[1] - sp[1], dz = (double)pos[2] - sp[2];
+        const double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > 256.0 * 10000 || d < 1) continue;
+        r.all++;
+        r.hostile += hostile;
+        if (r.who.size() < 120) r.who += " " + c + (hostile ? "!" : "") + "@" + std::to_string((int)(d / 256));
+        r.away[0] += dx / d; r.away[1] += dy / d; r.away[2] += dz / d;
+    }
+    return r;
+}
+
+// Why a J of the soak's did nothing, as far as can be told: the jump drive's two words (+0xA, +0xC the jumps left), every
+// ship within 20 km, the comm's line, and the picture (WCNET_DUMP_DIR, natively)
+void jl_why_no_jump(Bit16u own, const Bit32s pos[3], int sys) {
+    const Bit16u off = priv_r16((Bit16u)(own + 0x62)), seg = priv_r16((Bit16u)(own + 0x64));
+    int a = -1, c = -1;
+    if (seg) {
+        const PhysPt d = ((PhysPt)seg << 4) + off;
+        if (mem_readw(d) == 0x239D) { a = (Bit16s)mem_readw(d + 0xA); c = (Bit16s)mem_readw(d + 0xC); }
+    }
+    std::string who;
+    Bit16u ships[48];
+    const int ns = priv_scene_ships(ships, 48);
+    for (int i = 0; i < ns && who.size() < 200; i++) {
+        if (ships[i] == own || !priv_ship_is_alive(ships[i])) continue;
+        Bit32s sp[3];
+        priv_ship_pos(ships[i], sp);
+        const double dx = (double)pos[0] - sp[0], dy = (double)pos[1] - sp[1], dz = (double)pos[2] - sp[2];
+        const double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > 256.0 * 20000) continue;
+        who += " " + priv_ship_cast_name(ships[i]) + "@" + std::to_string((int)(d / 256)) + "/anger" + std::to_string(priv_ship_pilot_anger(ships[i]));
+    }
+    Bit16u speaker = 0;
+    std::string line;
+    const bool said = priv_comm_line(&speaker, &line);
+    Bit32s ar[4];
+    priv_ship_armor(own, ar);
+    static int n;
+    std::string pic;
+    const char *dir = getenv("WCNET_DUMP_DIR");
+    if (dir && dir[0]) {
+        pic = std::string(dir) + "/soak-nojump-" + std::to_string(++n) + ".ppm";
+        if (!GFX_DumpLastFrame(pic.c_str())) pic += " (not written)";
+    }
+    wclog(1, "Privateer: soak: no jump in system %d: the jump drive +A %d +C %d; armour %d %d %d %d; ships within 20 km:%s; the comm: %s%s%s",
+          sys, a, c, ar[0], ar[1], ar[2], ar[3], who.empty() ? " none" : who.c_str(), said ? line.c_str() : "-",
+          pic.empty() ? "" : "; the picture ", pic.c_str());
+}
+
+void soak_pilot_frame(double now) {
+    JumpLoop &j = g_jl;
+    if (!j.on || j.state == JumpLoop::DONE) return;
+    const Bit16u own = priv_player_ship();
+    if (!own) return;
+    const double dt = std::min(0.2, std::max(0.0, (now - j.frameAt) / 1000.0));
+    j.frameAt = now;
+    PrivPlace pl[48];
+    const int n = priv_places(pl, 48);
+    const int sys = n ? pl[0].system : 0;
+    Bit32s pos[3], m[9];
+    priv_player_pos(pos);
+    priv_player_matrix(m);
+    if (j.tough) {
+        // (the armour and shields as the launch had them, put back twice a second when a quadrant's armour is under
+        // three quarters of it or the shields under half: the Retros at Saxtogue's jump point took a Galaxy's quadrant
+        // from 500 to 122 within 2 s)
+        if (own != j.ship || !j.haveArmor) {
+            j.ship = own;
+            priv_ship_armor(own, j.armor0);
+            priv_ship_shields(own, j.shield0);
+            j.haveArmor = true;
+        }
+        if (now - j.toughAt > 500) {
+            j.toughAt = now;
+            Bit32s a[4], sh[4];
+            priv_ship_armor(own, a);
+            priv_ship_shields(own, sh);
+            bool low = false;
+            double s0 = 0, s1 = 0;
+            for (int q = 0; q < 4; q++) {
+                low = low || (j.armor0[q] > 0 && a[q] * 4 < j.armor0[q] * 3);
+                s0 += j.shield0[q];
+                s1 += sh[q];
+            }
+            if (low) priv_ship_set_armor(own, j.armor0);
+            if (s1 * 2 < s0) priv_ship_set_shields(own, j.shield0);
+            if ((low || s1 * 2 < s0) && j.restores++ % 20 == 0) {
+                wclog(1, "Privateer: soak: our armour and shields put back (armour %d %d %d %d of %d %d %d %d, shields %.0f of %.0f; %d times)",
+                      a[0], a[1], a[2], a[3], j.armor0[0], j.armor0[1], j.armor0[2], j.armor0[3], s1, s0, j.restores);
+            }
+        }
+    }
+    if (j.state == JumpLoop::JUMPING) {
+        if (sys > 0 && sys != j.system) {
+            j.made++;
+            j.fails = 0;
+            j.fightSince = -1;
+            const int wait = j.maxWait > 0 ? (int)(jl_rand() % (unsigned)(j.maxWait + 1)) : 0;
+            j.waitUntil = now + wait * 1000.0;
+            wclog(1, "Privateer: soak: jump %d of %d made: system %d -> %d, %.1f s after J; J again in %d s", j.made, j.want, j.system, sys,
+                  (now - j.at) / 1000.0, wait);
+            priv_tap_key(KBD_backspace);
+            if (j.made >= j.want) {
+                jl_state(JumpLoop::DONE, now);
+                wclog(1, "Privateer: soak: all %d jumps made", j.want);
+                return;
+            }
+            jl_state(JumpLoop::WAITING, now);
+        } else if (now - j.at > 25000) {
+            // (measured: J does nothing while hostile ships fight us -- the Retros at Saxtogue's jump point: the gunners
+            // are left to it, J again every 10 s; two minutes of it and the cycle is given up)
+            const int left = priv_ship_jump_fuel_atleast(0);
+            jl_why_no_jump(own, pos, sys);
+            const ShipsNear near = ships_near(own, pos);
+            if (near.hostile) {
+                if (j.fightSince < 0) j.fightSince = now;
+                if (now - j.fightSince > 120000) {
+                    wclog(1, "Privateer: soak: ABORT: hostile ships at the jump point kept J from jumping for two minutes:%s", near.who.c_str());
+                    jl_state(JumpLoop::DONE, now);
+                    return;
+                }
+                wclog(1, "Privateer: soak: J did not jump (system %d, jumps left %d): hostile ships near:%s: J again in 10 s", sys, left, near.who.c_str());
+                jl_state(JumpLoop::APPROACH, now);
+                j.retryAt = now + 10000;
+                return;
+            }
+            wclog(1, "Privateer: soak: J did not jump in 25 s (system %d, jumps left %d; no hostile ship near): to the jump point again", sys, left);
+            if (++j.fails >= 3) {
+                wclog(1, "Privateer: soak: STUCK: three tries at a jump came to nothing, no hostile ship near");
+                jl_state(JumpLoop::DONE, now);
+                return;
+            }
+            jl_state(JumpLoop::APPROACH, now);
+        }
+        return;
+    }
+    if (j.state == JumpLoop::WAITING) {
+        if (now >= j.waitUntil) jl_state(JumpLoop::APPROACH, now);
+        return;
+    }
+    // (the nearest jump point, for the autopilot's drop: "the jump area" within 25 km of it)
+    double nearJump = 1e30;
+    for (int i = 0; i < n; i++) {
+        if (pl[i].kind != 2) continue;
+        const double dx = (double)pl[i].x - pos[0], dy = (double)pl[i].y - pos[1], dz = (double)pl[i].z - pos[2];
+        nearJump = std::min(nearJump, sqrt(dx * dx + dy * dy + dz * dz));
+    }
+    if (j.state == JumpLoop::LAUNCH) {
+        // the launch: 4 s, then the game's autopilot (A) to the nav point chosen (Nav 1 unless the pilot chose another)
+        if (own != j.ship || j.at < 0) { j.ship = own; j.at = now; }
+        if (nearJump < 256.0 * 25000) { jl_state(JumpLoop::APPROACH, now); return; }
+        if (now - j.at > 4000) {
+            for (int k = 0; k < 3; k++) j.autoFrom[k] = pos[k];
+            priv_tap_key(KBD_a);
+            j.autoTries++;
+            wclog(1, "Privateer: soak: A pressed (the autopilot; try %d), %.1f km from the nearest jump point", j.autoTries, nearJump / 256000.0);
+            jl_state(JumpLoop::AUTO, now);
+        }
+        return;
+    }
+    if (j.state == JumpLoop::AUTO || j.state == JumpLoop::ESCAPE) {
+        if (nearJump < 256.0 * 25000) {
+            jl_burner(false);
+            wclog(1, "Privateer: soak: in the jump area: %.1f km from a jump point (%.1f s after A)", nearJump / 256000.0, (now - j.at) / 1000.0);
+            jl_state(JumpLoop::APPROACH, now);
+            return;
+        }
+        // the ships that keep the autopilot from flying: an encounter's about (measured: the launch's wing at Oxford,
+        // hostile or not -- docs/privateer.md section 14), so every other ship within 10 km
+        const ShipsNear near = ships_near(own, pos);
+        const int threats = near.all, hostiles = near.hostile;
+        const std::string &who = near.who;
+        const double *away = near.away;
+        if (j.state == JumpLoop::ESCAPE) {
+            // away from them on the afterburner (Tab held) for 15 s, then A again
+            const double al = sqrt(away[0] * away[0] + away[1] * away[1] + away[2] * away[2]);
+            if (al > 0.01) {
+                const double tgt[3] = { away[0] / al, away[1] / al, away[2] / al };
+                turn_rows_toward(m, tgt, 1.5 * dt);
+                priv_ship_set(own, pos, m);
+            }
+            jl_burner(true);
+            if (now - j.at > 15000) {
+                jl_burner(false);
+                for (int k = 0; k < 3; k++) j.autoFrom[k] = pos[k];
+                priv_tap_key(KBD_a);
+                j.autoTries++;
+                wclog(1, "Privateer: soak: A pressed after the afterburner (try %d; ships within 10 km:%s)", j.autoTries, who.empty() ? " none" : who.c_str());
+                jl_state(JumpLoop::AUTO, now);
+            }
+            return;
+        }
+        const double mx = (double)pos[0] - j.autoFrom[0], my = (double)pos[1] - j.autoFrom[1], mz = (double)pos[2] - j.autoFrom[2];
+        const double moved = sqrt(mx * mx + my * my + mz * mz);
+        if (moved > 256.0 * 8000 && now - j.at > 3000) {
+            // (the autopilot flew, to a nav point that is not a jump point, or stopped short at an encounter)
+            wclog(1, "Privateer: soak: the autopilot flew %.1f km but not to a jump point (%.1f km off one; ships within 10 km:%s)",
+                  moved / 256000.0, nearJump / 256000.0, who.empty() ? " none" : who.c_str());
+            if (hostiles) {
+                if (++j.escapes > 2) {
+                    wclog(1, "Privateer: soak: ABORT: hostile ships kept us from the jump area (%d escapes;%s)", j.escapes - 1, who.c_str());
+                    jl_state(JumpLoop::DONE, now);
+                    return;
+                }
+                jl_state(JumpLoop::ESCAPE, now);
+            } else {
+                jl_state(JumpLoop::APPROACH, now);
+            }
+            return;
+        }
+        if (now - j.at > 12000) {
+            // the autopilot would not fly
+            if (threats) {
+                if (++j.escapes > 2) {
+                    wclog(1, "Privateer: soak: ABORT: ships kept the autopilot from flying (%d escapes; within 10 km:%s)",
+                          j.escapes - 1, who.c_str());
+                    jl_state(JumpLoop::DONE, now);
+                    return;
+                }
+                wclog(1, "Privateer: soak: the autopilot would not fly; ships within 10 km:%s: the afterburner, away from them (escape %d)", who.c_str(), j.escapes);
+                jl_state(JumpLoop::ESCAPE, now);
+            } else if (j.autoTries >= 4) {
+                wclog(1, "Privateer: soak: the autopilot would not fly (%d tries, no ship within 10 km): flown there ourselves", j.autoTries);
+                jl_state(JumpLoop::APPROACH, now);
+            } else {
+                jl_state(JumpLoop::LAUNCH, now - 4000);
+            }
+        }
+        return;
+    }
+    // the jump point: the one to `to` on the first leg (if there is one), else the nearest
+    int pick = -1;
+    double best = 1e30;
+    for (int i = 0; i < n; i++) {
+        if (pl[i].kind != 2) continue;
+        const double dx = (double)pl[i].x - pos[0], dy = (double)pl[i].y - pos[1], dz = (double)pl[i].z - pos[2];
+        double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (j.made == 0 && j.to && pl[i].what == j.to) d = -1;
+        if (d < best) { best = d; pick = i; }
+    }
+    if (pick < 0) {
+        if (now - j.at > 10000) { wclog(1, "Privateer: soak: no jump point in system %d", sys); j.at = now; }
+        return;
+    }
+    const PrivPlace &p = pl[pick];
+    double v[3] = { (double)p.x - pos[0], (double)p.y - pos[1], (double)p.z - pos[2] };
+    double d = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (j.state == JumpLoop::APPROACH) {
+        if (d > 256.0 * 25000) {
+            // (a long way -- the autopilot went elsewhere or would not fly: put 10 km out on the line to it, as its drop
+            // would have)
+            const Bit32s c[3] = { p.x, p.y, p.z };
+            wclog(1, "Privateer: soak: the jump point to system %d is %.1f km off: put 10 km from it", p.what, d / 256000.0);
+            for (int k = 0; k < 3; k++) pos[k] = (Bit32s)(c[k] - v[k] / d * 256.0 * 10000);
+            v[0] = (double)p.x - pos[0]; v[1] = (double)p.y - pos[1]; v[2] = (double)p.z - pos[2];
+            d = 256.0 * 10000;
+        }
+        const double tgt[3] = { v[0] / d, v[1] / d, v[2] / d };
+        turn_rows_toward(m, tgt, 1.5 * dt);         // (some 86 degrees a second)
+        const double off = angle_off(m, tgt);
+        if (off < 0.35 && d > 256.0 * 150) {
+            // flown in at 500 m/s, nose on
+            const double step = std::min(d - 256.0 * 100, 256.0 * 500 * dt);
+            for (int k = 0; k < 3; k++) pos[k] += (Bit32s)(tgt[k] * step);
+        }
+        priv_ship_set(own, pos, m);
+        if (d <= 256.0 * 150) {
+            priv_tap_key(KBD_backspace);
+            for (int k = 0; k < 3; k++) j.hold[k] = pos[k];
+            wclog(1, "Privateer: soak: inside the jump point to system %d (%.0f m from its middle, radius %d): stopped", p.what, d / 256, p.radius);
+            jl_state(JumpLoop::STOPPING, now);
+        } else if (now - j.at > 120000) {
+            wclog(1, "Privateer: soak: STUCK: two minutes without reaching the jump point (%.0f m off, %.0f degrees)", d / 256, off * 57.3);
+            jl_state(JumpLoop::DONE, now);
+        }
+        return;
+    }
+    if (j.state == JumpLoop::STOPPING) {
+        // (held there while the ship comes to rest; J after 1.5 s)
+        const double hx = (double)pos[0] - j.hold[0], hy = (double)pos[1] - j.hold[1], hz = (double)pos[2] - j.hold[2];
+        if (hx * hx + hy * hy + hz * hz > 256.0 * 256.0 * 30 * 30) priv_ship_set(own, j.hold, NULL);
+        if (now - j.at > 1500 && now >= j.retryAt) {
+            j.system = sys;
+            const int left = priv_ship_jump_fuel_atleast(0);
+            priv_tap_key(KBD_j);
+            wclog(1, "Privateer: soak: J pressed in system %d at the point to %d (jumps left %d)", sys, p.what, left);
+            jl_state(JumpLoop::JUMPING, now);
+        }
+    }
+}
+
+
+// the turret's own axes in the world: its matrix's rows (in the ship's right, forward, up) through the ship's
+void turret_axes(const Bit32s sm[9], const Bit32s tm[9], double out[3][3]) {
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 3; k++) {
+            out[i][k] = (tm[3 * i] * (double)sm[k] + tm[3 * i + 1] * (double)sm[3 + k] + tm[3 * i + 2] * (double)sm[6 + k]) / 65536.0;
+        }
+    }
+}
+
+void soak_gunner_frame(double now) {
+    GunBot &b = g_bot;
+    if (!b.on) return;
+    const int seat = g_flight.seat;
+    Bit32s yaw = 0, pitch = 0, tm[9];
+    if (!seat || !g_flight.joined || priv_view() != 3 + seat || !priv_turret(seat, &yaw, &pitch, tm)) {
+        bot_trigger(false);
+        return;
+    }
+    const Bit16u own = priv_player_ship();
+    Bit32s sm[9], pos[3];
+    priv_player_matrix(sm);
+    priv_player_pos(pos);
+    double ax[3][3];
+    turret_axes(sm, tm, ax);
+    // (no shot until the ship is in the jump area -- within 25 km of a jump point -- the autopilot's drop or a jump's
+    // arrival: fired at the launch's ships, the crew made enemies before the autopilot could fly -- the user, 2026-12-03:
+    // "gunners shouldn't start firing until after the player autos to the jump area to avoid making hostiles early")
+    bool armed = false;
+    {
+        PrivPlace pl[48];
+        const int np = priv_places(pl, 48);
+        for (int i = 0; i < np && !armed; i++) {
+            if (pl[i].kind != 2) continue;
+            const double dx = (double)pl[i].x - pos[0], dy = (double)pl[i].y - pos[1], dz = (double)pl[i].z - pos[2];
+            armed = dx * dx + dy * dy + dz * dz < 256.0 * 256.0 * 25000.0 * 25000.0;
+        }
+    }
+    Bit16u ships[48];
+    const int n = priv_scene_ships(ships, 48);
+    // the target kept while it lives, is within 6 km and 90 degrees; else the ship nearest the sight within 25 and 5 km
+    Bit16u pick = 0;
+    double pickOff = 1e9, pickD = 0;
+    Bit32s pickP[3] = { 0, 0, 0 };
+    for (int i = 0; i < n; i++) {
+        const Bit16u s = ships[i];
+        if (s == own || !priv_ship_is_alive(s) || priv_session_puppet_parked(s)) continue;
+        bool skipped = false;
+        for (int k = 0; k < 4; k++) skipped = skipped || (b.skip[k] == s && now < b.skipUntil[k]);
+        if (skipped) continue;
+        Bit32s p[3];
+        priv_ship_pos(s, p);
+        const double dx = (double)p[0] - pos[0], dy = (double)p[1] - pos[1], dz = (double)p[2] - pos[2];
+        const double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < 256.0 * 20) continue;
+        const double c = (dx * ax[1][0] + dy * ax[1][1] + dz * ax[1][2]) / d;
+        const double off = acos(c > 1 ? 1 : c < -1 ? -1 : c);
+        const bool keep = s == b.target && d < 256.0 * 12000 && off < 1.571;
+        const bool fresh = d < 256.0 * 10000 && off < 0.436;
+        if (!keep && !fresh) continue;
+        const double score = keep ? -1 : off;
+        if (score < pickOff) { pickOff = score; pick = s; pickD = d; for (int k = 0; k < 3; k++) pickP[k] = p[k]; }
+    }
+    if (pick != b.target) {
+        if (pick) {
+            b.found++;
+            wclog(1, "Privateer: soak: turret %d found %s (%s) ds:%04X at %.0f m", seat, priv_ship_type_name(pick).c_str(),
+                  priv_ship_cast_name(pick).c_str(), pick, pickD / 256);
+        }
+        b.target = pick;
+        b.lastAt = -1e9;
+        b.stuckSince = -1;
+        if (!pick) b.spinSince = now;
+    }
+    double sx, sy;
+    double off = 0;
+    if (!pick) {
+        // round and round, the sight sweeping up and down as it goes
+        sx = 1.0;
+        sy = 0.6 * sin((now - b.spinSince) / 2500.0);
+        bot_trigger(false);
+    } else {
+        double aim[3] = { (double)pickP[0], (double)pickP[1], (double)pickP[2] };
+        if (now > b.lastAt && now - b.lastAt < 500) {
+            const double tdt = (now - b.lastAt) / 1000.0, tof = pickD / (1400.0 * 256);
+            for (int k = 0; k < 3; k++) aim[k] += (pickP[k] - b.last[k]) / tdt * tof;
+        }
+        for (int k = 0; k < 3; k++) b.last[k] = pickP[k];
+        b.lastAt = now;
+        const double dx = aim[0] - pos[0], dy = aim[1] - pos[1], dz = aim[2] - pos[2];
+        const double fw = dx * ax[1][0] + dy * ax[1][1] + dz * ax[1][2];
+        const double rt = dx * ax[0][0] + dy * ax[0][1] + dz * ax[0][2];
+        const double up = dx * ax[2][0] + dy * ax[2][1] + dz * ax[2][2];
+        const double h = atan2(rt, fw), v = atan2(up, sqrt(fw * fw + rt * rt));
+        off = sqrt(h * h + v * v);
+        sx = h / 0.17;          // (full stick at 10 degrees off)
+        sy = v / 0.17;
+        bot_trigger(armed && off < 0.052 && pickD < 256.0 * 8000);
+        if (off < 0.35) {
+            b.stuckSince = -1;
+        } else if (b.stuckSince < 0) {
+            b.stuckSince = now;
+        } else if (now - b.stuckSince > 4000) {
+            int k = 0;
+            for (int i = 1; i < 4; i++) if (b.skipUntil[i] < b.skipUntil[k]) k = i;
+            b.skip[k] = pick;
+            b.skipUntil[k] = now + 15000;
+            wclog(1, "Privateer: soak: turret %d cannot bring its sight onto %s (%.0f degrees off): left alone for 15 s", seat,
+                  priv_ship_type_name(pick).c_str(), off * 57.2958);
+            b.target = 0;
+            b.spinSince = now;
+            bot_trigger(false);
+        }
+    }
+    sx = sx < -1 ? -1 : sx > 1 ? 1 : sx;
+    sy = sy < -1 ? -1 : sy > 1 ? 1 : sy;
+    b.sx = sx;
+    b.sy = sy;
+    priv_controls_stick(sx, sy);
+    if (now - b.toldAt > 5000) {
+        b.toldAt = now;
+        wclog(1, "Privateer: soak: turret %d %s%s%s, %.1f degrees off, stick %+.2f %+.2f, yaw %d pitch %d, sight %.2f %.2f %.2f, %u found, volleys %u",
+              seat, armed ? "" : "(holding fire: not in the jump area) ", pick ? "on " : "searching", pick ? (priv_ship_type_name(pick) + " at " + std::to_string((int)(pickD / 256)) + " m").c_str() : "",
+              off * 57.2958, sx, sy, (int)yaw, (int)pitch, ax[1][0], ax[1][1], ax[1][2], b.found, g_flight.shots);
+    }
+}
+
 }  // namespace
 
 void priv_crew_frame() {
@@ -843,6 +1409,7 @@ void priv_crew_frame() {
         g_farDump[1] = 0;
     }
     const double now = PIC_FullIndex();
+    if (g_role == 0) soak_pilot_frame(now);     // (the soak's pilot alone: no crew's room)
     if (g_role == 1) {
         for (size_t i = 0; i < g_powerAsked.size(); i++) {
             const int kind = g_powerAsked[i].second;
@@ -859,8 +1426,10 @@ void priv_crew_frame() {
         }
         g_powerAsked.clear();
         pilot_frame(now);
+        soak_pilot_frame(now);
     } else if (g_role == 2 || rig_gunner()) {
         gunner_frame(now);
+        soak_gunner_frame(now);
         if (g_powerLocal) {
             priv_ship_power(g_powerLocal, kPowerStep);
             g_powerLocal = 0;
@@ -1012,6 +1581,8 @@ bool priv_crew_hit(Bit16u target, Bit16u source) {
 }
 
 void priv_crew_tick() {
+    if (g_bot.firing && !priv_in_flight()) bot_trigger(false);
+    if (g_jl.burning && !priv_in_flight()) jl_burner(false);
     if (g_role == 1 && priv_found() && !priv_in_flight()) {
         // (the pilot's, at a base: the game's own two bytes of where it is -- a jump's moment without our ship too, when
         // they are still the launch's.  The way since the launch is cleared by the next launch, not here: the jump's
