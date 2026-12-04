@@ -3,6 +3,7 @@
  *  and mpeg2.dll's MPEG player (w32.h).
  */
 #include "w32.h"
+#include "joystick.h"
 #include "regs.h"
 #include "mixer.h"
 #include <string.h>
@@ -201,8 +202,51 @@ void W32_WinmmTick() {}
 
 // ---------------------------------------------------------------- the joystick
 
-static void joyGetDevCapsA(W32Call &c) { c.ret = 167; }   // JOYERR_UNPLUGGED (the built-in pad: later)
-static void joyGetPosEx(W32Call &c) { c.ret = 167; }
+// Joystick 1 is DOSBox's own (the page's built-in pad, or a host's stick): two axes and four buttons, read when the
+// game asks; none enabled, unplugged (JOYERR_UNPLUGGED).
+static bool joy_there(Bit32u id) { return id == 0 && JOYSTICK_IsEnabled(0); }
+static Bit32u joy_axis(float v) {
+	if (v < -1.0f) v = -1.0f;
+	if (v > 1.0f) v = 1.0f;
+	return (Bit32u)((v + 1.0f) * 32767.5f);
+}
+static void joyGetDevCapsA(W32Call &c) {
+	const Bit32u id = c.arg(0), caps = c.arg(1), size = c.arg(2);
+	if (!joy_there(id)) { c.ret = 167; return; }
+	if (!caps || size < 404) { c.ret = 165; return; }      // (JOYERR_PARMS)
+	for (Bit32u i = 0; i < 404; i++) mem_writeb(caps + i, 0);
+	mem_writew(caps + 0, 1);                                // wMid, wPid
+	mem_writew(caps + 2, 1);
+	const char *name = "Game port joystick";
+	for (Bit32u i = 0; name[i]; i++) mem_writeb(caps + 4 + i, (Bit8u)name[i]);
+	mem_writed(caps + 40, 65535);                           // wXmax (wXmin 0)
+	mem_writed(caps + 48, 65535);                           // wYmax
+	mem_writed(caps + 56, 65535);                           // wZmax
+	mem_writed(caps + 60, 4);                               // wNumButtons
+	mem_writed(caps + 64, 10);                              // wPeriodMin, wPeriodMax
+	mem_writed(caps + 68, 1000);
+	mem_writed(caps + 100, 2);                              // wMaxAxes, wNumAxes, wMaxButtons
+	mem_writed(caps + 104, 2);
+	mem_writed(caps + 108, 4);
+	c.ret = 0;
+}
+static void joyGetPosEx(W32Call &c) {
+	const Bit32u id = c.arg(0), ji = c.arg(1);
+	if (!joy_there(id)) { c.ret = 167; return; }
+	if (!ji || mem_readd(ji) < 0x34) { c.ret = 165; return; }
+	mem_writed(ji + 8, joy_axis(JOYSTICK_GetMove_X(0)));    // dwXpos, dwYpos
+	mem_writed(ji + 12, joy_axis(JOYSTICK_GetMove_Y(0)));
+	mem_writed(ji + 16, 32767);                             // dwZpos, dwRpos, dwUpos, dwVpos: centred
+	mem_writed(ji + 20, 32767);
+	mem_writed(ji + 24, 32767);
+	mem_writed(ji + 28, 32767);
+	Bit32u buttons = 0, count = 0;
+	for (Bit32u b = 0; b < 4; b++) if (JOYSTICK_GetButton(b >> 1, b & 1)) { buttons |= 1u << b; count++; }
+	mem_writed(ji + 32, buttons);                           // dwButtons, dwButtonNumber
+	mem_writed(ji + 36, count);
+	mem_writed(ji + 40, 0xFFFF);                            // dwPOV: JOY_POVCENTERED
+	c.ret = 0;
+}
 
 void W32_RegisterWinmm() {
 	const char *W = "WINMM.DLL";

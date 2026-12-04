@@ -276,6 +276,7 @@ bool W32_SpinSleep(W32Call &c) {
 	return c.blocked;
 }
 
+static void pay_cycle_debt();
 static Bitu api_entry() {
 	Bit32u t = reg_eip - 4;
 	if (t < W32_THUNKS || t >= W32_THUNKS + apis.size() * 16) { W32_Log("bad api entry at %08X", reg_eip); return CBRET_NONE; }
@@ -294,7 +295,29 @@ static Bitu api_entry() {
 		reg_edx = c.ret_edx;
 		if (w32_log > 1 && a.calls <= 20) W32_Log("  -> %08X", c.ret);
 	}
+	pay_cycle_debt();
 	return CBRET_NONE;
+}
+
+// The time a call takes on the machine the program was made for: emulated cycles owed, taken from the CPU's slices as
+// the calls come (a handler's work is otherwise nearly free in emulated time: a program that draws in a loop with no
+// clock of its own, WC4's rooms with a whole-window StretchDIBits each time round, would stop the emulated clock).
+static double cycle_debt = 0;
+void W32_ChargeMs(double ms) {
+	cycle_debt += ms * (double)CPU_CycleMax;
+	const double cap = 50.0 * (double)CPU_CycleMax;          // (at most 50 ms owed)
+	if (cycle_debt > cap) cycle_debt = cap;
+}
+static void pay_cycle_debt() {
+	if (cycle_debt < 1) return;
+	Bit32s take = CPU_Cycles > 0 ? (Bit32s)std::min<double>(cycle_debt, (double)CPU_Cycles) : 0;
+	CPU_Cycles -= take;
+	cycle_debt -= take;
+	if (cycle_debt >= 1 && CPU_CycleLeft > 0) {
+		take = (Bit32s)std::min<double>(cycle_debt, (double)CPU_CycleLeft);
+		CPU_CycleLeft -= take;
+		cycle_debt -= take;
+	}
 }
 
 static Bitu api_cont() {
@@ -591,6 +614,13 @@ void W32_Block(W32Call &c, W32Wait why, Bit32u on, double until) {
 	c.blocked = true;
 	block_at(c.thunk, why, on, until);
 	// the same thread picked again: run the call again at once
+}
+
+// From a hook (not a call): the current thread asleep `ms` emulated milliseconds, then resumed at `eip` with its
+// registers as they are (a multiplayer wait: WC4's guest waiting for the host's choice).
+void W32_SleepAt(Bit32u eip, double ms) {
+	if (!W32_Current()) return;
+	block_at(eip, W32_SLEEP, 0, W32_Now() + ms);
 }
 
 void W32_Yield(W32Call *c) {

@@ -21,6 +21,9 @@
 #include "cpu.h"
 #include "pic.h"
 #include "lazyflags.h"
+
+// (the Win32 layer, src/w32: WC4's thread put to sleep a while, resumed at that place)
+void W32_SleepAt(Bit32u eip, double ms);
 #include "wcnet_perf.h"
 #include "dos_inc.h"
 #include "../dos/drives.h"
@@ -30,85 +33,415 @@ namespace wc {
 
 namespace {
 
-// The code's first bytes (EIP 0x1000) and a string of its data (0x10FBCC): WC3.EXE 1.4 (GOG's).  (The file's image
-// is packed, Phar Lap's way: a 2-byte header per 32 KB block, so file offsets drift from these.)
-const Bit8u kHead[] = { 0xC3, 0x90, 0x90, 0x90, 0x55, 0x8B, 0xEC, 0x66, 0xB8, 0x02, 0x09, 0xCD, 0x31, 0x72, 0x09 };
-const Bit32u kHeadAt = 0x1000;
-const char kName[] = "Wing Commander III -- Version";
-const Bit32u kNameAt = 0x10FBCC;
+// Each game the layer knows: Wing Commander III and IV, one engine (the user, 2026-12-03: "reuse the exact wc3 code
+// with configurable tables rather than having two copies of the logic").  The table of the game found (g_t) gives
+// every address and offset the logic uses (the k... names below are its fields); an address 0 is one not found in that
+// game yet: its hook is not watched and what needs it is off there.  docs/wc3.md, docs/wc4.md.
+//
+// A function the layer hooks at its entry or calls: how its arguments come.  WC3 is MetaWare's (all on the stack, the
+// caller pops them).  WC4 is MSVC's: a method is thiscall (the object in ECX, the rest on the stack, the callee pops
+// them), a function cdecl (as MetaWare's) or stdcall (on the stack, the callee pops them).
+enum Conv { kConvStack = 0, kConvThis = 1, kConvStd = 2 };
+struct FnConv { Bit32u fn; Conv conv; int nargs; };
 
-// The gameflow's core state (its debug dump at 0x783CE names them): a bytecode machine running the rooms' scripts.
-enum : Bit32u {
-    kGfAct = 0xE9100, kGfScene = 0xE9104, kGfMission = 0xE9108, kGfSuspended = 0xE910C, kGfHalt = 0xE9110,
-    kGfIp = 0xE9114,
-    kGfCode = 0x11FD5C,         // dwords, 0x1200 of them
-    kGfFlags = 0x1247C4,        // dwords, 0x100
-    kGfRegs = 0x124F34,         // dwords, 0x60
-    kPlayerShip = 0x112F7C,     // the player's space object (its name record: "PLAYER")
-    kAtGfStatement = 0x816FD,   // (code) the gameflow's statement fetch (ecx = its instruction index)
-    kFnGfExecute = 0x81680,     // (code) execute(index, -1): a gump's code run (its id in register 6 first)
-    kAtGfRoomCode = 0x845FC,    // (code) the return from execute(index) of a room's code as the room is entered
-    kFnGfFrame = 0x863FC,       // (code) a gameflow function run every frame of a room (our calls made at its entry)
+struct GameTable {
+    const char *title, *tag;
+    // the program found by its code's first bytes and a string of its data, both at fixed offsets from its code
+    // segment's base (WC3: its own segment; WC4: the Win32 layer's flat memory, base 0)
+    const Bit8u *head; size_t headLen; Bit32u headAt;
+    const char *name; Bit32u nameAt;
+    const Bit32u *clickReturns; size_t clickReturnsLen;     // (a gump's click: execute's return addresses)
+    const char *driveFile;      // (a file of the game's own on the drive its saves are written to: WC3\WC3.CFG)
+    bool followAll;             // (WC4: every click of the host's in a room is the guests' too, theirs swallowed; WC3:
+                                // the briefing, the wingman and the flight deck only)
+    Bit32u kAtChoiceReturn;     // (WC4: a scene's choice made: the gameflow's statement 0x18 back from the scene player,
+                                // the choice in EAX: a guest's is the host's)
+    const char *const *wingmen; size_t wingmenLen;          // (the wingmen's objects' names)
+    bool wingmanAnywhere;       // (WC4's are "a1maniac": the wingman's name anywhere in the object's, any case)
+    const FnConv *convs; size_t convsLen;                   // (the functions not of the stack convention)
+    // what differs between the games beside the addresses:
+    //   kObjName       a world object's name (8 bytes): WC3 +0 (the object is its name record), WC4 +4 (after its vtable)
+    //   kObjSpeedVia   the ship's speed: 0 at the ship (WC3), else in the object the ship points to here (WC4: the
+    //                  flight model, +0xD4)
+    //   kObjType, kTypeName   a ship's type and the type's name (0: none known)
+    //   kGunName, kHpName     a gun's and a hardpoint's missiles' name
+    //   kCollideFirstArg, kCollideShipArg, kCollideOtherArg, kMissileHitsMslArg, kMissileHitsOtherArg: those
+    //                  functions' arguments (by index, as the convention numbers them)
+    //   kBrainSkipEax  a brain skipped: its result (EAX at kAtBrainReturn)
+    //   kDtorConv      a world object's destructor's convention
+    //   kDtorSlot, kDtorArg   its place in the object's method table and its argument (WC3: +4, 2 freed; WC4: +0, 1)
+    //   kTypeHpCount   the weapons system's type's count of hardpoints (WC3 +8, WC4 +0xC)
+    Bit32u kGfAct;
+    Bit32u kGfScene;
+    Bit32u kGfMission;
+    Bit32u kGfSuspended;
+    Bit32u kGfHalt;
+    Bit32u kGfIp;
+    Bit32u kGfCode;
+    Bit32u kGfFlags;
+    Bit32u kGfRegs;
+    Bit32u kPlayerShip;
+    Bit32u kAtGfStatement;
+    Bit32u kFnGfExecute;
+    Bit32u kAtGfRoomCode;
+    Bit32u kFnGfFrame;
+    Bit32u kFnObjectUpdate;
+    Bit32u kAtBrainCall;
+    Bit32u kAtBrainReturn;
+    Bit32u kAtAfterMove;
+    Bit32u kFnGunFire;
+    Bit32u kObjWeapons;
+    Bit32u kFnMissileLaunch;
+    Bit32u kWpType;
+    Bit32u kWpHardpoints;
+    Bit32u kHpSize;
+    Bit32u kHpCount;
+    Bit32u kHpShip;
+    Bit32u kHpMissile;
+    Bit32u kMslTarget;
+    Bit32u kFnRefSet;
+    Bit32u kFnMakeShip;
+    Bit32u kWorld;
+    Bit32u kAtProfilePath;
+    Bit32u kFnMakeObject;
+    Bit32u kFnMissileUpdate;
+    Bit32u kFnMissileHits;
+    Bit32u kFnMissileDtor;
+    Bit32u kMslLife;
+    Bit32u kHpKind;
+    Bit32u kMslOwner;
+    Bit32u kMslWeapons;
+    Bit32u kMslSide;
+    Bit32u kMslKind;
+    Bit32u kHpWeapons;
+    Bit32u kObjSide;
+    Bit32u kObjMethods;
+    Bit32u kFnJoyRead;
+    Bit32u kJoyX;
+    Bit32u kJoyY;
+    Bit32u kJoyButtons;
+    Bit32u kJoyAxes;
+    Bit32u kJoyCalibration;
+    Bit32u kGunShip;
+    Bit32u kGunWeapons;
+    Bit32u kGunAt;
+    Bit32u kObjPos;
+    Bit32u kObjMat;
+    Bit32u kObjSpeed;
+    Bit32u kObjDeath;
+    Bit32u kObjDying;
+    Bit32u kFnCollide;
+    Bit32u kFnAutopilot;
+    Bit32u kFlightStatus;
+    Bit32u kPlayerDead;
+    Bit32u kFnSave;
+    Bit32u kFnLoad;
+    Bit32u kCampaignSlot;
+    Bit32u kGfRoomHead;
+    Bit32u kObjName;
+    Bit32u kObjSpeedVia;
+    Bit32u kObjType;
+    Bit32u kTypeName;
+    Bit32u kGunName;
+    Bit32u kHpName;
+    Bit32u kCollideFirstArg;
+    Bit32u kCollideShipArg;
+    Bit32u kCollideOtherArg;
+    Bit32u kMissileHitsMslArg;
+    Bit32u kMissileHitsOtherArg;
+    Bit32u kBrainSkipEax;
+    Bit32u kDtorConv;
+    Bit32u kDtorSlot;
+    Bit32u kDtorArg;
+    Bit32u kTypeHpCount;
+    Bit32u kPlayerTarget;       // (our ship's target; 0 none known)
+    Bit32u kFnShipDtor;         // (a ship's destructor)
+    Bit32u kDeathReplays;       // (1: a death's REPLAY / CONTINUE box takes R: everybody replays; 0 the game left alone)
+};
+
+// Wing Commander III 1.4 (GOG's): WC3.EXE, MetaWare High C/C++ under Origin's DPMI loader.  The code's first bytes
+// (EIP 0x1000) and a string of its data (0x10FBCC).  (The file's image is packed, Phar Lap's way: a 2-byte header per
+// 32 KB block, so file offsets drift from these.)
+const Bit8u kWc3Head[] = { 0xC3, 0x90, 0x90, 0x90, 0x55, 0x8B, 0xEC, 0x66, 0xB8, 0x02, 0x09, 0xCD, 0x31, 0x72, 0x09 };
+// The returns of the gump classes' click handlers' calls of execute (call + 5): a hotspot clicked.
+const Bit32u kWc3ClickReturns[] = { 0x75833, 0x76C7E, 0x796DA, 0x7982E, 0x79BBE, 0x79FB6, 0x7A8A3, 0x7AA3F, 0x7C5B8, 0x7D132 };
+// The wingmen's objects' names (the gameflow's choices: COBRA, VAGABOND, FLASH, HOBBES, VAQUERO, MANIAC, FLINT): the one
+// in our flight is the other pilot's ship.
+const char *const kWc3Wingmen[] = { "HOBBES", "FLINT", "VAGAB", "COBRA", "MANIAC", "VAQUERO", "FLASH" };
+
+GameTable wc3_table() {
+    GameTable t;
+    memset(&t, 0, sizeof(t));
+    t.title = "Wing Commander III"; t.tag = "wc3";
+    t.head = kWc3Head; t.headLen = sizeof(kWc3Head); t.headAt = 0x1000;
+    t.name = "Wing Commander III -- Version"; t.nameAt = 0x10FBCC;
+    t.driveFile = "WC3\\WC3.CFG";
+    t.clickReturns = kWc3ClickReturns; t.clickReturnsLen = sizeof(kWc3ClickReturns) / sizeof(kWc3ClickReturns[0]);
+    t.wingmen = kWc3Wingmen; t.wingmenLen = sizeof(kWc3Wingmen) / sizeof(kWc3Wingmen[0]);
+    t.kObjName = 0; t.kObjSpeedVia = 0; t.kObjType = 0x24; t.kTypeName = 0x29; t.kGunName = 0; t.kHpName = 0;
+    t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;    // collide(?, ship, other)
+    t.kMissileHitsMslArg = 1; t.kMissileHitsOtherArg = 2;                   // hits?(?, missile, other)
+    t.kBrainSkipEax = 1;
+    t.kDtorConv = kConvStack; t.kDtorSlot = 4; t.kDtorArg = 2; t.kTypeHpCount = 8;
+    // The gameflow's core state (its debug dump at 0x783CE names them): a bytecode machine running the rooms' scripts.
+
+    t.kGfAct = 0xE9100; t.kGfScene = 0xE9104; t.kGfMission = 0xE9108; t.kGfSuspended = 0xE910C; t.kGfHalt = 0xE9110;
+    t.kGfIp = 0xE9114;
+    t.kGfCode = 0x11FD5C;         // dwords, 0x1200 of them
+    t.kGfFlags = 0x1247C4;        // dwords, 0x100
+    t.kGfRegs = 0x124F34;         // dwords, 0x60
+    t.kPlayerShip = 0x112F7C;     // the player's space object (its name record: "PLAYER")
+    t.kAtGfStatement = 0x816FD;   // (code) the gameflow's statement fetch (ecx = its instruction index)
+    t.kFnGfExecute = 0x81680;     // (code) execute(index, -1): a gump's code run (its id in register 6 first)
+    t.kAtGfRoomCode = 0x845FC;    // (code) the return from execute(index) of a room's code as the room is entered
+    t.kFnGfFrame = 0x863FC;       // (code) a gameflow function run every frame of a room (our calls made at its entry)
     // flight: a space object's update, once a frame each ([esp+4] at the entry, ESI after: its name record)
-    kFnObjectUpdate = 0x3315C,
-    kAtBrainCall = 0x3364F,     // its brain's think called (the AI pilot's: steering, guns): skipped for a remote pilot's ship
-    kAtBrainReturn = 0x33661,   // (where the call returns, its result in EAX)
-    kAtAfterMove = 0x33718,     // its flight model (+0x98) has moved it, its weapons (+0x9C) have fired
-    kFnGunFire = 0x3E5A8,       // fire(gun): a bolt made at the gun's hardpoint, put in the world
-    kObjWeapons = 0x9C,         // the ship's weapons system (its guns' +0x3C)
+    t.kFnObjectUpdate = 0x3315C;
+    t.kAtBrainCall = 0x3364F;     // its brain's think called (the AI pilot's: steering, guns): skipped for a remote pilot's ship
+    t.kAtBrainReturn = 0x33661;   // (where the call returns, its result in EAX)
+    t.kAtAfterMove = 0x33718;     // its flight model (+0x98) has moved it, its weapons (+0x9C) have fired
+    t.kFnGunFire = 0x3E5A8;       // fire(gun): a bolt made at the gun's hardpoint, put in the world
+    t.kObjWeapons = 0x9C;         // the ship's weapons system (its guns' +0x3C)
     // missiles: launch(hardpoint) puts the hardpoint's waiting missile in the world (aimed at its target) and makes the
     // next; the weapons system's type (+8) has the hardpoints' count at +8, its hardpoints at +0x18 (0x30 each: the
     // missiles' name at +0, 8 bytes; how many +0x10; the ship +0x28; the waiting missile +0x2C)
-    kFnMissileLaunch = 0x3FFBC,
-    kWpType = 0x08, kWpHardpoints = 0x18,
-    kHpSize = 0x30, kHpCount = 0x10, kHpShip = 0x28, kHpMissile = 0x2C,
-    kMslTarget = 0x8C,          // a missile's target: a reference, set with set(&reference, object)
-    kFnRefSet = 0xC92B4,
-    kFnMakeShip = 0x206F4,      // make(world, type, name, &position, &matrix, pilot record): a mission's ship, in the world
-    kWorld = 0xE461C,           // (the mission's world: make's first argument)
+    t.kFnMissileLaunch = 0x3FFBC;
+    t.kWpType = 0x08; t.kWpHardpoints = 0x18;
+    t.kHpSize = 0x30; t.kHpCount = 0x10; t.kHpShip = 0x28; t.kHpMissile = 0x2C;
+    t.kMslTarget = 0x8C;          // a missile's target: a reference, set with set(&reference, object)
+    t.kFnRefSet = 0xC92B4;
+    t.kFnMakeShip = 0x206F4;      // make(world, type, name, &position, &matrix, pilot record): a mission's ship, in the world
+    t.kWorld = 0xE461C;           // (the mission's world: make's first argument)
     // a ship's pilot loads its profile, PROFILE\<the ship's name>.IFF (the path built here: format(buffer, the profiles'
     // directory, the ship's record (its name at +0), ".IFF")); none for a name the game does not know (it quits to DOS)
-    kAtProfilePath = 0x4F200,
-    kFnMakeObject = 0x31210,    // make(name record): an object of the class its first 8 bytes name (a missile: a hardpoint)
+    t.kAtProfilePath = 0x4F200;
+    t.kFnMakeObject = 0x31210;    // make(name record): an object of the class its first 8 bytes name (a missile: a hardpoint)
     // a missile in flight: its update (its class's), its type's "hits?" (the slot of a ship's collide: 1 unless the
     // other is dead; the world's contact of the two then uses the missile up), its destructor (taken out of the world);
     // its life left at +0x7C (counted down by the frame's time: at 0 its type's +0x10 blows it up)
-    kFnMissileUpdate = 0x409DC, kFnMissileHits = 0x40754, kFnMissileDtor = 0x413B4,
-    kMslLife = 0x7C,
-    kHpKind = 0x09,             // a hardpoint's missiles' kind (a byte: the missile's +0xA4; 0x12 the mines' and dumb-fire's)
-    kMslOwner = 0x74, kMslWeapons = 0x80, kMslSide = 0x70, kMslKind = 0xA4,     // (as launch sets the next missile's)
-    kHpWeapons = 0x24, kObjSide = 0x70,
-    kObjMethods = 0x1C,         // a world object's method table: +4 its destructor(object, 2: freed)
+    t.kFnMissileUpdate = 0x409DC; t.kFnMissileHits = 0x40754; t.kFnMissileDtor = 0x413B4;
+    t.kMslLife = 0x7C;
+    t.kHpKind = 0x09;             // a hardpoint's missiles' kind (a byte: the missile's +0xA4; 0x12 the mines' and dumb-fire's)
+    t.kMslOwner = 0x74; t.kMslWeapons = 0x80; t.kMslSide = 0x70; t.kMslKind = 0xA4;     // (as launch sets the next missile's)
+    t.kHpWeapons = 0x24; t.kObjSide = 0x70;
+    t.kObjMethods = 0x1C;         // a world object's method table: +4 its destructor(object, 2: freed)
     // the joystick: read() times the game port (the PIT's channel 0 around each axis's bit: readings that grow with
     // the emulator's speed) into x, y, throttle, rudder (dwords) and the buttons (pressed bits) and keeps which axes
     // answered; the calibration (C:\WC3\JOY0.DAT, 16 dwords at 0x124BF8) makes steps of the readings
-    kFnJoyRead = 0xBCA90,
-    kJoyX = 0xF9A9C, kJoyY = 0xF9AA0, kJoyButtons = 0xF9AAC, kJoyAxes = 0xF9AAD,
-    kJoyCalibration = 0x124BF8,
-    kPlayerTarget = 0xE4FA4,    // our ship's target (T, L): a ship's record, 0 none
-    kFnShipDtor = 0x347BC,      // a ship's destructor (taken out of the world: after its death's countdown, or at once)
-    kGunShip = 0x24, kGunWeapons = 0x3C, kGunAt = 0x0C,     // a gun: its name at +0 (8), its ship, its weapons, hardpoint
-    kObjPos = 0x28, kObjMat = 0x34, kObjSpeed = 0x5C,
-    kObjDeath = 0x90, kObjDying = 0x7D,     // a ship blown up: +0x90 0x300 (its death's countdown), +0x7D 1
-    kFnCollide = 0x31EF0,       // collide(?, ship, other): what hits a ship (a bolt, a ship), its damage and death
-    kFnAutopilot = 0x25458,     // autopilot(?, 0): the player's autopilot to the next nav point (its scene, the jump)
-    kFlightStatus = 0xE4638,    // the flight's status: 1 flying, 2 landed (the landing's scene sets it), others ended
-    kPlayerDead = 0xE5274,      // the player's ship blown up
-    kFnSave = 0x88224,          // save(slot 0..100, description): C:\000000NN.WSG and the index C:\WSG_NDX.WSG
-    kFnLoad = 0x88AE0,          // load(slot): the gameflow starts again where the save was made
-    kCampaignSlot = 99,
-    kGfRoomHead = 0xFACE0032,   // a room's code begins: 0xFACE0032, its id (the hangar 7, Flight Control 16, ...)
+    t.kFnJoyRead = 0xBCA90;
+    t.kJoyX = 0xF9A9C; t.kJoyY = 0xF9AA0; t.kJoyButtons = 0xF9AAC; t.kJoyAxes = 0xF9AAD;
+    t.kJoyCalibration = 0x124BF8;
+    t.kGunShip = 0x24; t.kGunWeapons = 0x3C; t.kGunAt = 0x0C;     // a gun: its name at +0 (8), its ship, its weapons, hardpoint
+    t.kObjPos = 0x28; t.kObjMat = 0x34; t.kObjSpeed = 0x5C;
+    t.kObjDeath = 0x90; t.kObjDying = 0x7D;     // a ship blown up: +0x90 0x300 (its death's countdown), +0x7D 1
+    t.kFnCollide = 0x31EF0;       // collide(?, ship, other): what hits a ship (a bolt, a ship), its damage and death
+    t.kFnAutopilot = 0x25458;     // autopilot(?, 0): the player's autopilot to the next nav point (its scene, the jump)
+    t.kFlightStatus = 0xE4638;    // the flight's status: 1 flying, 2 landed (the landing's scene sets it), others ended
+    t.kPlayerDead = 0xE5274;      // the player's ship blown up
+    t.kFnSave = 0x88224;          // save(slot 0..100, description): C:\000000NN.WSG and the index C:\WSG_NDX.WSG
+    t.kFnLoad = 0x88AE0;          // load(slot): the gameflow starts again where the save was made
+    t.kCampaignSlot = 99;
+    t.kGfRoomHead = 0xFACE0032;   // a room's code begins: 0xFACE0032, its id (the hangar 7, Flight Control 16, ...)
+    t.kPlayerTarget = 0xE4FA4;    // our ship's target (T, L): a ship's record, 0 none
+    t.kFnShipDtor = 0x347BC;      // a ship's destructor (taken out of the world: after its death's countdown, or at once)
+    t.kDeathReplays = 1;          // (a death: the player's flag set, then the game's REPLAY / CONTINUE box: R replays)
+    return t;
+}
+
+// Wing Commander IV (GOG's 3.0.1: the 1997 DVD edition for Windows 95): wc4dvd.exe, MSVC, run by the emulator's
+// Win32 layer (src/w32) in flat memory at its own base (0x400000).  Its CRT's first bytes (the entry, 0x4A2E00) and the
+// game's source path (0x4B6E90).  docs/wc4.md.
+const Bit8u kWc4Head[] = { 0x55, 0x8B, 0xEC, 0x6A, 0xFF, 0x68, 0xE0, 0xFD, 0x4A, 0x00, 0x68, 0x48, 0x80, 0x4A, 0x00 };
+// The wingmen (the objects' names carry their flight's: "a1maniac").
+const char *const kWc4Wingmen[] = { "maniac", "catscratch", "catscr", "hawk", "panther", "vaquero", "dekker", "seether",
+                                     "paladin", "troy", "scratch" };
+const Bit32u kWc4ClickReturns[] = { 0x429B20 };
+const FnConv kWc4Convs[] = {
+    { 0x467120, kConvThis, 1 },     // a ship's update: its class's method 2 (the ship in ECX)
+    { 0x42D250, kConvThis, 1 },     // fire(gun): a gun's method (the gun in ECX)
+    { 0x438880, kConvThis, 1 },     // launch(hardpoint): a hardpoint's method
+    { 0x439C50, kConvThis, 1 },     // a missile's update (its class's method 2)
+    { 0x439840, kConvThis, 2 },     // a missile's destructor (method 0: (this, 1 freed))
+    { 0x4398D0, kConvThis, 4 },     // hits?(missile, other, ?): the missile type's method 4
+    { 0x482050, kConvThis, 2 },     // set(&reference, object): the reference's method
+    { 0x412090, kConvThis, 3 },     // contact(a, b): the frame's contacts' method (a ship hit: collide's place)
+    { 0x404FA0, kConvStd, 1 },      // autopilot(0): the A key's (stdcall)
+    { 0x43FF30, kConvThis, 6 },     // spawn(type, name, &position, &orientation, speed): a mission's ship made (thiscall)
 };
 
-// The returns of the gump classes' click handlers' calls of execute (call + 5): a hotspot clicked.
-const Bit32u kClickReturns[] = { 0x75833, 0x76C7E, 0x796DA, 0x7982E, 0x79BBE, 0x79FB6, 0x7A8A3, 0x7AA3F, 0x7C5B8, 0x7D132 };
+GameTable wc4_table() {
+    GameTable t;
+    memset(&t, 0, sizeof(t));
+    t.title = "Wing Commander IV"; t.tag = "wc4";
+    t.head = kWc4Head; t.headLen = sizeof(kWc4Head); t.headAt = 0x4A2E00;
+    t.name = "D:\\wc4dvd\\src\\Game\\Wc4.cpp"; t.nameAt = 0x4B6E90;
+    t.wingmen = kWc4Wingmen; t.wingmenLen = sizeof(kWc4Wingmen) / sizeof(kWc4Wingmen[0]);
+    t.wingmanAnywhere = true;
+    t.convs = kWc4Convs; t.convsLen = sizeof(kWc4Convs) / sizeof(kWc4Convs[0]);
+    t.kObjName = 4; t.kObjSpeedVia = 0xD4; t.kObjSpeed = 0x3C;
+    // the rooms: a room's code (a CODE chunk loaded at index 0, FACE0032 <room id>: the hangar -12) run from 0x454BF3;
+    // a hotspot clicked (0x429AA0, the gump class's method: its id to register 6, execute(its code, -1)) runs it from
+    // 0x429B20; the room's event loop 0x49D930 asks 0x49D2B0 for each event (thiscall): our calls are made there.  A
+    // scene (statement 0x2D n, or 0x13 n then 0x18) is played by 0x42B5F0 on 0x4C23D0, its choice back in EAX at
+    // 0x4198FD (put in register 0 for the 0x16 ... 0x17 blocks)
+    t.kAtGfRoomCode = 0x454BF3; t.kFnGfFrame = 0x49D2B0;
+    t.clickReturns = kWc4ClickReturns; t.clickReturnsLen = sizeof(kWc4ClickReturns) / sizeof(kWc4ClickReturns[0]);
+    t.followAll = true; t.kAtChoiceReturn = 0x4198FD;
+    // the campaign: save(slot 0..104, description) 0x4515C0 and load(slot) 0x451D60 (cdecl), C:\000000NN.WSG and the
+    // index C:\WSG_NDX.WSG beside the program (the game's own autosave: slot 102)
+    t.kFnSave = 0x4515C0; t.kFnLoad = 0x451D60; t.driveFile = "WC4DVD.EXE";
+    // more pilots: a ship made for each past Maniac's, as the mission makes its own (0x43FF30: made by its type's name
+    // with 0x42F850, its name (8 bytes) to +4, position and orientation, a speed if not 0, its brain registered, put
+    // in the world; thiscall, the object unused: the world's list given); a ship's type at +0x24, the type's name at
+    // its +0x3C (HELLCAT, RAZOR)
+    t.kFnMakeShip = 0x43FF30; t.kWorld = 0x4CCBF0; t.kObjType = 0x24; t.kTypeName = 0x3C;
+    t.kObjPos = 0x28; t.kObjMat = 0x34;
+    t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
+    t.kMissileHitsMslArg = 1; t.kMissileHitsOtherArg = 2;
+    t.kBrainSkipEax = 1;
+    t.kDtorConv = kConvThis; t.kDtorSlot = 0; t.kDtorArg = 1; t.kTypeHpCount = 0x0C;
+    // the gameflow: WC3's bytecode machine (execute(index, count), cdecl)
+    t.kGfCode = 0x4BD878; t.kGfFlags = 0x4BD478; t.kGfRegs = 0x4C2418;
+    t.kFnGfExecute = 0x419490;
+    t.kGfRoomHead = 0xFACE0032;
+    // flight: the player's ship; a ship's update (thiscall), its brain's think (+0xD0, called at 0x467786), its flight
+    // model (+0xD4, called at 0x4678D8: back at 0x4678DB the ship has moved); ESI the ship inside
+    t.kPlayerShip = 0x4BD1AC;
+    t.kFnObjectUpdate = 0x467120;
+    t.kAtBrainCall = 0x46777E; t.kAtBrainReturn = 0x467788;
+    t.kAtAfterMove = 0x4678DB;
+    // guns: WC3's records (the weapon's name at +0, its kind +9, the hardpoint +0x0C, the bolt's maker +0x1C, the ship
+    // +0x24, the weapons system +0x3C), the weapons system the ship's +0xD8; fire(gun) makes the bolt (0x4062E0 through
+    // the maker) and puts it in the world
+    t.kObjWeapons = 0xD8; t.kGunShip = 0x24; t.kGunWeapons = 0x3C; t.kGunAt = 0x0C;
+    t.kFnGunFire = 0x42D250;
+    // the flight's exit flag (WC3's status: 1 flying, 2 landed, 4 the player's ship blown up, 3 ejected; 8 PLAY_MOVIE
+    // and others WC4's own); the player's death [0x4BD1F0] (set by the ship's update at the end of its dying: the flight
+    // then ends as 4.  Before it the ship spins out of control for seconds, +0xC0 nonzero: its brain no longer called,
+    // the turn rates +0x64/+0x68 set, +0x2C drifting; the copies follow that in the pilot's reports)
+    t.kFlightStatus = 0x4B39C4; t.kPlayerDead = 0x4BD1F0;
+    // missiles: WC3's hardpoints (0x38 apart, from the weapons system's +0x1C, as many as its type's +0xC: the missiles'
+    // name +0, kind +9, count +0x10, weapons +0x24, ship +0x28, the missile waiting +0x2C); launch(hardpoint) puts the
+    // waiting one in the world (0x481930 on 0x4CCBF0) at the hardpoint, tells its target (0x407BD0) and makes the next
+    // by name (0x42F850(hardpoint), cdecl: WC3's make); the missile (class 0x4AE130): side +0x70, owner +0x74 and target
+    // +0x94 (references, set with 0x482050), life +0x80 (counted down by the frame's time [0x4C51CC]; at 0 its type's
+    // +0xC blows it up), weapons +0x84, kind +0xB8; its type's (+0x24) method 4 is hits?(missile, other)
+    t.kFnMissileLaunch = 0x438880; t.kFnMissileUpdate = 0x439C50; t.kFnMissileDtor = 0x439840; t.kFnMissileHits = 0x4398D0;
+    t.kFnRefSet = 0x482050; t.kFnMakeObject = 0x42F850;
+    t.kWpType = 0x08; t.kWpHardpoints = 0x1C;
+    t.kHpSize = 0x38; t.kHpCount = 0x10; t.kHpShip = 0x28; t.kHpMissile = 0x2C; t.kHpKind = 0x09; t.kHpWeapons = 0x24;
+    t.kMslTarget = 0x94; t.kMslLife = 0x80; t.kMslOwner = 0x74; t.kMslWeapons = 0x84; t.kMslSide = 0x70; t.kMslKind = 0xB8;
+    t.kObjSide = 0x70; t.kObjMethods = 0;
+    // a ship's death: WC3's at other offsets (+0x84 set: dead, its update spawns the explosion and counts +0xCC, 0x300
+    // until then, down by the frame's time to its removal)
+    t.kObjDying = 0x84; t.kObjDeath = 0xCC;
+    // what hits what: the frame's contacts (0x412090(a, b), thiscall on the list at [0x4C5238]: two objects whose
+    // shapes meet, either order; resolved later: damage, a missile's hits?); one not recorded never hits (WC3's
+    // collide skipped)
+    t.kFnCollide = 0x412090; t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
+    // the autopilot: the A key's command (0x404FA0(0), stdcall): its scene (the camera AUTOPILT) to the next nav point,
+    // or at the last with the mission done (the nav map's state 0xFEED00A2) the flight's end ([0x4B39C4] = 2)
+    t.kFnAutopilot = 0x404FA0;
+    t.kCampaignSlot = 99;
+    return t;
+}
 
-// The wingmen's objects' names (the gameflow's choices: COBRA, VAGABOND, FLASH, HOBBES, VAQUERO, MANIAC, FLINT): the one
-// in our flight is the other pilot's ship.
-const char *const kWingmen[] = { "HOBBES", "FLINT", "VAGAB", "COBRA", "MANIAC", "VAQUERO", "FLASH" };
+const GameTable kGames[2] = { wc3_table(), wc4_table() };
+const GameTable *g_t = &kGames[0];     // (the game found)
+
+// The table's fields by the names the logic has always used.
+#define kGfAct (g_t->kGfAct)
+#define kGfScene (g_t->kGfScene)
+#define kGfMission (g_t->kGfMission)
+#define kGfSuspended (g_t->kGfSuspended)
+#define kGfHalt (g_t->kGfHalt)
+#define kGfIp (g_t->kGfIp)
+#define kGfCode (g_t->kGfCode)
+#define kGfFlags (g_t->kGfFlags)
+#define kGfRegs (g_t->kGfRegs)
+#define kPlayerShip (g_t->kPlayerShip)
+#define kAtGfStatement (g_t->kAtGfStatement)
+#define kFnGfExecute (g_t->kFnGfExecute)
+#define kAtGfRoomCode (g_t->kAtGfRoomCode)
+#define kFnGfFrame (g_t->kFnGfFrame)
+#define kFnObjectUpdate (g_t->kFnObjectUpdate)
+#define kAtBrainCall (g_t->kAtBrainCall)
+#define kAtBrainReturn (g_t->kAtBrainReturn)
+#define kAtAfterMove (g_t->kAtAfterMove)
+#define kFnGunFire (g_t->kFnGunFire)
+#define kObjWeapons (g_t->kObjWeapons)
+#define kFnMissileLaunch (g_t->kFnMissileLaunch)
+#define kWpType (g_t->kWpType)
+#define kWpHardpoints (g_t->kWpHardpoints)
+#define kHpSize (g_t->kHpSize)
+#define kHpCount (g_t->kHpCount)
+#define kHpShip (g_t->kHpShip)
+#define kHpMissile (g_t->kHpMissile)
+#define kMslTarget (g_t->kMslTarget)
+#define kFnRefSet (g_t->kFnRefSet)
+#define kFnMakeShip (g_t->kFnMakeShip)
+#define kWorld (g_t->kWorld)
+#define kAtProfilePath (g_t->kAtProfilePath)
+#define kFnMakeObject (g_t->kFnMakeObject)
+#define kFnMissileUpdate (g_t->kFnMissileUpdate)
+#define kFnMissileHits (g_t->kFnMissileHits)
+#define kFnMissileDtor (g_t->kFnMissileDtor)
+#define kMslLife (g_t->kMslLife)
+#define kHpKind (g_t->kHpKind)
+#define kMslOwner (g_t->kMslOwner)
+#define kMslWeapons (g_t->kMslWeapons)
+#define kMslSide (g_t->kMslSide)
+#define kMslKind (g_t->kMslKind)
+#define kHpWeapons (g_t->kHpWeapons)
+#define kObjSide (g_t->kObjSide)
+#define kObjMethods (g_t->kObjMethods)
+#define kFnJoyRead (g_t->kFnJoyRead)
+#define kJoyX (g_t->kJoyX)
+#define kJoyY (g_t->kJoyY)
+#define kJoyButtons (g_t->kJoyButtons)
+#define kJoyAxes (g_t->kJoyAxes)
+#define kJoyCalibration (g_t->kJoyCalibration)
+#define kGunShip (g_t->kGunShip)
+#define kGunWeapons (g_t->kGunWeapons)
+#define kGunAt (g_t->kGunAt)
+#define kObjPos (g_t->kObjPos)
+#define kObjMat (g_t->kObjMat)
+#define kObjSpeed (g_t->kObjSpeed)
+#define kObjDeath (g_t->kObjDeath)
+#define kObjDying (g_t->kObjDying)
+#define kFnCollide (g_t->kFnCollide)
+#define kAtChoiceReturn (g_t->kAtChoiceReturn)
+#define kFnAutopilot (g_t->kFnAutopilot)
+#define kFlightStatus (g_t->kFlightStatus)
+#define kPlayerDead (g_t->kPlayerDead)
+#define kFnSave (g_t->kFnSave)
+#define kFnLoad (g_t->kFnLoad)
+#define kCampaignSlot (g_t->kCampaignSlot)
+#define kGfRoomHead (g_t->kGfRoomHead)
+#define kObjName (g_t->kObjName)
+#define kObjSpeedVia (g_t->kObjSpeedVia)
+#define kObjType (g_t->kObjType)
+#define kTypeName (g_t->kTypeName)
+#define kGunName (g_t->kGunName)
+#define kHpName (g_t->kHpName)
+#define kCollideFirstArg (g_t->kCollideFirstArg)
+#define kCollideShipArg (g_t->kCollideShipArg)
+#define kCollideOtherArg (g_t->kCollideOtherArg)
+#define kMissileHitsMslArg (g_t->kMissileHitsMslArg)
+#define kMissileHitsOtherArg (g_t->kMissileHitsOtherArg)
+#define kBrainSkipEax (g_t->kBrainSkipEax)
+#define kDtorConv (g_t->kDtorConv)
+#define kDtorSlot (g_t->kDtorSlot)
+#define kDtorArg (g_t->kDtorArg)
+#define kTypeHpCount (g_t->kTypeHpCount)
+#define kPlayerTarget (g_t->kPlayerTarget)
+#define kFnShipDtor (g_t->kFnShipDtor)
+#define kDeathReplays (g_t->kDeathReplays)
+
 
 bool g_found = false;
-int g_room = -1;
+const int kNoRoom = -0x7FFFFFFF;    // (WC4's rooms' ids are negative)
+int g_room = kNoRoom;
 // flight
 struct SpaceObj { std::string name; int ordinal; double seen; bool dying; };
 std::map<Bit32u, SpaceObj> g_objects;   // (live objects by their name record, pruned when not seen for 2 s; at most 512)
@@ -164,16 +497,32 @@ double g_nextLook = 0;
 
 bool lin_r8(Bit32u lin, Bit8u *v) { return !mem_readb_checked(lin, v); }
 
-bool signature_at(Bit32u base) {
-    for (size_t i = 0; i < sizeof(kHead); i++) {
+bool signature_at(Bit32u base, const GameTable *t) {
+    for (size_t i = 0; i < t->headLen; i++) {
         Bit8u b;
-        if (!lin_r8(base + kHeadAt + (Bit32u)i, &b) || b != kHead[i]) return false;
+        if (!lin_r8(base + t->headAt + (Bit32u)i, &b) || b != t->head[i]) return false;
     }
-    for (size_t i = 0; i + 1 < sizeof(kName); i++) {
+    for (size_t i = 0; t->name[i]; i++) {
         Bit8u b;
-        if (!lin_r8(base + kNameAt + (Bit32u)i, &b) || b != (Bit8u)kName[i]) return false;
+        if (!lin_r8(base + t->nameAt + (Bit32u)i, &b) || b != (Bit8u)t->name[i]) return false;
     }
     return true;
+}
+bool signature_at(Bit32u base) { return signature_at(base, g_t); }
+
+// A place of the table's watched (the hooks' dispatcher), unless it is not known in this game.
+void watch_place(Bit32u at) { if (at) wc_net_watch32[at & 0xFFFF] = true; }
+
+// A function's convention (the table's list; else the stack's).
+const FnConv *conv_of(Bit32u fn) {
+    for (size_t i = 0; i < g_t->convsLen; i++) if (g_t->convs[i].fn == fn) return &g_t->convs[i];
+    return NULL;
+}
+// At a function's entry (the return address on top): its argument i.
+Bit32u entry_arg(Bit32u fn, int i) {
+    const FnConv *c = conv_of(fn);
+    if (c && c->conv == kConvThis) return i == 0 ? reg_ecx : wc3_r32(reg_esp + 4 * (Bit32u)i);
+    return wc3_r32(reg_esp + 4 + 4 * (Bit32u)i);
 }
 
 // --- research: the write watch and the EIP profile ------------------------------------------------------------------
@@ -222,6 +571,7 @@ struct Call {
     std::string str;                // (a string put on the stack above the arguments; its address the argument strArg)
     int strArg;
     std::vector<std::pair<int, int> > blobRefs;     // (more arguments pointing into str: argument, offset)
+    Conv conv;                      // (thiscall: the first argument in ECX; thiscall and stdcall: the callee pops)
     bool (*before)(int tag);        // (may decline: the call not made)
     void (*done)(int tag, Bit32u eax);
     int tag;
@@ -282,7 +632,10 @@ bool run_calls(Bit32u eip) {
                 if (c.blobRefs[i].first >= 0 && c.blobRefs[i].first < c.nargs) c.args[c.blobRefs[i].first] = reg_esp + (Bit32u)c.blobRefs[i].second;
             }
         }
-        for (int i = c.nargs - 1; i >= 0; i--) CPU_Push32(c.args[i]);
+        int firstPushed = 0;
+        if (c.conv == kConvThis && c.nargs > 0) { reg_ecx = c.args[0]; firstPushed = 1; }
+        for (int i = c.nargs - 1; i >= firstPushed; i--) CPU_Push32(c.args[i]);
+        g_saved.nargs = c.conv == kConvStack ? c.nargs : 0;     // (the arguments still on the stack when it returns)
         CPU_Push32(eip);
         reg_eip = c.fn;
         wclog(2, "wc3: call %06x from %06x (%d arguments)", (unsigned)c.fn, (unsigned)eip, c.nargs);
@@ -317,32 +670,42 @@ void gameflow_watch() {
 }
 
 bool wingman_name(const std::string &n) {
-    for (size_t i = 0; i < sizeof(kWingmen) / sizeof(kWingmen[0]); i++) {
-        if (n.compare(0, strlen(kWingmen[i]), kWingmen[i]) == 0) return true;
+    std::string low = n;
+    for (size_t i = 0; i < low.size(); i++) low[i] = (char)tolower((unsigned char)low[i]);
+    for (size_t i = 0; i < g_t->wingmenLen; i++) {
+        if (g_t->wingmanAnywhere ? low.find(g_t->wingmen[i]) != std::string::npos
+                                 : n.compare(0, strlen(g_t->wingmen[i]), g_t->wingmen[i]) == 0) return true;
     }
     return false;
 }
 
-std::string object_name(Bit32u rec) {
+// A name of 8 bytes at that address (a gun's, a hardpoint's missiles', a type's).
+std::string name_at(Bit32u at) {
     std::string n;
     for (int i = 0; i < 8; i++) {
-        const Bit8u c = wc3_r8(rec + (Bit32u)i);
+        const Bit8u c = wc3_r8(at + (Bit32u)i);
         if (!c) break;
         n += (char)c;
     }
     return n;
 }
+// A world object's name (a ship's, a missile's).
+std::string object_name(Bit32u rec) { return name_at(rec + kObjName); }
+
+// A ship's speed (24.8 kps) and where it is kept.
+Bit32u speed_at(Bit32u rec) { return (kObjSpeedVia ? wc3_r32(rec + kObjSpeedVia) : rec) + kObjSpeed; }
 
 void read_ship(Bit32u rec, Wc3Ship *out) {
     for (int i = 0; i < 3; i++) out->pos[i] = (Bit32s)wc3_r32(rec + kObjPos + 4 * (Bit32u)i);
     for (int i = 0; i < 9; i++) out->mat[i] = (Bit32s)wc3_r32(rec + kObjMat + 4 * (Bit32u)i);
-    out->speed = (Bit32s)wc3_r32(rec + kObjSpeed);
+    out->speed = (Bit32s)wc3_r32(speed_at(rec));
 }
 
 void write_ship(Bit32u rec, const Wc3Ship &in) {
     for (int i = 0; i < 3; i++) wc3_w32(rec + kObjPos + 4 * (Bit32u)i, (Bit32u)in.pos[i]);
     for (int i = 0; i < 9; i++) wc3_w32(rec + kObjMat + 4 * (Bit32u)i, (Bit32u)in.mat[i]);
-    wc3_w32(rec + kObjSpeed, (Bit32u)in.speed);
+    const Bit32u sp = speed_at(rec);
+    if (sp != kObjSpeed) wc3_w32(sp, (Bit32u)in.speed);   // (not when the speed's object is not there)
 }
 
 std::string id_of(const SpaceObj &o) {
@@ -461,8 +824,12 @@ bool ai_ship(Bit32u rec) {
     return true;
 }
 
+// A ship dying (blown up, its death under way); false where the game's mark is not known yet.
+bool ship_dying(Bit32u rec) { return kObjDying && wc3_r8(rec + kObjDying) != 0; }
+
 // A ship blown up as the game does it (collide's way for a ship not the player's: its death's countdown, its flag).
 void kill_ship(Bit32u rec) {
+    if (!kObjDying || !kObjDeath) return;      // (a game whose death is not known yet)
     wc3_w32(rec + kObjDeath, 0x300);
     wc3_w8(rec + kObjDying, 1);
 }
@@ -620,7 +987,7 @@ void object_update(Bit32u rec) {
     // deaths: our own ships' told (those we own), those their owners told made here
     if (!ai_ship(rec) || !wc3_session_active()) return;
     SpaceObj &o = it->second;
-    const bool dying = wc3_r8(rec + kObjDying) != 0;
+    const bool dying = ship_dying(rec);
     if (owner_of_id(id_of(o)) == self_seat()) {
         if (dying && !o.dying) {
             o.dying = true;
@@ -664,7 +1031,7 @@ void make_remote_shots(Bit32u ship, const std::string &shooter) {
         double bestD = 1e30;
         for (int pass = 0; pass < 2 && !best; pass++) {
             for (int i = 0; i < n; i++) {
-                if (pass == 0 && object_name(guns[i]) != s.gun) continue;
+                if (pass == 0 && name_at(guns[i] + kGunName) != s.gun) continue;
                 double d = 0;
                 for (int k = 0; k < 3; k++) { const double e = (double)(Bit32s)wc3_r32(guns[i] + kGunAt + 4 * (Bit32u)k) - s.at[k]; d += e * e; }
                 if (d < bestD) { bestD = d; best = guns[i]; }
@@ -687,7 +1054,7 @@ int ship_hardpoints(Bit32u ship, Bit32u *out, int cap) {
     if (!weapons) return 0;
     const Bit32u type = wc3_r32(weapons + kWpType), first = wc3_r32(weapons + kWpHardpoints);
     if (!type || !first) return 0;
-    const int n = std::min((int)std::min<Bit32u>(wc3_r32(type + 8), 64), cap);
+    const int n = std::min((int)std::min<Bit32u>(wc3_r32(type + kTypeHpCount), 64), cap);
     int got = 0;
     for (int i = 0; i < n; i++) {
         const Bit32u hp = first + kHpSize * (Bit32u)i;
@@ -722,7 +1089,7 @@ std::string target_name(Bit32u obj) {
 }
 Bit32u target_object(const std::string &name) {
     if (name.empty()) return 0;
-    if (name == "@t") return wc3_r32(kPlayerTarget);     // (the aids': our own target)
+    if (name == "@t") return kPlayerTarget ? wc3_r32(kPlayerTarget) : 0;     // (the aids': our own target)
     const int seat = seat_of_name(name);
     if (seat >= 0) return seat == wc3_session_self() ? wc3_r32(kPlayerShip) : g_pilots[seat].rec;
     for (std::map<Bit32u, SpaceObj>::const_iterator it = g_objects.begin(); it != g_objects.end(); ++it) {
@@ -801,8 +1168,8 @@ void make_remote_missiles(Bit32u ship, const std::string &shooter) {
         for (int pass = 0; pass < 3 && !hp; pass++) {
             for (int i = 0; i < n && !hp; i++) {
                 if (!wc3_r32(hps[i] + kHpMissile)) continue;
-                if (pass == 0 && (i != m.hardpoint || object_name(hps[i]) != m.type)) continue;
-                if (pass == 1 && object_name(hps[i]) != m.type) continue;
+                if (pass == 0 && (i != m.hardpoint || name_at(hps[i] + kHpName) != m.type)) continue;
+                if (pass == 1 && name_at(hps[i] + kHpName) != m.type) continue;
                 hp = hps[i];
             }
         }
@@ -814,7 +1181,7 @@ void make_remote_missiles(Bit32u ship, const std::string &shooter) {
         if (m.pose) write_ship(ship, m.s);
         const Bit32u target = target_object(m.target);
         const Bit32u waiting = wc3_r32(hp + kHpMissile);
-        if (object_name(hp) != m.type && missile_name(m.type) && m.kind >= 0 && m.kind < 64) {
+        if (name_at(hp + kHpName) != m.type && missile_name(m.type) && m.kind >= 0 && m.kind < 64) {
             // (the sender's missiles made on this hardpoint first: the waiting one displaced, destroyed after)
             const int tag = g_swapNext;
             g_swapNext = (g_swapNext + 1) % 8;
@@ -823,17 +1190,18 @@ void make_remote_missiles(Bit32u ship, const std::string &shooter) {
             w.seat = m.seat; w.serial = m.serial; w.authority = m.authority;
             memset(w.name, 0, sizeof(w.name));
             memcpy(w.name, m.type.data(), m.type.size());
-            wclog(1, "wc3: hardpoint %d here given %s missiles (it had %s)", m.hardpoint, m.type.c_str(), object_name(hp).c_str());
+            wclog(1, "wc3: hardpoint %d here given %s missiles (it had %s)", m.hardpoint, m.type.c_str(), name_at(hp + kHpName).c_str());
             const Bit32u make[1] = { hp }, none[2] = { 0, 0 };
             wc3_queue_call_at(kAtAfterMove, kFnMakeObject, 1, make, swap_begin, swap_made, tag);
             wc3_queue_call_at(kAtAfterMove, kFnRefSet, 2, none, swap_owner, NULL, tag);
             wc3_queue_call_at(kAtAfterMove, kFnRefSet, 2, none, swap_target, NULL, tag);
             const Bit32u args[1] = { hp };
             wc3_queue_call_at(kAtAfterMove, kFnMissileLaunch, 1, args, NULL, NULL, 0);
-            const Bit32u dtor = waiting ? wc3_r32(wc3_r32(waiting + kObjMethods) + 4) : 0;
+            const Bit32u dtor = waiting ? wc3_r32(wc3_r32(waiting + kObjMethods) + kDtorSlot) : 0;
             if (dtor) {
-                const Bit32u kill[2] = { waiting, 2 };
+                const Bit32u kill[2] = { waiting, kDtorArg };
                 wc3_queue_call_at(kAtAfterMove, dtor, 2, kill, swap_dispose, NULL, tag);
+                if (!g_calls.empty() && g_calls.back().fn == dtor) g_calls.back().conv = (Conv)kDtorConv;
             }
         } else {
             if (target) {
@@ -862,12 +1230,12 @@ bool apply_copy(Bit32u rec, const SpaceObj &o) {
 void owners_think() {
     if (!wc3_session_active() || !wc3_session_host()) return;
     const double now = PIC_FullIndex();
-    const std::string ours = id_of_rec(wc3_r32(kPlayerTarget));
+    const std::string ours = kPlayerTarget ? id_of_rec(wc3_r32(kPlayerTarget)) : std::string();
     for (int seat = 1; seat < kWc3Seats; seat++) {
         const Claim &c = g_claims[seat];
         if (c.id.empty() || now - c.at > 1500 || !wc3_session_has_seat(seat) || c.id == ours) continue;
         const Bit32u rec = rec_of_id(c.id);
-        if (!rec || !ai_ship(rec) || wc3_r8(rec + kObjDying)) continue;
+        if (!rec || !ai_ship(rec) || ship_dying(rec)) continue;
         const int cur = owner_of_id(c.id);
         if (cur == seat) { g_wantedAt[c.id] = now; continue; }
         if (cur != 0 && now - g_wantedAt[c.id] < 2000) continue;     // (another guest's, still wanted)
@@ -886,9 +1254,13 @@ void owners_think() {
     }
 }
 
-// Back to the place's caller as if the function had run and done nothing (at its entry: the return address on top).
-void skip_function(Bit32u eax) {
+// Back to the place's caller as if the function `fn` had run and done nothing (at its entry: the return address on
+// top; a convention whose callee pops its arguments has them taken off too).
+void skip_function(Bit32u fn, Bit32u eax) {
     reg_eip = CPU_Pop32();
+    const FnConv *c = conv_of(fn);
+    if (c && c->conv == kConvThis && c->nargs > 1) reg_esp += 4 * (Bit32u)(c->nargs - 1);
+    else if (c && c->conv == kConvStd) reg_esp += 4 * (Bit32u)c->nargs;
     reg_eax = eax;
 }
 
@@ -928,10 +1300,10 @@ bool missile_launching(Bit32u hp) {
             read_ship(ship, &pose);
             const Bit32u serial = ++g_mslSerial;
             msl_register(missile, self, serial, owner);
-            wc3_session_missile("", 0, object_name(hp), wc3_r8(hp + kHpKind), index, target, &pose, serial, owner);
+            wc3_session_missile("", 0, name_at(hp + kHpName), wc3_r8(hp + kHpKind), index, target, &pose, serial, owner);
             trace_missile(missile);
             g_missilesSent++;
-            wclog(1, "wc3: our %s missile at %s: told", object_name(hp).c_str(), target.empty() ? "nothing" : target.c_str());
+            wclog(1, "wc3: our %s missile at %s: told", name_at(hp + kHpName).c_str(), target.empty() ? "nothing" : target.c_str());
         } else if (pilot_of(ship) >= 0) {
             if (pilot_fresh(pilot_of(ship)) || g_pilots[pilot_of(ship)].made) return false;
         } else if (ai_ship(ship)) {
@@ -939,10 +1311,10 @@ bool missile_launching(Bit32u hp) {
                 const SpaceObj &o = g_objects[ship];
                 const Bit32u serial = ++g_mslSerial;
                 msl_register(missile, self, serial, owner);
-                wc3_session_missile(o.name, o.ordinal, object_name(hp), wc3_r8(hp + kHpKind), index, target, NULL, serial, owner);
+                wc3_session_missile(o.name, o.ordinal, name_at(hp + kHpName), wc3_r8(hp + kHpKind), index, target, NULL, serial, owner);
                 trace_missile(missile);
                 g_missilesSent++;
-                wclog(1, "wc3: %s's %s missile at %s: told", id_of(o).c_str(), object_name(hp).c_str(), target.empty() ? "nothing" : target.c_str());
+                wclog(1, "wc3: %s's %s missile at %s: told", id_of(o).c_str(), name_at(hp + kHpName).c_str(), target.empty() ? "nothing" : target.c_str());
             } else {
                 return false;
             }
@@ -985,7 +1357,7 @@ void made_pilot(int seat, Bit32u eax) {
     const Bit32u player = wc3_r32(kPlayerShip);
     if (player) wc3_w32(eax + kObjSide, wc3_r32(player + kObjSide));     // (our side)
     write_ship(eax, p.s);
-    wclog(1, "wc3: pilot %d's ship made here (%s, %06x)", seat + 1, object_name(wc3_r32(eax + 0x24) + 0x29).c_str(), (unsigned)eax);
+    wclog(1, "wc3: pilot %d's ship made here (%s, %06x)", seat + 1, (kObjType ? name_at(wc3_r32(eax + kObjType) + kTypeName) : std::string("?")).c_str(), (unsigned)eax);
 }
 void made_pilot_0(int, Bit32u eax) { made_pilot(0, eax); }
 void made_pilot_1(int, Bit32u eax) { made_pilot(1, eax); }
@@ -1039,7 +1411,7 @@ void assign_pilots() {
         Pilot &p = g_pilots[i];
         if (i == self || p.rec || !wc3_session_has_seat(i) || !pilot_fresh(i) || !p.s.launched || p.type.empty()) continue;
         if (i == first && (g_wingman || g_flightFrames < 24)) continue;     // (the wingman's, or not known yet)
-        if (p.makeTries >= 2 || now < p.makeAt || g_saved.active) continue;
+        if (p.makeTries >= 2 || now < p.makeAt || g_saved.active || !kFnMakeShip) continue;
         make_pilot(i);
     }
 }
@@ -1074,10 +1446,9 @@ void check_hooks_inner(Bit32u eip) {
             g_room = room;
         }
         bool click = false;
-        for (size_t i = 0; i < sizeof(kClickReturns) / sizeof(kClickReturns[0]); i++) click = click || ret == kClickReturns[i];
+        for (size_t i = 0; i < g_t->clickReturnsLen; i++) click = click || ret == g_t->clickReturns[i];
         if (click && wc3_session_gump(g_room, (int)wc3_r32(kGfRegs + 4 * 6), ip)) {
-            reg_eip = CPU_Pop32();      // (swallowed: back to the handler as if the code had run and done nothing)
-            reg_eax = 0;
+            skip_function(kFnGfExecute, 0);     // (swallowed: back to the handler as if the code had run and done nothing)
             return;
         }
     }
@@ -1123,6 +1494,7 @@ void wc3_queue_call_at(Bit32u place, Bit32u fn, int nargs, const Bit32u *args, b
     c.done = done;
     c.tag = tag;
     c.strArg = -1;
+    c.conv = conv_of(fn) ? conv_of(fn)->conv : kConvStack;
     g_calls.push_back(c);
 }
 
@@ -1142,10 +1514,14 @@ void wc3_queue_call(Bit32u fn, int nargs, const Bit32u *args, bool (*before)(int
 bool wc3_in_call() { return g_saved.active; }
 
 int wc3_room() { return g_room; }
-bool wc3_room_idle() { return g_found && g_room >= 0 && PIC_FullIndex() - g_frameAt < 250 && !g_saved.active; }
-int wc3_gameflow_act() { return g_found ? (int)wc3_r32(kGfAct) : -1; }
-int wc3_gameflow_scene() { return g_found ? (int)wc3_r32(kGfScene) : -1; }
-bool wc3_in_flight() { return g_found && wc3_r32(kGfAct) == 4 && wc3_r32(kGfScene) >= 1 && wc3_r32(kGfHalt) == 1; }
+bool wc3_room_idle() { return g_found && g_room != kNoRoom && PIC_FullIndex() - g_frameAt < 250 && !g_saved.active; }
+bool wc3_follow_all() { return g_found && g_t->followAll; }
+int wc3_gameflow_act() { return g_found && kGfAct ? (int)wc3_r32(kGfAct) : -1; }
+int wc3_gameflow_scene() { return g_found && kGfScene ? (int)wc3_r32(kGfScene) : -1; }
+bool wc3_in_flight() {
+    if (g_found && !kGfAct) return wc3_flying();          // (a game whose gameflow's act is not known: its objects)
+    return g_found && wc3_r32(kGfAct) == 4 && wc3_r32(kGfScene) >= 1 && wc3_r32(kGfHalt) == 1;
+}
 void wc3_set_gump_register(int gump) { wc3_w32(kGfRegs + 4 * 6, (Bit32u)gump); }
 void wc3_run_gump_code(Bit32u index, bool (*before)(int), void (*done)(int, Bit32u), int tag) {
     const Bit32u args[2] = { index, 0xFFFFFFFFu };
@@ -1191,29 +1567,34 @@ void wc3_tick() {
     }
     if (!cpu.pmode || !cpu.code.big) return;
     const Bit32u base = (Bit32u)SegPhys(cs);
-    if (!signature_at(base)) return;
+    const GameTable *found = NULL;
+    for (size_t i = 0; i < sizeof(kGames) / sizeof(kGames[0]) && !found; i++) if (signature_at(base, &kGames[i])) found = &kGames[i];
+    if (!found) return;
+    g_t = found;
     g_found = true;
     g_base = base;
     g_cs = SegValue(cs);
-    if (getenv("WC3_GFTRACE")) wc_net_watch32[kAtGfStatement & 0xFFFF] = true;
-    wc_net_watch32[kFnGfExecute & 0xFFFF] = true;
-    wc_net_watch32[kFnGfFrame & 0xFFFF] = true;
-    wc_net_watch32[kFnObjectUpdate & 0xFFFF] = true;
-    wc_net_watch32[kAtBrainCall & 0xFFFF] = true;
-    wc_net_watch32[kAtAfterMove & 0xFFFF] = true;
-    wc_net_watch32[kFnGunFire & 0xFFFF] = true;
-    wc_net_watch32[kFnMissileLaunch & 0xFFFF] = true;
-    wc_net_watch32[kFnJoyRead & 0xFFFF] = true;
-    wc_net_watch32[kAtProfilePath & 0xFFFF] = true;
-    wc_net_watch32[kFnMissileUpdate & 0xFFFF] = true;
-    wc_net_watch32[kFnMissileHits & 0xFFFF] = true;
-    wc_net_watch32[kFnMissileDtor & 0xFFFF] = true;
-    wc_net_watch32[kFnShipDtor & 0xFFFF] = true;
-    wc_net_watch32[kFnCollide & 0xFFFF] = true;
-    wc_net_watch32[kFnAutopilot & 0xFFFF] = true;
-    g_room = -1;
-    if (getenv("WC3_GFCALLS")) wc_net_watch32[kFnGfExecute & 0xFFFF] = true;
-    wclog(1, "wc3: Wing Commander III found, segment base %08x (CS %04x), paging %s", (unsigned)base, (unsigned)g_cs,
+    if (getenv("WC3_GFTRACE")) watch_place(kAtGfStatement);
+    watch_place(kFnGfExecute);
+    watch_place(kFnGfFrame);
+    watch_place(kFnObjectUpdate);
+    watch_place(kAtBrainCall);
+    watch_place(kAtAfterMove);
+    watch_place(kFnGunFire);
+    watch_place(kFnMissileLaunch);
+    watch_place(kFnJoyRead);
+    watch_place(kAtProfilePath);
+    watch_place(kFnMissileUpdate);
+    watch_place(kFnMissileHits);
+    watch_place(kFnMissileDtor);
+    watch_place(kFnShipDtor);
+    watch_place(kFnCollide);
+    watch_place(kFnAutopilot);
+    watch_place(kAtChoiceReturn);
+    g_room = kNoRoom;
+    if (getenv("WC3_GFCALLS")) watch_place(kFnGfExecute);
+    if (getenv("WC3_BRAINLOG")) watch_place(kAtBrainReturn);     // (research: what the brains' think returns)
+    wclog(1, "wc3: %s found, segment base %08x (CS %04x), paging %s", g_t->title, (unsigned)base, (unsigned)g_cs,
           PAGING_Enabled() ? "on" : "off");
 }
 
@@ -1235,8 +1616,9 @@ bool wc3_pilot_ship(int seat, Wc3Ship *out) {
 std::string wc3_local_type() {
     const Bit32u rec = wc3_r32(kPlayerShip);
     if (!wc3_flying() || !rec) return "";
-    const Bit32u type = wc3_r32(rec + 0x24);
-    return type ? object_name(type + 0x29) : "";
+    if (!kObjType) return "";
+    const Bit32u type = wc3_r32(rec + kObjType);
+    return type ? name_at(type + kTypeName) : "";
 }
 void wc3_remote_shot(const std::string &shooter, const std::string &gun, const Bit32s at[3], const Wc3Ship *pose) {
     if (g_remoteShots.size() >= 64) g_remoteShots.pop_front();     // (a list has a cap)
@@ -1281,7 +1663,7 @@ void wc3_remote_dead(const std::string &name, int ordinal) {
     if (g_deadIds.size() < 512) g_deadIds.insert(id);
     for (std::map<Bit32u, SpaceObj>::iterator it = g_objects.begin(); it != g_objects.end(); ++it) {
         if (id_of(it->second) != id || it->second.dying) continue;
-        if (wc3_r8(it->first + kObjDying) == 0) kill_ship(it->first);
+        if (!ship_dying(it->first)) kill_ship(it->first);
         it->second.dying = true;
         wclog(1, "wc3: %s blown up (its owner's)", id.c_str());
     }
@@ -1314,7 +1696,7 @@ void wc3_get_owners(std::vector<std::pair<std::string, int> > &out) {
 }
 
 std::string wc3_target_id() {
-    const Bit32u t = wc3_found() ? wc3_r32(kPlayerTarget) : 0;
+    const Bit32u t = wc3_found() && kPlayerTarget ? wc3_r32(kPlayerTarget) : 0;
     return t && ai_ship(t) ? id_of_rec(t) : std::string();
 }
 
@@ -1323,20 +1705,32 @@ void wc3_pilot_dead(int seat) {
     Pilot &p = g_pilots[seat];
     if (p.dead || !p.rec) return;
     p.dead = true;
-    if (wc3_r8(p.rec + kObjDying) == 0) kill_ship(p.rec);
+    if (!ship_dying(p.rec)) kill_ship(p.rec);
     wclog(1, "wc3: pilot %d's ship blown up", seat + 1);
 }
 
-bool wc3_local_dead() { return g_found && wc3_r8(kPlayerDead) != 0; }
+bool wc3_local_dead() {
+    if (!g_found) return false;
+    if (!kPlayerDead) {         // (a game with no flag of its own: the player's ship dying)
+        const Bit32u player = wc3_r32(kPlayerShip);
+        return player && ship_dying(player);
+    }
+    return wc3_r8(kPlayerDead) != 0;
+}
+bool wc3_death_replays() { return g_found && kDeathReplays != 0; }
 void wc3_kill_self() {
     // (the player's death flag: the game's own death follows, its camera on the blast, then Replay / Continue)
-    if (!g_found || !wc3_flying() || wc3_r8(kPlayerDead)) return;
+    if (!g_found || !kPlayerDead || !kDeathReplays || !wc3_flying() || wc3_r8(kPlayerDead)) return;
     wc3_w8(kPlayerDead, 1);
     wclog(1, "wc3: our ship blown up (another pilot's death: everybody replays the mission)");
 }
-int wc3_flight_status() { return g_found ? (int)wc3_r32(kFlightStatus) : 0; }
+int wc3_flight_status() {
+    if (!g_found) return 0;
+    if (!kFlightStatus) return wc3_flying() ? 1 : 0;      // (a game whose status is not known: flying or not)
+    return (int)wc3_r32(kFlightStatus);
+}
 void wc3_land() {
-    if (wc3_flying() && wc3_r32(kFlightStatus) == 1) {
+    if (kFlightStatus && wc3_flying() && wc3_r32(kFlightStatus) == 1) {
         wc3_w32(kFlightStatus, 2);
         wclog(1, "wc3: the flight ended as landed");
     }
@@ -1443,13 +1837,13 @@ Bit32u wc3_flags_hash() {
 }
 
 namespace {
-// The drive the game's hard-disk files are on (WC3\WC3.CFG: C:), a host directory.
+// The drive the game's hard-disk files are on (WC3\WC3.CFG, WC4DVD.EXE: C:), a host directory.
 localDrive *game_drive() {
     for (int d = 0; d < DOS_DRIVES; d++) {
         if (!Drives[d]) continue;
         const char *info = Drives[d]->GetInfo();
         if (!info || strncmp(info, "local directory", 15)) continue;
-        if (Drives[d]->FileExists("WC3\\WC3.CFG")) return static_cast<localDrive *>(Drives[d]);
+        if (g_t && g_t->driveFile && Drives[d]->FileExists(g_t->driveFile)) return static_cast<localDrive *>(Drives[d]);
     }
     return NULL;
 }
@@ -1500,12 +1894,14 @@ void load_done(int, Bit32u eax) {
 }  // namespace
 
 void wc3_save_campaign(void (*done)(bool ok, const std::string &save, const std::string &index)) {
+    if (!kFnSave) { done(false, "", ""); return; }  // (a game whose save is not known)
     g_savedDone = done;
     const Bit32u args[2] = { (Bit32u)kCampaignSlot, 0 };
     wc3_queue_call_str(0, kFnSave, 2, args, 1, "MULTIPLAYER", NULL, save_done, 0);
 }
 
 bool wc3_load_campaign(const std::string &save, const std::string &index) {
+    if (!kFnLoad) return false;
     if (!write_drive_file(kSaveName, save) || (!index.empty() && !write_drive_file(kIndexName, index))) {
         wclog(1, "wc3: the host's campaign could not be written to C:");
         return false;
@@ -1520,6 +1916,7 @@ bool wc3_load_campaign(const std::string &save, const std::string &index) {
 // that session (it marks x and y answered, 0xF9AAD, and fills 0x124BF8; nothing at startup loads JOY0.DAT), so the hooks
 // do that half a second into each (and again whenever it is undone: a calibration started and given up).
 void joy_ready() {
+    if (!kFnJoyRead) return;           // (a game read by the Win32 layer: joyGetPosEx)
     if (!JOYSTICK_IsEnabled(0) || JOYSTICK_IsEnabled(1)) return;
     const double now = PIC_FullIndex();
     if (now < g_joyCheckAt) return;
@@ -1542,15 +1939,26 @@ void wc3_check_hooks(Bit32u eip) {
     if (eip == kFnObjectUpdate) {
         if (!g_traced.empty()) trace_missiles();
         static const char *track = getenv("WC3_TRACKLOG");
-        const Bit32u rec = wc3_r32(reg_esp + 4);
+        const Bit32u rec = entry_arg(kFnObjectUpdate, 0);
         if (track && track[0] && g_objects.count(rec) && id_of(g_objects[rec]) == track) {
             // (research: that ship where it was drawn last frame, every frame, on every machine: smoothness, lag)
             wclog(1, "wc3 track %s %.1f %d %d %d owner %d", track, PIC_FullIndex(), (int)wc3_r32(rec + kObjPos),
                   (int)wc3_r32(rec + kObjPos + 4), (int)wc3_r32(rec + kObjPos + 8), owner_of(rec));
         }
         if (!g_dumps.empty()) write_dumps();
-        object_update(wc3_r32(reg_esp + 4));
+        object_update(entry_arg(kFnObjectUpdate, 0));
         return;
+    }
+    if (eip == kAtBrainReturn && getenv("WC3_BRAINLOG")) {
+        // (research, WC3_BRAINLOG=1: each ship's think's result, the first 40 and then each new one)
+        static int shown = 0;
+        static std::set<std::pair<Bit32u, Bit32u> > seen;
+        const std::pair<Bit32u, Bit32u> key(reg_esi, reg_eax);
+        if ((shown < 40 || !seen.count(key)) && seen.size() < 4096) {
+            shown++;
+            seen.insert(key);
+            wclog(1, "wc3: %s's think returned %08x (t=%.2f)", object_name(reg_esi).c_str(), (unsigned)reg_eax, PIC_FullIndex() / 1000.0);
+        }
     }
     if (eip == kAtBrainCall) {
         // the AI's think skipped: for the other pilot's ship (the pilot flies it), and on a guest for every AI ship (the
@@ -1559,22 +1967,25 @@ void wc3_check_hooks(Bit32u eip) {
         if ((pilot >= 0 && (g_pilots[pilot].made || pilot_fresh(pilot))) ||
             (wc3_session_active() && ai_ship(reg_esi) && owner_of(reg_esi) != self_seat())) {
             reg_eip = kAtBrainReturn;
-            reg_eax = 1;
+            reg_eax = kBrainSkipEax;
         }
         return;
     }
     if (eip == kFnCollide) {
-        // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's the host's)
-        const Bit32u ship = wc3_r32(reg_esp + 8);
+        // a ship hit: only its own machine's game decides (the guests' ships theirs, the AI's the host's).  (WC4's is a
+        // contact of two objects in either order: the ship the one of them that is a flight's ship.)
+        Bit32u ship = entry_arg(kFnCollide, kCollideShipArg), otherObj = entry_arg(kFnCollide, kCollideOtherArg);
+        if ((!g_objects.count(ship) && g_objects.count(otherObj)) || otherObj == wc3_r32(kPlayerShip)) std::swap(ship, otherObj);
         {
-            const Msl *m = msl_of(wc3_r32(reg_esp + 12));     // (a missile's copy not ours to decide hits nothing)
+            const Msl *m = msl_of(otherObj);     // (a missile's copy not ours to decide hits nothing)
+            if (!m) m = msl_of(ship);
             if (m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self())) {
-                skip_function(0);
+                skip_function(eip, 0);
                 return;
             }
         }
         if (!g_traced.empty()) {
-            const Bit32u other = wc3_r32(reg_esp + 12), first = wc3_r32(reg_esp + 4);
+            const Bit32u other = entry_arg(kFnCollide, kCollideOtherArg), first = entry_arg(kFnCollide, kCollideFirstArg);
             for (size_t i = 0; i < g_traced.size(); i++) {
                 if (g_traced[i].rec == other || g_traced[i].rec == ship || g_traced[i].rec == first) {
                     wclog(1, "wc3 missile %06x: collide(%06x %s, %06x %s, %06x %s)", (unsigned)g_traced[i].rec, (unsigned)first,
@@ -1583,7 +1994,7 @@ void wc3_check_hooks(Bit32u eip) {
             }
         }
         if (ship == wc3_r32(kPlayerShip) && wc3_cheat()) {
-            skip_function(0);       // (the CHEAT callsign)
+            skip_function(eip, 0);       // (the CHEAT callsign)
             return;
         }
         // (a pilot's ship: its pilot's game; an AI's: its owner's; anything else: the host's)
@@ -1593,8 +2004,18 @@ void wc3_check_hooks(Bit32u eip) {
             : ai_ship(ship) ? owner_of(ship) != self_seat()
             : !wc3_session_host();
         if (wc3_session_active() && wc3_flying() && !g_saved.active && elsewhere) {
-            skip_function(0);
+            skip_function(eip, 0);
         }
+        return;
+    }
+    if (eip == kAtChoiceReturn && kAtChoiceReturn) {
+        // a scene's choice: a guest's is the host's (one not come yet waited for, the thread asleep a while)
+        int value = (int)reg_eax;
+        if (wc3_session_choice(&value)) {
+            ::W32_SleepAt(eip, 40);
+            return;
+        }
+        reg_eax = (Bit32u)value;
         return;
     }
     if (eip == kFnAutopilot) {
@@ -1604,7 +2025,7 @@ void wc3_check_hooks(Bit32u eip) {
         } else if (!g_launched) {
             wc3_session_autopilot_made();   // (the bay's launch: ours, as the host's was its first)
         } else if (PIC_FullIndex() > g_autoAllowUntil) {
-            skip_function(0);       // (the host leads the autopilot)
+            skip_function(eip, 0);       // (the host leads the autopilot)
             wc3_session_notice_autopilot();
         } else {
             g_autoAllowUntil = -1e9;
@@ -1619,7 +2040,7 @@ void wc3_check_hooks(Bit32u eip) {
         }
 
         const Bit32u player = wc3_r32(kPlayerShip);
-        if (reg_esi == player && !g_launched && (Bit32s)wc3_r32(player + kObjSpeed) != 0) {
+        if (reg_esi == player && !g_launched && (Bit32s)wc3_r32(speed_at(player)) != 0) {
             g_launched = true;
             wclog(1, "wc3: launched (frame %u)", (unsigned)g_flightFrames);
         }
@@ -1631,13 +2052,13 @@ void wc3_check_hooks(Bit32u eip) {
         }
         const int pilot = pilot_of(reg_esi);
         if (pilot >= 0) {
-            if (pilot_fresh(pilot) && wc3_r8(reg_esi + kObjDying) == 0) {
+            if (pilot_fresh(pilot) && !ship_dying(reg_esi)) {
                 apply_pilot(pilot, reg_esi);
                 make_remote_shots(reg_esi, seat_name(pilot));
                 make_remote_missiles(reg_esi, seat_name(pilot));
                 run_calls(eip);     // (that pilot's guns fired from where its ship now is)
             }
-        } else if (wc3_session_active() && ai_ship(reg_esi) && owner_of(reg_esi) != self_seat() && wc3_r8(reg_esi + kObjDying) == 0) {
+        } else if (wc3_session_active() && ai_ship(reg_esi) && owner_of(reg_esi) != self_seat() && !ship_dying(reg_esi)) {
             const SpaceObj &o = g_objects[reg_esi];
             if (apply_copy(reg_esi, o)) {
                 make_remote_shots(reg_esi, id_of(o));
@@ -1672,13 +2093,13 @@ void wc3_check_hooks(Bit32u eip) {
             wclog(1, "wc3: the joystick's readings exact (centre %d, %d a step, %d steps either way)", kWc3JoyCentre,
                   kWc3JoyStep, kWc3JoySteps);
         }
-        skip_function(0);
+        skip_function(eip, 0);
         return;
     }
     if (eip == kFnMissileUpdate) {
         // a shared missile not ours to decide: put where its authority's reports have it, kept in the air until the
         // authority's is gone (none reported for 3 s: ended here too)
-        Msl *m = msl_of(wc3_r32(reg_esp + 4));
+        Msl *m = msl_of(entry_arg(kFnMissileUpdate, 0));
         if (!m || m->authority == (wc3_session_self() < 0 ? 0 : wc3_session_self()) || m->gone) return;
         const double now = PIC_FullIndex();
         if (now - (m->reported ? m->at : m->born) > 3000) {
@@ -1700,26 +2121,26 @@ void wc3_check_hooks(Bit32u eip) {
     }
     if (eip == kFnMissileHits) {
         // (a missile's contact: a copy not ours to decide hits nothing)
-        const Msl *m = msl_of(wc3_r32(reg_esp + 8));
+        const Msl *m = msl_of(entry_arg(kFnMissileHits, kMissileHitsMslArg));
         for (size_t i = 0; i < g_traced.size(); i++) {
-            if (g_traced[i].rec != wc3_r32(reg_esp + 8)) continue;
-            const Bit32u other = wc3_r32(reg_esp + 12);
+            if (g_traced[i].rec != entry_arg(kFnMissileHits, kMissileHitsMslArg)) continue;
+            const Bit32u other = entry_arg(kFnMissileHits, kMissileHitsOtherArg);
             wclog(1, "wc3 missile %06x: meets %06x %s%s", (unsigned)g_traced[i].rec, (unsigned)other, object_name(other).c_str(),
                   m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self()) ? " (a copy: passes)" : "");
         }
-        if (m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self())) skip_function(0);
+        if (m && m->authority != (wc3_session_self() < 0 ? 0 : wc3_session_self())) skip_function(eip, 0);
         return;
     }
     if (eip == kFnShipDtor) {
         // a ship taken out of the world (after its death, or the nav point's ships unloaded by an autopilot's jump:
         // not a death to tell): its catalogue entry gone with it
-        std::map<Bit32u, SpaceObj>::iterator it = g_objects.find(wc3_r32(reg_esp + 4));
+        std::map<Bit32u, SpaceObj>::iterator it = g_objects.find(entry_arg(kFnShipDtor, 0));
         if (it != g_objects.end()) g_objects.erase(it);
         return;
     }
     if (eip == kFnMissileDtor) {
         // a missile taken out of the world: ours to decide told gone
-        const Bit32u rec = wc3_r32(reg_esp + 4);
+        const Bit32u rec = entry_arg(kFnMissileDtor, 0);
         for (size_t i = 0; i < g_msls.size(); i++) {
             if (g_msls[i].rec != rec) continue;
             const Msl m = g_msls[i];
@@ -1735,13 +2156,13 @@ void wc3_check_hooks(Bit32u eip) {
     if (eip == kFnMissileLaunch) {
         // a missile launched (the game's own; ours made for others' are not seen here: g_saved)
         if (g_saved.active) return;
-        if (!missile_launching(wc3_r32(reg_esp + 4))) skip_function(0);
+        if (!missile_launching(entry_arg(kFnMissileLaunch, 0))) skip_function(eip, 0);
         return;
     }
     if (eip == kFnGunFire) {
         // a gun fired: our own ship's told to the others, the host's AI's too; on a guest an AI ship's own (not one of
         // ours made for the host's) and the other pilot's ship's own never fire
-        const Bit32u gun = wc3_r32(reg_esp + 4);
+        const Bit32u gun = entry_arg(kFnGunFire, 0);
         if (g_saved.active || !gun || !wc3_session_active()) return;
         const Bit32u ship = wc3_r32(gun + kGunShip);
         Bit32s at[3];
@@ -1749,16 +2170,16 @@ void wc3_check_hooks(Bit32u eip) {
         if (ship == wc3_r32(kPlayerShip)) {
             Wc3Ship pose;
             read_ship(ship, &pose);
-            wc3_session_shot("", 0, object_name(gun), at, &pose);
+            wc3_session_shot("", 0, name_at(gun + kGunName), at, &pose);
             g_shotsSent++;
         } else if (pilot_of(ship) >= 0) {
-            if (pilot_fresh(pilot_of(ship)) || g_pilots[pilot_of(ship)].made) skip_function(0);
+            if (pilot_fresh(pilot_of(ship)) || g_pilots[pilot_of(ship)].made) skip_function(eip, 0);
         } else if (ai_ship(ship)) {
             if (owner_of(ship) == self_seat()) {
                 const SpaceObj &o = g_objects[ship];
-                wc3_session_shot(o.name, o.ordinal, object_name(gun), at, NULL);
+                wc3_session_shot(o.name, o.ordinal, name_at(gun + kGunName), at, NULL);
             } else {
-                skip_function(0);
+                skip_function(eip, 0);
             }
         }
         return;
@@ -1855,7 +2276,7 @@ bool wc3_script_item(const std::string &item, double t) {
     if (item.compare(0, 10, "!w3target=") == 0) {
         // !w3target=<id>: our target set to that ship (a test aid: as T picks one)
         const Bit32u rec = target_object(item.substr(10));
-        if (rec) wc3_w32(kPlayerTarget, rec);
+        if (rec && kPlayerTarget) wc3_w32(kPlayerTarget, rec);
         wclog(1, "key script %.1fs: wc3 target %s (%s)", t, item.c_str() + 10, rec ? "there" : "none");
         return true;
     }
@@ -1962,7 +2383,7 @@ bool wc3_script_item(const std::string &item, double t) {
             g_aidHp = hp;
             wc3_queue_call_at(kAtAfterMove, kFnMissileLaunch, 1, args, aid_launch_begin, NULL, 0);
         }
-        wclog(1, "key script %.1fs: wc3 launch %s at %s (%s)", t, hp ? object_name(hp).c_str() : "nothing", id.c_str(),
+        wclog(1, "key script %.1fs: wc3 launch %s at %s (%s)", t, hp ? name_at(hp + kHpName).c_str() : "nothing", id.c_str(),
               target ? "there" : "none");
         return true;
     }

@@ -864,6 +864,7 @@ message NetworkMessage {
     optional Wc3Save wc3_save = 138;
     optional Wc3Missile wc3_missile = 139;
     optional Wc3MissileGone wc3_missile_gone = 140;
+    optional Wc3Choice wc3_choice = 141;
 }
 
 // The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
@@ -872,6 +873,7 @@ message NetworkMessage {
 message Wc3Save {
     optional uint32 serial = 1;
     optional uint32 follow_serial = 2;
+    optional uint32 choice_serial = 5;      // (WC4) the host's scene choices made before it
     optional bytes save = 3;
     optional bytes index = 4;
 }
@@ -881,6 +883,7 @@ message Wc3Hello {
     optional string callsign = 1;
     optional uint32 player = 2;
     optional uint32 seats = 3;
+    optional uint32 choice_serial = 4;      // (WC4, the host's) its scene choices made before this guest came
 }
 
 // A pilot's state, ten times a second out of a flight: where its gameflow is (the room it stands in, -1 none; idle
@@ -950,7 +953,7 @@ message Wc3Dead {
 }
 
 // Events (reliable): 1 the host engaged the autopilot (the guests' too), 2 the host's flight ended (`status`: the
-// guests land).
+// guests land), 3 a pilot's ship blown up (any machine's own, as its flight ends; the host passes a guest's on).
 message Wc3Event {
     optional uint32 player = 1;
     optional uint32 kind = 2;           // 1 the host's autopilot, 2 the host's flight ended (the guests land), 3 a
@@ -1013,6 +1016,13 @@ message Wc3Follow {
     optional uint32 index = 4;
     optional uint32 flags_hash = 5;     // the host's story flags as the click found them: a guest at another point of
                                         // the story drops it (and takes the host's campaign instead)
+}
+
+// Wing Commander IV: the host's choice in a scene (the value the scene player gave the gameflow), in order from 1 per
+// host session.  A guest's own choice there is replaced by it; a guest there first waits for it.
+message Wc3Choice {
+    optional uint32 serial = 1;
+    optional sint32 value = 2;
 }
 
 // Raptor: Call of the Shadows (docs/raptor.md).  A pilot says hello; the host answers with its seat.

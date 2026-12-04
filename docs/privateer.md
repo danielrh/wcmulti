@@ -1662,6 +1662,22 @@ behind ours: a tail turret's target), `!privjump[=<system>]`, `!privjdrv[=<jumps
 flown in a ship file).  Saved games for it were made from the user's OXFORD01.SAV by bytes (the first record's hull
 byte, the REAL form's GUNS and TRRT: a Galaxy with both turrets armed).
 
+**The soak** (the user, 2026-12-03: a harness of three browsers, the pilot jumping six times with random waits of 0 to
+90 s, the turrets spinning until they find a ship and shooting at it, friend or foe, over and over -- "the bug that has
+been dogging the player base ... is rare for me but common for users"; and "gunners shouldn't start firing until after
+the player autos to the jump area"): `scripts/web-priv-crewsoak.sh`, how to run it in PRIVTESTRIG.md.  Two aids carry
+it: `!privsoakpilot=<jumps>:<wait>:<seed>[:tough]` (the nav map's pick is the key script's; A, then in the jump area
+flown into the jump point by hand at 500 m/s, Backspace, J; ships near when A does nothing: Tab away from them for 15 s,
+twice, else ABORT) and `!privsoakgunner` (the page's stick turns the turret, 10 degrees off = full stick; fire only
+within 25 km of a jump point).  Measured: after a saved game's load the destination is NONE ("Select a destination")
+and A does nothing; the map's button 1 (0.117, 0.94) picks Nav 1 and A then flies (Oxford: 4.8 s, dropped 11.7 km from
+the jump to Saxtogue); a click on button 2 or 3, or a digit key, changed nothing on the map in the rig.  The stick's +x
+turns a turret's yaw down (some 21,700 a second at full stick: 85 degrees), and turret 2 of the Galaxy stops at pitch 2560 (its
+limit), so a ship above it cannot be reached.  Retros at Saxtogue's jump point took a quadrant's armour from 500 to
+122 within 2 s, and while they fought, J did nothing three times in 75 s (the pilot inside the point, 136 m from its
+middle): the loop leaves them to the gunners, J every 10 s, and gives the cycle up after two minutes.  `!privdsdump=<name>`: the data segment to WCNET_DUMP_DIR (the key script's `@name` dumps another
+game's).
+
 **In the browser** (`scripts/web-priv-crew.sh`: two pages of headless Chrome, a local lobby): the host's page keeps the
 saved game, picks the crew's program (its saved games listed, the pick not kept) and makes a room of 2 (code PRC-); the
 guest's page joins by the code and takes the crew's program; the host's Fly starts both; the guest's new pilot launches after the host from the
