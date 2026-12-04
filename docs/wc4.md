@@ -135,7 +135,17 @@ WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines o
 - The campaign: save(slot, description) 0x4515C0 and load(slot) 0x451D60 (cdecl, slots 0..104; the game's autosave
   is slot 102, the death screen's "Replay the Mission" loads 100), its files beside WC4DVD.EXE: WC3's way (a guest at
   another point of the story takes the host's save, slot 99).  Not yet tried in WC4.
-- The built-in pad: the Win32 layer's joyGetDevCapsA / joyGetPosEx read DOSBox's joystick 1.
+- The built-in pad: the Win32 layer's joyGetDevCapsA / joyGetPosEx read DOSBox's joystick 1 (WC4 turns its joystick
+  on by itself when joyGetDevCaps finds one, 0x46F1A2).
+- A death (the user's rule, docs/wc3.md 5.8: one pilot's death and everybody replays the mission): WC4's death ends
+  the flight (its flag [0x4BD1F0] gives status 4), the camera on the blast, then "Colonel Blair, you must now
+  choose: Replay the Mission / Load Saved Game / Exit the Game" under a taunt; its lines take a click (keys only move
+  the pointer; R does nothing).  Every machine tells its death (Wc3Event 3); the others blow up their copy and their
+  own ship (the flag); each dead machine clicks Replay the Mission (the middle, 46.7% down: the table's
+  replayClickX/Y) every 2 s from 6 s after the death until a flight begins again.  Checked natively with no CHEAT and
+  the host's autopilot every 15 s: the pirates shot the host down three times, each time both machines replayed and
+  flew the mission together again; in the browser (`scripts/web-wc4duo.mjs` DEATH=1): the guest's ship blown up, both
+  replayed within 11 s, the guest's screen with the host's ship ahead in the replayed mission.
 
 WC3_BRAINLOG=1 logs the brains' results.  In the browser: `scripts/web-wc4duo.mjs` (two pages in one profile that
 keeps the game, a room of a local lobby server; "WC4 DUO OK").
