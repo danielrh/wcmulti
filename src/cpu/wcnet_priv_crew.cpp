@@ -935,8 +935,11 @@ ShipsNear ships_near(Bit16u own, const Bit32s pos[3]) {
     for (int i = 0; i < ns; i++) {
         if (ships[i] == own || !priv_ship_is_alive(ships[i]) || priv_session_is_puppet(ships[i], 0)) continue;
         const std::string c = priv_ship_cast_name(ships[i]);
+        // (hostile: by its cast, angry at us, or its AI after our ship -- militia the gunners had shot fought back with
+        // their anger read 0, and J did nothing: the soak's cycle 10, 2026-12-04)
         const bool hostile = c.compare(0, 3, "PIR") == 0 || c.compare(0, 3, "KIL") == 0 || c.compare(0, 3, "RET") == 0 ||
-                             c.compare(0, 3, "BOU") == 0 || c.compare(0, 3, "COM") == 0 || priv_ship_pilot_anger(ships[i]) > 0;
+                             c.compare(0, 3, "BOU") == 0 || c.compare(0, 3, "COM") == 0 || priv_ship_pilot_anger(ships[i]) > 0 ||
+                             priv_ship_target_now(ships[i]) == own || priv_ai_target(ships[i]) == own;
         Bit32s sp[3];
         priv_ship_pos(ships[i], sp);
         const double dx = (double)pos[0] - sp[0], dy = (double)pos[1] - sp[1], dz = (double)pos[2] - sp[2];
@@ -969,7 +972,8 @@ void jl_why_no_jump(Bit16u own, const Bit32s pos[3], int sys) {
         const double dx = (double)pos[0] - sp[0], dy = (double)pos[1] - sp[1], dz = (double)pos[2] - sp[2];
         const double d = sqrt(dx * dx + dy * dy + dz * dz);
         if (d > 256.0 * 20000) continue;
-        who += " " + priv_ship_cast_name(ships[i]) + "@" + std::to_string((int)(d / 256)) + "/anger" + std::to_string(priv_ship_pilot_anger(ships[i]));
+        who += " " + priv_ship_cast_name(ships[i]) + "@" + std::to_string((int)(d / 256)) + "/anger" + std::to_string(priv_ship_pilot_anger(ships[i])) +
+               (priv_ship_target_now(ships[i]) == own || priv_ai_target(ships[i]) == own ? "/after-us" : "");
     }
     Bit16u speaker = 0;
     std::string line;
