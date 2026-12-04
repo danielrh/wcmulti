@@ -2807,6 +2807,19 @@ window.addEventListener("mouseup", (e) => {
 });
 window.addEventListener("blur", endArmadaDrag);
 canvas.addEventListener("blur", endArmadaDrag);
+// Every key and button the game holds let go when the page loses the keyboard or the mouse: the window or the canvas
+// loses the focus, the tab is hidden, the pointer lock is lost.  A release that never reaches the game leaves its key
+// held for it -- Privateer's jump waits for the keys to be let go and stood on a dark picture while one was held (the
+// user, 2026-12-04: "I think the key press problem was real--we should unpress keys when the window loses focus
+// entirely"); src/cpu/wcnet_hooks.cpp wc_web_release_input.
+function releaseGameInput() {
+  const M = window.DOSBox;
+  if (running && M && M._wc_web_release_input) M._wc_web_release_input();
+}
+window.addEventListener("blur", releaseGameInput);
+canvas.addEventListener("blur", releaseGameInput);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseGameInput(); });
+document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement) releaseGameInput(); });
 
 // RetroVega's taunt hotkey, Alt+T, is a browser's own menu key outside full
 // screen (Firefox's Tools): with the game in focus the browser is told to leave

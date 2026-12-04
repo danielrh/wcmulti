@@ -2288,6 +2288,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_pointer_off(int off) {
     }
     return wc::pointer_off() ? 1 : 0;
 }
+// Every key and button the game holds let go, as when the window loses the focus (the page calls it when the window or
+// the canvas loses the focus, the tab is hidden, or the pointer lock is lost): a key or button whose release never
+// reached the game stays held for it -- Privateer's jump waits for the keys to be let go, and froze on a dark picture
+// for as long as one was held (the user, 2026-12-04: "I think the key press problem was real--we should unpress keys
+// when the window loses focus entirely")
+void GFX_LosingFocus(void);     // (src/gui/sdlmain.cpp: the mapper's keys let go, as on a window's lost focus)
+static bool g_webReleaseWanted = false;
+static Bit8u g_webKeyHeld[KBD_LAST];
+extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_release_input() {
+    g_webReleaseWanted = true;
+    wc_net_countdown = 0;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE void wc_web_mouse_button(int button, int pressed) {
     if (button < 0 || button > 2) {
         return;
@@ -2433,7 +2445,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_in_flight() {
 static void web_keys_and_buttons() {
     while (g_webKeyTail != g_webKeyHead) {
         KEYBOARD_AddKey((KBD_KEYS)g_webKeys[g_webKeyTail].key, g_webKeys[g_webKeyTail].pressed != 0);
+        g_webKeyHeld[g_webKeys[g_webKeyTail].key] = g_webKeys[g_webKeyTail].pressed;
         g_webKeyTail = (g_webKeyTail + 1) % kWebKeyQueue;
+    }
+    if (g_webReleaseWanted) {
+        g_webReleaseWanted = false;
+        // the keys the page itself pressed (its pad, its touch keys), the keyboard's (SDL's: the mapper's, as on a
+        // window's lost focus), the mouse's buttons (the page's and SDL's), the built-in joystick's buttons
+        int keys = 0;
+        for (int k = 0; k < KBD_LAST; k++) {
+            if (g_webKeyHeld[k]) { KEYBOARD_AddKey((KBD_KEYS)k, false); g_webKeyHeld[k] = 0; keys++; }
+        }
+        GFX_LosingFocus();
+        const unsigned buttons = g_webButtonsDown;
+        for (unsigned b = 0; b < 3; b++) Mouse_ButtonReleased((Bit8u)b);
+        g_webButtonsWanted = g_webButtonsDown = 0;
+        if (g_webJoyButtons) { g_webJoyButtons = 0; g_webJoyMoved = true; }
+        wclog(1, "the page lost the focus: every key and button let go (%d of the page's keys, its mouse buttons %u)", keys, buttons);
     }
     for (unsigned b = 0; b < 3; b++) {
         unsigned bit = 1u << b;
