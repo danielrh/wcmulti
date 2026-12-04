@@ -519,6 +519,56 @@ function wc4Prepare(FS, root) {
   return "";
 }
 
+// Wing Commander IV's missions for the room's Mis menu (the user, 2026-12-03: "a dropdown mission that may not have a
+// savegame associated. Like how wc1 and 2 work"): the game's own names as its LOOKMISN gives them for the story's mission
+// numbers 0..38 (read from the running game), by series.  A mission picked is flown straight from the start (the
+// game's developer switch -m<name>: WC4MISSION, written by the hooks, docs/wc4.md); "none" is the story, the host
+// leading.  With a mission picked the first two pilots' ships can be other types (the user: "two dropdowns that
+// override the first two ships. They can be different. Like a hellcat and a vindicator"): WC4SHIPS, the hooks give
+// the mission's spawn of our ship and of the wingman's that type.
+const WC4_SERIES = [
+  ["A", ["missa1"]],
+  ["B", ["missb1", "missb2a", "missb2b", "missb3", "missb4a", "missb4b"]],
+  ["C", ["missc1", "missc2", "missc3"]],
+  ["D", ["missd1", "missd2", "missd3"]],
+  ["E", ["misse1", "misse2"]],
+  ["F", ["missf1", "missf2", "missf3"]],
+  ["G", ["missg1", "missg2", "missg3"]],
+  ["J", ["missj1", "missj2a", "missj2b"]],
+  ["K", ["misska_1", "misskb1", "misskc1", "missk31", "missk4a1", "missk4a2", "misk4b1a", "misk4b1b"]],
+  ["L", ["misslab", "misslbb", "misslcb", "missl3b", "missl4a", "missl4b"]],
+  ["M", ["missm1"]],
+];
+// (a mission's short name: its file's without "miss"/"mis", upper case: B2a, K4b1a)
+const wc4Code = (file) => { const c = file.replace(/^mis+/, ""); return c.charAt(0).toUpperCase() + c.slice(1).replace("_", ""); };
+// The ships a pilot can be given: the types the missions' own ships are (read from the running game: a ship's type's
+// name), the ones a pilot can fly
+const WC4_SHIPS = [
+  { type: "HELLCAT", name: "Hellcat V" },
+  { type: "VINDICAT", name: "Vindicator" },
+  { type: "LONGBOW2", name: "Longbow (bomber)" },
+];
+const WC4_CAMPAIGN = {
+  series: WC4_SERIES.map(([letter, files], k) => ({ series: k + 1, group: `Series ${letter}`, name: `Series ${letter}`, files, missions: files.map(wc4Code) })),
+  noDefault: true,
+  alone: true,
+  start: { room: "The story from the start (the host leads)", alone: "The story from the start" },
+  noneLabel: "the story (the host leads)",
+  noneShort: "story",
+  file: (m) => { const s = WC4_CAMPAIGN.series.find((e) => e.series === m.series); return (s && s.files[m.mis]) || ""; },
+  label: (m, how) => {
+    const f = WC4_CAMPAIGN.file(m);
+    const code = f ? wc4Code(f) : `${m.series}/${m.mis + 1}`;
+    return how === "short" ? code : how === "menu" ? `Mission ${code}` : `mission ${code}`;
+  },
+  ships: WC4_SHIPS,
+  env: (m) => {
+    const env = { WC4MISSION: WC4_CAMPAIGN.file(m) };
+    if (m.ships && (m.ships[0] || m.ships[1])) env.WC4SHIPS = `${m.ships[0] || ""},${m.ships[1] || ""}`;
+    return env;
+  },
+};
+
 function tfPrepare(FS, root) {
   return [tfMusicOnFm(FS, root), tfIconsFromDisc(FS, root)].filter(Boolean).join("; ");
 }
@@ -1000,7 +1050,7 @@ export const GAMES = [
   { id: "wc4", tag: "WC4", title: "Wing Commander IV: The Price of Freedom", short: "Wing Commander IV",
     detect: ["WC4DVD.EXE"], run: "wc4go", multiplayer: true, maxSeats: 2,
     stream: [/\.VOB$/i, /\.TRE$/i], saves: ["*.WSG"], keep: ["XANLIB.DLL"],
-    cycles: 60000, cyclesAuto: true, noRoomOptions: true, screen: [640, 480], prepare: wc4Prepare,
+    cycles: 60000, cyclesAuto: true, noRoomOptions: true, screen: [640, 480], prepare: wc4Prepare, campaign: WC4_CAMPAIGN,
     build: { text: "Wing Commander IV" },
     keys: "<b>Wing Commander IV:</b> in the movies, <kbd>Up</kbd>/<kbd>Down</kbd> (or the mouse) pick a line and <kbd>Enter</kbd> says it, <kbd>Esc</kbd> skips a movie. In flight the mouse, the arrow keys or a joystick steer; <kbd>Space</kbd> (or the left button) fires the guns, <kbd>Enter</kbd> a missile; <kbd>G</kbd> changes the gun, <kbd>M</kbd> the missile; <kbd>+</kbd> and <kbd>-</kbd> the speed, <kbd>Backspace</kbd> stops, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks; <kbd>A</kbd> the autopilot, <kbd>N</kbd> the nav map; <kbd>C</kbd> the comms; <kbd>Alt</kbd>+<kbd>O</kbd> the options, <kbd>Alt</kbd>+<kbd>X</kbd> quits.",
     help: "Wing Commander IV, GOG's DVD edition (the Windows 95 program, run by the emulator's own Windows layer). Load GOG's installer: choose (or drop) its three files together, the .exe and the -1.bin and -2.bin beside it (6.9 GB: your browser unpacks it once and keeps the game in its own storage, so it takes a while the first time and needs the room). Esc skips a movie; in a movie's choices Up/Down pick and Enter answers. Two pilots fly together (beta): the multiplayer is Wing Commander III's own code, driven by a table of Wing Commander IV's places. In flight each pilot sees the other as the wingman (Maniac in the first mission), the host's game flies the enemy and every other ship and the guest's copies follow it, and each pilot's guns fire on the other's screen. Not yet: hits and kills decided by one game, missiles, the autopilot, the movies' choices and the rooms led by the host. What is done and what comes next: docs/wc4.md.",

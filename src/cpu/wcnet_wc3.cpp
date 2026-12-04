@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <ctype.h>
 #include "wcnet_wc3.h"
 #include "wcnet_log.h"
 #include "wc_net.h"
@@ -157,6 +158,10 @@ struct GameTable {
     Bit32u kPlayerTarget;       // (our ship's target; 0 none known)
     Bit32u kFnShipDtor;         // (a ship's destructor)
     Bit32u kDeathReplays;       // (1: a death's REPLAY / CONTINUE box takes R: everybody replays; 0 the game left alone)
+    // a mission picked by the page (WC4MISSION=<its name>) and the first two pilots' ships (WC4SHIPS=<type>,<type>):
+    // kMisName the game's own mission override (a name, 9 bytes: its developer switch -m), set with kMisJump1/2 to
+    // 1 and the story's mission number kMisNumber to 0; kScratch a few bytes of our own for a type's name
+    Bit32u kMisName, kMisJump1, kMisJump2, kMisNumber, kScratch;
     int replayClickX, replayClickY; // (thousandths of the screen: the game's Replay chosen with a click there once its
                                 // flight is over: WC4's "Replay the Mission"; 0 the R key in the flight: WC3)
 };
@@ -302,6 +307,13 @@ GameTable wc4_table() {
     // the Game" (its lines clicked: keys only move the pointer), Replay at the middle, 46.7% down; then the mission's
     // objectives screen and the flight again
     t.kDeathReplays = 1; t.replayClickX = 500; t.replayClickY = 467;
+    // a mission picked (the page's mission menu): the command line's -m<name> (allowed with -chicken only: the
+    // invulnerability's flag [0x4C441C]) puts the name at 0x4C4428 (9 bytes), 1 at 0x4C43C8 and 0x4C43DC, 0 in the
+    // mission's number [0x4B516C]; the mission launch (0x4548E7) takes that name for the next flight instead of the
+    // story's (LOOKMISN's name for the number: missa1, missb1 .. missm1).  Written when the program is found.  The
+    // ships: the mission's spawn (kFnMakeShip) given another type's name, ours in the Win32 layer's scratch bytes
+    t.kMisName = 0x4C4428; t.kMisJump1 = 0x4C43C8; t.kMisJump2 = 0x4C43DC; t.kMisNumber = 0x4B516C;
+    t.kScratch = 0x12C000;
     t.kObjPos = 0x28; t.kObjMat = 0x34;
     t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
     t.kMissileHitsMslArg = 1; t.kMissileHitsOtherArg = 2;
@@ -417,6 +429,8 @@ const GameTable *g_t = &kGames[0];     // (the game found)
 #define kObjDeath (g_t->kObjDeath)
 #define kObjDying (g_t->kObjDying)
 #define kFnCollide (g_t->kFnCollide)
+#define kMisName (g_t->kMisName)
+#define kScratch (g_t->kScratch)
 #define kAtChoiceReturn (g_t->kAtChoiceReturn)
 #define kFnAutopilot (g_t->kFnAutopilot)
 #define kFlightStatus (g_t->kFlightStatus)
@@ -1551,6 +1565,61 @@ void wc3_w8(Bit32u off, Bit8u v) { mem_writeb_checked(g_base + off, v); }
 void wc3_w16(Bit32u off, Bit16u v) { mem_writew_checked(g_base + off, v); }
 void wc3_w32(Bit32u off, Bit32u v) { mem_writed_checked(g_base + off, v); }
 
+// The page's picks (WC4): a mission by name, the first two pilots' ships by type ("" none).
+std::string g_pickMission;
+std::string g_pickShips[2];
+bool g_pickWingmanDone = false;     // (this mission's wingman made already: only the first is the other pilot's)
+void read_picks() {
+    const char *m = getenv("WC4MISSION");
+    g_pickMission = m ? m : "";
+    if (g_pickMission.size() > 8) g_pickMission.clear();      // (the game's 9 bytes)
+    g_pickShips[0].clear();
+    g_pickShips[1].clear();
+    const char *sh = getenv("WC4SHIPS");
+    if (sh) {
+        std::string v = sh;
+        const size_t comma = v.find(',');
+        g_pickShips[0] = v.substr(0, comma);
+        if (comma != std::string::npos) g_pickShips[1] = v.substr(comma + 1);
+        for (int i = 0; i < 2; i++) {
+            if (g_pickShips[i].size() > 8) g_pickShips[i].clear();
+            for (size_t k = 0; k < g_pickShips[i].size(); k++) g_pickShips[i][k] = (char)toupper((unsigned char)g_pickShips[i][k]);
+        }
+    }
+}
+// The mission override written (the game reads it at its next launch).
+void apply_mission_pick() {
+    if (g_pickMission.empty() || !kMisName) return;
+    for (int i = 0; i < 9; i++) wc3_w8(kMisName + (Bit32u)i, i < (int)g_pickMission.size() ? (Bit8u)g_pickMission[i] : 0);
+    wc3_w32(g_t->kMisJump1, 1);
+    wc3_w32(g_t->kMisJump2, 1);
+    wc3_w32(g_t->kMisNumber, 0);
+    wclog(1, "wc3: the mission picked: %s (the game's next launch)", g_pickMission.c_str());
+}
+// A mission's ship about to be made (the spawn's entry): ours of the pilot's picked type, the wingman's (the other
+// pilot's) of the other's.  The type's name written to our scratch bytes, the spawn's argument pointed there.
+void pick_ship_type() {
+    const Bit32u typeAt = entry_arg(kFnMakeShip, 1), nameAt = entry_arg(kFnMakeShip, 2);
+    if (!typeAt || !nameAt || !kScratch) return;
+    const std::string name = name_at(nameAt);
+    const int self = wc3_session_self() < 0 ? 0 : wc3_session_self();
+    int seat = -1;
+    if (name.compare(0, 6, "PLAYER") == 0) {
+        seat = self;
+        g_pickWingmanDone = false;      // (a mission's ships begin with ours)
+    } else if (wingman_name(name) && !g_pickWingmanDone) {
+        seat = self == 0 ? 1 : 0;       // (the first other pilot flies the mission's first wingman's ship)
+        g_pickWingmanDone = true;
+    }
+    if (seat < 0 || seat > 1 || g_pickShips[seat].empty()) return;
+    const std::string was = name_at(typeAt);
+    const Bit32u to = kScratch + 16u * (Bit32u)seat;
+    for (int i = 0; i < 9; i++) wc3_w8(to + (Bit32u)i, i < (int)g_pickShips[seat].size() ? (Bit8u)g_pickShips[seat][i] : 0);
+    const FnConv *c = conv_of(kFnMakeShip);
+    wc3_w32(reg_esp + (c && c->conv == kConvThis ? 4u : 8u), to);    // (the type: the first argument after the object)
+    wclog(1, "wc3: %s made a %s (pilot %d's pick; the mission's %s)", name.c_str(), g_pickShips[seat].c_str(), seat + 1, was.c_str());
+}
+
 void wc3_tick() {
     const double now = PIC_FullIndex();
     if (g_found && SegValue(cs) == g_cs && getenv("WC3_GFLOG")) gameflow_watch();
@@ -1598,6 +1667,9 @@ void wc3_tick() {
     watch_place(kFnCollide);
     watch_place(kFnAutopilot);
     watch_place(kAtChoiceReturn);
+    read_picks();
+    apply_mission_pick();
+    if (!g_pickShips[0].empty() || !g_pickShips[1].empty()) watch_place(kFnMakeShip);
     g_room = kNoRoom;
     if (getenv("WC3_GFCALLS")) watch_place(kFnGfExecute);
     if (getenv("WC3_BRAINLOG")) watch_place(kAtBrainReturn);     // (research: what the brains' think returns)
@@ -2019,6 +2091,10 @@ void wc3_check_hooks(Bit32u eip) {
         if (wc3_session_active() && wc3_flying() && !g_saved.active && elsewhere) {
             skip_function(eip, 0);
         }
+        return;
+    }
+    if (eip == kFnMakeShip && !g_saved.active && (!g_pickShips[0].empty() || !g_pickShips[1].empty())) {
+        pick_ship_type();
         return;
     }
     if (eip == kAtChoiceReturn && kAtChoiceReturn) {

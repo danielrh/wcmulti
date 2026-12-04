@@ -1032,10 +1032,17 @@ async function restoreSave(fileName, data) {
 // are for the host's game, which the others learn from its hello.
 const lobbyGameId = () => (isHost() ? (source ? source.game.id : "") : (lobby.games.get(0) || (source ? source.game.id : "")));
 const lobbyCampaign = () => { const g = gameById(lobbyGameId()); return (g && g.campaign) || null; };
-const missionKey = (m) => (m ? `${m.series}/${m.mis}` : "");
+// (a campaign whose first two pilots' ships can be picked with a mission, Wing Commander IV's `ships`: the two types
+// ride with the mission, "series/mis/TYPE1/TYPE2", so every message that carries the host's mission carries them; the
+// menu's own value is the mission alone: missionMenuKey)
+const missionMenuKey = (m) => (m ? `${m.series}/${m.mis}` : "");
+const missionKey = (m) => (m ? missionMenuKey(m) + (m.ships && (m.ships[0] || m.ships[1]) ? `/${m.ships[0] || ""}/${m.ships[1] || ""}` : "") : "");
 function parseMission(v) {
-  const m = /^(\d+)\/(\d+)$/.exec(v || "");
-  return m ? { series: Number(m[1]), mis: Number(m[2]) } : null;
+  const m = /^(\d+)\/(\d+)(?:\/([A-Z0-9_]{0,8})\/([A-Z0-9_]{0,8}))?$/.exec(v || "");
+  if (!m) return null;
+  const out = { series: Number(m[1]), mis: Number(m[2]) };
+  if (m[3] || m[4]) out.ships = [m[3] || "", m[4] || ""];
+  return out;
 }
 // A game with no flight yet (RetroVega): no mission to pick, no flight options.
 const lobbyFlies = () => { const g = gameById(lobbyGameId()); return !(g && g.noFlight); };
@@ -1159,8 +1166,9 @@ function renderMission() {
   const sel = $("mission");
   const c = lobbyCampaign();
   // A mission the host's game does not have (the host changed games) is none.
-  if (lobby.mission && isHost() && !Array.from(sel.options).some((o) => o.value === missionKey(lobby.mission))) lobby.mission = null;
-  sel.value = missionKey(lobby.mission);
+  if (lobby.mission && isHost() && !Array.from(sel.options).some((o) => o.value === missionMenuKey(lobby.mission))) lobby.mission = null;
+  sel.value = missionMenuKey(lobby.mission);
+  renderShipPicks();
   sel.disabled = !isHost() || (running && !(c && c.live));
   // (A room of one flies the game as it is: its own campaign, collisions and
   // all, and a mission picked only where the game takes it itself.  The frame
@@ -2448,12 +2456,47 @@ $("fps").addEventListener("change", () => { setFps($("fps").value); $("fps").val
 $("capHull").addEventListener("change", () => setCapHull($("capHull").checked));
 $("mission").addEventListener("change", () => {
   if (!isHost()) return;
+  const ships = lobby.mission && lobby.mission.ships;
   lobby.mission = parseMission($("mission").value);
+  if (lobby.mission && ships && (lobbyCampaign() || {}).ships) lobby.mission.ships = ships;    // (the ships kept)
   renderMission();
   chatLine(`You picked ${esc(missionLabel(lobby.mission))}`, "sys");
   sayHello();
 });
 buildMissionMenu();
+
+// The first two pilots' ships with a picked mission (a campaign's `ships`: Wing Commander IV's): the host's choice,
+// the mission's own ship unless one is picked; shown only with a mission picked (the story's ships are the story's).
+function renderShipPicks() {
+  const c = lobbyCampaign();
+  const ships = c && c.ships;
+  const show = !!ships && !!lobby.mission && lobbyFlies();
+  for (const k of [0, 1]) {
+    const sel = $(`shipPick${k + 1}`);
+    sel.parentElement.hidden = !show || (k === 1 && soloRoom());
+    if (!show) continue;
+    if (sel.dataset.game !== lobbyGameId()) {
+      sel.dataset.game = lobbyGameId();
+      sel.innerHTML = "";
+      const add = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.appendChild(o); };
+      add("", "the mission's own");
+      for (const sh of ships) add(sh.type, sh.name);
+    }
+    sel.value = (lobby.mission.ships && lobby.mission.ships[k]) || "";
+    sel.disabled = !isHost() || running;
+  }
+}
+for (const k of [0, 1]) {
+  $(`shipPick${k + 1}`).addEventListener("change", () => {
+    if (!isHost() || !lobby.mission) return;
+    const picks = [$("shipPick1").value, $("shipPick2").value];
+    lobby.mission.ships = picks[0] || picks[1] ? picks : undefined;
+    renderMission();
+    const names = picks.map((t) => ((lobbyCampaign().ships || []).find((x) => x.type === t) || {}).name || "the mission's own");
+    chatLine(`Pilot 1 flies ${esc(names[0])}, pilot 2 ${esc(names[1])}`, "sys");
+    sayHello();
+  });
+}
 
 // -- flying --------------------------------------------------------------------
 
@@ -2941,7 +2984,7 @@ async function start(fromGesture) {
     // command line (the registry says which).
     const campaign = gameInfo() && gameInfo().campaign;
     let missionArgs = "";
-    if (lobby.mission && campaign && (together || (solo && campaign.alone && campaign.missionArgs))) {
+    if (lobby.mission && campaign && (together || (solo && campaign.alone && (campaign.missionArgs || campaign.env)))) {
       if (campaign.missionArgs) {
         missionArgs = " " + campaign.missionArgs(lobby.mission);
       } else if (campaign.env) {

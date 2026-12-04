@@ -147,6 +147,27 @@ WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines o
   flew the mission together again; in the browser (`scripts/web-wc4duo.mjs` DEATH=1): the guest's ship blown up, both
   replayed within 11 s, the guest's screen with the host's ship ahead in the replayed mission.
 
+- A mission picked (the room's Mis menu: the user, 2026-12-03, "a dropdown mission that may not have a savegame
+  associated. Like how wc1 and 2 work"): WC4 has a developer switch for it, `-m<name>` on its command line (allowed
+  only with `-chicken`, the invulnerability, whose flag [0x4C441C] it checks; otherwise "Trying to cheat, eh?").  It
+  puts the name at 0x4C4428 (9 bytes), 1 at 0x4C43C8 and 0x4C43DC and 0 in the story's mission number [0x4B516C]; the
+  mission launch (0x4548E7: the autosave "Current Mission" in slot 102, the name from LOOKMISN for the number unless
+  the override's there, the flight 0x41D590(name)) flies it.  The hooks write those when the program is found
+  (WC4MISSION=<name>).  The names, from the running game's LOOKMISN for the numbers 0..38: missa1, missb1, missb2a,
+  missb2b, missb3, missb4a, missb4b, missc1..3, missd1..3, misse1..2, missf1..3, missg1..3, missj1, missj2a,
+  missj2b, misska_1, misskb1, misskc1, missk31, missk4a1, missk4a2, misk4b1a, misk4b1b, misslab, misslbb, misslcb,
+  missl3b, missl4a, missl4b, missm1.  The page's menu has them by series (A, B, ... M); none picked, the story.
+- The first two pilots' ships (the user: "two dropdowns that override the first two ships. They can be different.
+  Like a hellcat and a vindicator"): WC4SHIPS=<type>,<type> (pilot 1, pilot 2).  The mission makes its ships with
+  0x43FF30(type, name, ...); at its entry the hooks point the type at our own copy of the picked one (the Win32
+  layer's scratch bytes, 0x12C000) for our ship (PLAYER) and the mission's first wingman's (the first other pilot's),
+  each machine by its seat.  A type must be one the game has (an unknown name stops it: "Application files could not
+  be found"): HELLCAT, VINDICAT, LONGBOW2 ... (ships' types read from the running game: a ship's +0x24, the type's
+  name at +0x3C).  The cockpit stays the mission's (its file names it).  Checked natively: mission C1, the host in a
+  Hellcat, the guest in a Vindicator, each machine's copy of the other of the other's type.
+- (The ship table at [0x4BC018], [0x4BBFF8] entries of 0x15C, index [0x4B33DC], is the ship choice screen's: the
+  mission's own ship wins over it.)
+
 WC3_BRAINLOG=1 logs the brains' results.  In the browser: `scripts/web-wc4duo.mjs` (two pages in one profile that
 keeps the game, a room of a local lobby server; "WC4 DUO OK").
 
