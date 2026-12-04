@@ -10,6 +10,10 @@
 // WC4 saves are forgotten first (KEEP_SAVES=1: kept), so both games start from the opening.  Voice (VOICE=1):
 // both pages opt in before Fly, the links up both ways with sound while the games fly.  The canvases every 10 s in
 // SHOT_DIR.  Ends "WC4 DUO OK".
+// DEATH=1: the death rule instead (the user's: one pilot's death and everybody replays the mission): the guest's ship
+// blown up in the first flight (its player's flag); checked: the host's copy of it blown up, the host's own ship too,
+// both machines clicked the death screen's Replay the Mission, the mission started again on both and each flies the
+// other in Maniac's ship again (Space every 10 s: the objectives screen accepted).
 //
 //   node scripts/web-wc4duo.mjs PAGE_URL LOBBY_URL ROOM [seconds]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, USER_DATA (the profile), HOST_EXTRA, GUEST_EXTRA, PAGE_ENV, VOICE=1
@@ -29,10 +33,13 @@ const after = (from, to, shift) => {
 };
 const sorted = (parts) => parts.filter(Boolean).join(",").split(",").filter(Boolean)
   .sort((a, b) => parseFloat(a) - parseFloat(b)).join(",");
-const hostScript = sorted([opening.join(","), process.env.HOST_EXTRA ||
+const DEATH = process.env.DEATH === "1";
+const spaces = (shift) => { const s = []; for (let t = 100; t <= 300; t += 10) s.push(`${t + shift}:space`); return s.join(","); };
+const hostScript = DEATH ? sorted([opening.join(","), spaces(0.5), process.env.HOST_EXTRA || ""]) : sorted([opening.join(","), process.env.HOST_EXTRA ||
   "150:!w3launch=genpir1#0,160:!w3kill=genpir2#0,180:!w3status=2,196:!mouse=0.15:0.5,197:!button=0:1,197.2:!button=0:0",
   after(206, 280, 0).join(",")]);
-const guestScript = sorted([opening.join(","), process.env.GUEST_EXTRA || "155:!w3launch=genpir1#0",
+const guestScript = DEATH ? sorted([opening.join(","), spaces(0.7), process.env.GUEST_EXTRA || "140:!w3poke=4bd1f0:1"])
+  : sorted([opening.join(","), process.env.GUEST_EXTRA || "155:!w3launch=genpir1#0",
   after(186, 280, 1).join(",")]);
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
@@ -126,14 +133,26 @@ const has = (p, re) => p.logs.some((l) => re.test(l));
 check(has(host, /WC3: HOST at room/), "host: the room's host");
 check(has(host, /GUESTCHEAT joined as pilot 2/), "host: the guest joined");
 check(has(guest, /WC3: choice \d+: the host's/), "guest: its scenes' choices the host's");
-check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both flew");
-check(has(host, /pilot 2 flies the wingman's ship here \(a1maniac\)/) && has(guest, /pilot 1 flies the wingman's ship here \(a1maniac\)/),
-  "both: the other pilot in Maniac's ship");
-check(has(guest, /wc3: @0's \w+ missile launched here at genpir1#0/), "guest: the host's missile launched from its ship there, at the same pirate");
-check(has(host, /wc3: @1's \w+ missile launched here at genpir1#0/), "host: the guest's missile launched from its ship there, at the same pirate");
-check(has(guest, /wc3: genpir2#0 blown up \(the host's\)/), "guest: the pirate the host blew up blown up there");
-check(has(guest, /flight is over: landing|landed: landing with the host/), "guest: landed when the host's flight ended");
-check(has(guest, /WC3: following the host: gump \d+'s code \(index \d+\) in room -12/), "guest: followed the host's click in the hangar");
+const count = (p, re) => p.logs.filter((l) => re.test(l)).length;
+if (DEATH) {
+  check(has(guest, /WC3: our ship blown up: told/), "guest: its ship blown up, told");
+  check(has(host, /wc3: pilot 2's ship blown up/), "host: the guest's ship blown up there");
+  check(has(host, /GUESTCHEAT was shot down: everybody replays the mission/), "host: its own ship blown up too (everybody replays)");
+  check(has(host, /WC3: Replay \(clicked\)/) && has(guest, /WC3: Replay \(clicked\)/), "both: the death screen's Replay the Mission clicked");
+  check(has(host, /WC3: the mission replayed/) && has(guest, /WC3: the mission replayed/), "both: the mission started again");
+  check(count(host, /pilot 2 flies the wingman's ship here \(a1maniac\)/) >= 2 && count(guest, /pilot 1 flies the wingman's ship here \(a1maniac\)/) >= 2,
+    "both: flying the replayed mission together (the other pilot in Maniac's ship again)");
+}
+if (!DEATH) {
+  check(has(host, /wc3: launched/) && has(guest, /wc3: launched/), "both flew");
+  check(has(host, /pilot 2 flies the wingman's ship here \(a1maniac\)/) && has(guest, /pilot 1 flies the wingman's ship here \(a1maniac\)/),
+    "both: the other pilot in Maniac's ship");
+  check(has(guest, /wc3: @0's \w+ missile launched here at genpir1#0/), "guest: the host's missile launched from its ship there, at the same pirate");
+  check(has(host, /wc3: @1's \w+ missile launched here at genpir1#0/), "host: the guest's missile launched from its ship there, at the same pirate");
+  check(has(guest, /wc3: genpir2#0 blown up \(the host's\)/), "guest: the pirate the host blew up blown up there");
+  check(has(guest, /flight is over: landing|landed: landing with the host/), "guest: landed when the host's flight ended");
+  check(has(guest, /WC3: following the host: gump \d+'s code \(index \d+\) in room -12/), "guest: followed the host's click in the hangar");
+}
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
 check(flights(host).length > 3 && flights(guest).length > 3, `both: each other's ship flown from reports (${flights(host).length} / ${flights(guest).length} lines)`);
 check(!pages.some((p) => has(p, /W32: (UNIMPLEMENTED|EXCEPTION)/)), "nothing missing, no exception");
