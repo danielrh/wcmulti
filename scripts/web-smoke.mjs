@@ -38,7 +38,7 @@ const logs = { host: [], wing: [] };
 const seen = { host: new Set(), wing: new Set() };
 const milestones = [
   "joined room", "a room of", "connected as player", "connected to ", "mission start", "frame 301", "autopilot",
-  "installed", "waiting for", "lost the server", "could not", "failed", "Aborted", "RuntimeError", "unreachable",
+  "installed", "waiting for", "lost the server", "could not", "failed", "Aborted", "RuntimeError", "unreachable", "wrong password",
 ];
 
 async function open(name, callsign) {
@@ -72,6 +72,23 @@ async function open(name, callsign) {
   await page.waitForFunction(() => !document.getElementById("lobby").hidden && document.getElementById("roster").children.length > 0, null, { timeout: 60000 });
   await page.fill("#chatInput", `hello from ${callsign}`);
   await page.press("#chatInput", "Enter");
+  // A private room's password, typed as a pilot does: Private ticked, the box beside it filled (PASSWORD for both
+  // pages, HOST_PASSWORD / WING_PASSWORD for one; with two different ones the wingman's game is refused, and
+  // EXPECT=refused makes that the pass).
+  const password = process.env[name === "host" ? "HOST_PASSWORD" : "WING_PASSWORD"] ?? process.env.PASSWORD;
+  if (password !== undefined) {
+    // (the host's box is hidden until Private is ticked; a wingman's page shows it by itself once the host's page
+    // has said that its game has a password)
+    if (name === "host" && !(await page.isHidden("#roomPassword"))) throw new Error("the password box shows before Private is ticked");
+    if (name !== "host" && process.env.HOST_PASSWORD !== "" && (process.env.HOST_PASSWORD ?? process.env.PASSWORD)) {
+      await page.waitForSelector("#roomPassword", { state: "visible", timeout: 15000 });
+      console.log(`[${name}] the page showed the password box by itself: ${/has a password/.test(await page.$eval("#chatLog", (el) => el.textContent))}`);
+    }
+    await page.check("#private");
+    await page.waitForSelector("#roomPassword", { state: "visible", timeout: 5000 });
+    await page.fill("#roomPassword", password);
+    await page.dispatchEvent("#roomPassword", "change");
+  }
   await page.waitForFunction(() => !document.getElementById("fly").disabled, null, { timeout: 30000 });
   await page.click("#fly");
   return page;
@@ -110,6 +127,14 @@ const chatOk = noHost || ((await chatText(host)).includes("hello from WINGMAN") 
 console.log(`lobby chat and presence delivered: ${chatOk}`);
 for (const [name, page] of [["host", host], ["wing", wing]]) {
   if (page) console.log(`${name} chat log: ` + (await page.$eval("#chatLog", (el) => el.innerText.replace(/\n+/g, " | "))).slice(0, 400));
+}
+if (process.env.EXPECT === "refused") {
+  // (two passwords that differ: the host's game takes no wingman, and the wingman's page says why)
+  const told = /another password/.test(await chatText(wing).catch(() => ""));
+  const refused = !seen.host.has("connected as player") && seen.wing.has("wrong password") && told;
+  console.log(refused ? "SMOKE OK: the wingman's game was refused over the password and its page said so" : `SMOKE FAILED: host accepted ${seen.host.has("connected as player")}, wingman's log said it ${seen.wing.has("wrong password")}, its page ${told}`);
+  await browser.close();
+  process.exit(refused ? 0 : 1);
 }
 await browser.close();
 const ok = (noHost || seen.host.has("connected as player")) && seen.wing.has("connected to ") && (noHost || chatOk);
