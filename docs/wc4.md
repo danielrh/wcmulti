@@ -98,18 +98,53 @@ What differs besides the addresses is in the table too:
 - the speed: WC3's at the ship (+0x5C), WC4's in the flight model (the ship's +0xD4, its +0x3C);
 - the wingmen's names: WC3's begin the object's name (HOBBES), WC4's are inside it (a1maniac).
 
-WC4's entries so far: the player's ship [0x4BD1AC]; a ship's update 0x467120 (thiscall), its brain's think at
-0x46777E (back at 0x467788 with 1, as WC3's), after its flight model 0x4678DB (ESI the ship in both); position +0x28,
-orientation +0x34 (WC3's); the guns: WC3's records (name +0, kind +9, hardpoint +0x0C, ship +0x24, weapons +0x3C),
-the weapons system the ship's +0xD8, fire(gun) 0x42D250 (thiscall); the gameflow's code, flags and registers and
-execute 0x419490.  Found, not used yet: save(slot, description) 0x4515C0 and load(slot) 0x451D60 (cdecl, slots 0..104;
-the death screen's "Replay the Mission" loads slot 100); the flight's exit flag [0x4B39C4] (1 flying; 8 PLAY_MOVIE);
-the dispatcher's refresh 0x401A90 (every frame, in flight too); WC3_BRAINLOG=1 logs the brains' results.
+WC4's entries (all checked natively with `scripts/wc4net-duo.sh`, two machines over TCP, both from boot):
 
-Natively: `scripts/wc4net-duo.sh` (two machines over TCP, both to the first flight).
+- Flying together: the player's ship [0x4BD1AC]; a ship's update 0x467120 (thiscall), its brain's think at 0x46777E
+  (back at 0x467788 with 1, as WC3's), after its flight model 0x4678DB (ESI the ship in both); position +0x28,
+  orientation +0x34 (WC3's).  On each machine Maniac's ship (a1maniac) is the other pilot's.
+- Guns: WC3's records (name +0, kind +9, hardpoint +0x0C, ship +0x24, weapons +0x3C), the weapons system the ship's
+  +0xD8, fire(gun) 0x42D250 (thiscall).
+- Missiles: WC3's hardpoints, 0x38 apart from the weapons' +0x1C, as many as the weapons type's +0xC; launch(hp)
+  0x438880, made by name with 0x42F850, references set with 0x482050; the missile: target +0x94, life +0x80, owner
+  +0x74, weapons +0x84, side +0x70, kind +0xB8; its update 0x439C50, destructor 0x439840, its type's hits? 0x4398D0.
+  Each machine's missiles are launched on the others' at the same target (the pirates by name, a pilot as @seat); a
+  copy ends with its authority's.
+- Hits: the frame's contacts 0x412090(a, b) (thiscall on [0x4C5238]; two objects whose shapes meet, either order) are
+  WC3's collide: a pilot's ship is hit only on its own machine, the AI's only on the host, a missile's copy hits
+  nothing, the CHEAT callsign's ship never.
+- Deaths: a ship's +0x84 set (its update then makes the explosion and counts +0xCC down from 0x300): the host's AI
+  ships blown up are blown up on the guests.  The player's own flag [0x4BD1F0] is set only at the end of its ship's
+  spin (+0xC0 nonzero: out of control, its brain no longer called) as the flight ends with status 4: each machine
+  tells its ship blown up then (Wc3Event 3), the others blow up their copy.
+- The autopilot: the A key's command 0x404FA0(0) (stdcall; the camera AUTOPILT; at the last nav point with the
+  mission done it ends the flight, [0x4B39C4] = 2): the host's told, a guest's made after it.  Both machines went
+  through the same mid-flight scene (the Seether at the jump buoy) into the flight's next part together.
+- The flight's end: [0x4B39C4] (WC3's status: 1 flying, 2 landed, 3 ejected, 4 blown up; 8 PLAY_MOVIE and others
+  WC4's own): the host's leaving 1 lands the guests.
+- The story: a room's code (a CODE chunk loaded at index 0, FACE0032 <room id>, the ids negative: the hangar -12) run
+  from 0x454BF3; a hotspot's click (0x429AA0, the gump class's method: its id to register 6, execute(its code, -1))
+  from 0x429B20; the room's event loop 0x49D930 asks 0x49D2B0 for each event: our calls into the game are made there.
+  WC4's table follows every click of the host's (WC3 only the briefing, the wingman and the flight deck): a guest idle
+  in that room runs the same code, its own clicks swallowed.  A scene (statement 0x2D n, or 0x13 n then 0x18) is
+  played by 0x42B5F0 on 0x4C23D0, its choice back in EAX at 0x4198FD (put in register 0 for the 0x16 .. 0x17 blocks):
+  the host's choices are sent in order (Wc3Choice) and a guest's are replaced by them; a guest there first waits (its
+  thread asleep 40 ms at a time, W32_SleepAt), three minutes at most.  Checked: the opening's choices and those after
+  the first flight the host's on the guest; the host's "Take shuttle to Confed HQ" in the hangar followed, both
+  machines through the shuttle's scene into the same room at Confed HQ.
+- The campaign: save(slot, description) 0x4515C0 and load(slot) 0x451D60 (cdecl, slots 0..104; the game's autosave
+  is slot 102, the death screen's "Replay the Mission" loads 100), its files beside WC4DVD.EXE: WC3's way (a guest at
+  another point of the story takes the host's save, slot 99).  Not yet tried in WC4.
+- The built-in pad: the Win32 layer's joyGetDevCapsA / joyGetPosEx read DOSBox's joystick 1.
+
+WC3_BRAINLOG=1 logs the brains' results.  In the browser: `scripts/web-wc4duo.mjs` (two pages in one profile that
+keeps the game, a room of a local lobby server; "WC4 DUO OK").
+
+The Win32 layer charges a call's work in emulated time (W32_ChargeMs, cycles owed and taken from the CPU's next
+slices): WC4's rooms redraw the window with a whole StretchDIBits in a loop with no clock of their own, which had
+stopped the emulated clock (4 ms for 640x480 now).
 
 ## 7. Next
 
-The rest of WC3's features need their WC4 places: collide (hits decided by one game), a ship's death (blown up on the
-others' screens), missiles (launch, the hardpoints), the autopilot and the flight's end, the ship maker (more than two
-pilots), and the gameflow's rooms, clicks and the movies' choices led by the host; the campaign by the saves above.
+Rooms of three or four (the ship maker: WC3's makes a ship for each pilot past the wingman's); the campaign's
+transfer tried in WC4; a mission with no Maniac (the other pilot needs a ship of the mission's).

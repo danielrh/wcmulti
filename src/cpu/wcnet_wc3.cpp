@@ -260,6 +260,7 @@ const FnConv kWc4Convs[] = {
     { 0x482050, kConvThis, 2 },     // set(&reference, object): the reference's method
     { 0x412090, kConvThis, 3 },     // contact(a, b): the frame's contacts' method (a ship hit: collide's place)
     { 0x404FA0, kConvStd, 1 },      // autopilot(0): the A key's (stdcall)
+    { 0x43FF30, kConvThis, 6 },     // spawn(type, name, &position, &orientation, speed): a mission's ship made (thiscall)
 };
 
 GameTable wc4_table() {
@@ -283,6 +284,11 @@ GameTable wc4_table() {
     // the campaign: save(slot 0..104, description) 0x4515C0 and load(slot) 0x451D60 (cdecl), C:\000000NN.WSG and the
     // index C:\WSG_NDX.WSG beside the program (the game's own autosave: slot 102)
     t.kFnSave = 0x4515C0; t.kFnLoad = 0x451D60; t.driveFile = "WC4DVD.EXE";
+    // more pilots: a ship made for each past Maniac's, as the mission makes its own (0x43FF30: made by its type's name
+    // with 0x42F850, its name (8 bytes) to +4, position and orientation, a speed if not 0, its brain registered, put
+    // in the world; thiscall, the object unused: the world's list given); a ship's type at +0x24, the type's name at
+    // its +0x3C (HELLCAT, RAZOR)
+    t.kFnMakeShip = 0x43FF30; t.kWorld = 0x4CCBF0; t.kObjType = 0x24; t.kTypeName = 0x3C;
     t.kObjPos = 0x28; t.kObjMat = 0x34;
     t.kCollideFirstArg = 0; t.kCollideShipArg = 1; t.kCollideOtherArg = 2;
     t.kMissileHitsMslArg = 1; t.kMissileHitsOtherArg = 2;
