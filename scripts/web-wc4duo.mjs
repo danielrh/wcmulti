@@ -6,7 +6,8 @@
 // the host ends the flight (the guest lands), then clicks "Take shuttle to Confed HQ" in the hangar: the guest follows.
 // Checked: the guest joined; its scenes' choices the host's; each flies the other as Maniac's ship (positions from
 // reports); each one's missile launched on the other's game at the same pirate; the host's kill made on the guest's;
-// the guest landed when the host's flight ended; the guest followed the host's click in the hangar.  Voice (VOICE=1):
+// the guest landed when the host's flight ended; the guest followed the host's click in the hangar.  The profile's
+// WC4 saves are forgotten first (KEEP_SAVES=1: kept), so both games start from the opening.  Voice (VOICE=1):
 // both pages opt in before Fly, the links up both ways with sound while the games fly.  The canvases every 10 s in
 // SHOT_DIR.  Ends "WC4 DUO OK".
 //
@@ -86,6 +87,15 @@ const guest = await openPage("guest", guestScript, "GUESTCHEAT");
 const pages = [host, guest];
 for (const p of pages) {
   await p.page.waitForFunction(() => document.getElementById("roster").children.length >= 2, null, { timeout: 60000 }).catch(() => {});
+}
+// (a kept autosave would start both games at the Duty Roster: the page's saves of WC4 forgotten first, KEEP_SAVES=1 not)
+if (process.env.KEEP_SAVES !== "1") {
+  const gone = await host.page.evaluate(() => {
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith("wcsave:wc4:"));
+    for (const k of keys) localStorage.removeItem(k);
+    return keys.length;
+  });
+  console.log(`${stamp()} the profile's WC4 saves forgotten (${gone})`);
 }
 for (const p of pages) {
   await p.page.evaluate(() => { const b = document.getElementById("fullStart"); if (b && b.checked) b.click(); });
