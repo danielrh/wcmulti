@@ -1491,6 +1491,110 @@ static bool hostile_cast_name(const std::string &c);
 static bool g_scriptStickOn;                 // !privstick: the page's stick, said every tick as the page does
 static double g_scriptStickX, g_scriptStickY;
 static void tap_step();
+// The flight's frames stopped while in flight -- a crew's gunner stuck in a jump on a dark, unchanging picture, its game
+// still taking the room's messages (the soak, 2026-12-04: four of its first five cycles; the user's "black screen"
+// after a jump): where the CPU spends its time then, sampled 2 s every tick, with the call chain by BP, every 30 s
+extern double g_flightFrameAt;
+static void stall_watch(double now) {
+    static double sampleUntil = -1, toldAt = -1e9;
+    static std::map<Bit32u, unsigned> hist;
+    static unsigned stalls;
+    const bool stalled = priv_in_flight() && g_flightFrameAt > 0 && now - g_flightFrameAt > 8000;
+    if (!stalled) {
+        if (sampleUntil >= 0 || toldAt > 0) { sampleUntil = -1; hist.clear(); }
+        if (toldAt > 0 && priv_in_flight() && now - g_flightFrameAt < 1000) {
+            wclog(1, "Privateer: the flight's frames go on again (stall %u)", stalls);
+            toldAt = -1e9;
+        }
+        return;
+    }
+    if (sampleUntil < 0) {
+        if (now - toldAt < 30000) return;
+        sampleUntil = now + 2000;
+        hist.clear();
+    }
+    const Bit16u cseg = SegValue(cs);
+    const Bit32u key = ((Bit32u)(Bit16u)(cseg - g_privLoadSeg) << 16) | (Bit16u)reg_ip;
+    if (hist.size() < 256 || hist.count(key)) hist[key]++;
+    if (now < sampleUntil) return;
+    std::vector<std::pair<unsigned, Bit32u> > top;
+    unsigned all = 0;
+    for (std::map<Bit32u, unsigned>::const_iterator it = hist.begin(); it != hist.end(); ++it) { top.push_back(std::make_pair(it->second, it->first)); all += it->second; }
+    std::sort(top.rbegin(), top.rend());
+    char where[240];
+    int at = 0;
+    for (size_t i = 0; i < top.size() && i < 8 && at < (int)sizeof(where) - 24; i++) {
+        at += snprintf(where + at, sizeof(where) - at, " %04X:%04X x%u", (unsigned)(top[i].second >> 16), (unsigned)(top[i].second & 0xFFFF), top[i].first);
+    }
+    char chain[200];
+    int ca = 0;
+    const PhysPt stack = SegPhys(ss);
+    Bit16u bp = reg_bp;
+    for (int i = 0; i < 10 && ca < (int)sizeof(chain) - 12; i++) {
+        const Bit16u rip = mem_readw(stack + (Bit16u)(bp + 2)), rcs = mem_readw(stack + (Bit16u)(bp + 4));
+        ca += snprintf(chain + ca, sizeof(chain) - ca, " %04X:%04X", (Bit16u)(rcs - g_privLoadSeg), rip);
+        const Bit16u next = mem_readw(stack + bp);
+        if (next <= bp) break;
+        bp = next;
+    }
+    if (!ca) snprintf(chain, sizeof(chain), " -");
+    toldAt = now;
+    sampleUntil = -1;
+    wclog(1, "Privateer: STALL %u: no flight frame for %.1f s (in flight: ship ds:%04X); the CPU at (load-relative, %u samples):%s; "
+          "now cs:ip %04X:%04X (raw %04X), ss:sp %04X:%04X, bp %04X; frames by BP:%s; view %d; %s", ++stalls, (now - g_flightFrameAt) / 1000.0,
+          priv_r16(kPlayerShip), all, where, (Bit16u)(cseg - g_privLoadSeg), (Bit16u)reg_ip, cseg, SegValue(ss), (Bit16u)reg_sp, (Bit16u)reg_bp,
+          chain, priv_view(), priv_crew_stall_state().c_str());
+    // (the user, 2026-12-04: "We will need to debug this freeze. It's the key thing. Can we get stack trace and locals
+    // and pc": the registers, the code at the hottest places, every frame's return, arguments and locals, the stack's
+    // top -- hex for scripts/wcexe.py; natively the data and stack segments to WCNET_DUMP_DIR too)
+    auto hex = [](PhysPt a, int n) {
+        std::string h;
+        char b[4];
+        for (int i = 0; i < n; i++) { snprintf(b, sizeof b, "%02X", mem_readb(a + i)); h += b; if (i % 2 == 1) h += ' '; }
+        return h;
+    };
+    wclog(1, "Privateer: STALL %u registers: ax %04X bx %04X cx %04X dx %04X si %04X di %04X ds %04X es %04X ss %04X sp %04X bp %04X cs %04X ip %04X "
+          "flags %04X (the load at %04X, the data segment %04X)", stalls, (Bit16u)reg_ax, (Bit16u)reg_bx, (Bit16u)reg_cx, (Bit16u)reg_dx, (Bit16u)reg_si,
+          (Bit16u)reg_di, SegValue(ds), SegValue(es), SegValue(ss), (Bit16u)reg_sp, (Bit16u)reg_bp, cseg, (Bit16u)reg_ip, (Bit16u)reg_flags,
+          g_privLoadSeg, g_ds);
+    for (size_t i = 0; i < top.size() && i < 3; i++) {
+        const Bit16u rcs = (Bit16u)((top[i].second >> 16) + g_privLoadSeg), rip = (Bit16u)(top[i].second & 0xFFFF);
+        const PhysPt a = ((PhysPt)rcs << 4) + (Bit16u)(rip - 16);
+        wclog(1, "Privateer: STALL %u code at %04X:%04X (raw %04X:%04X) from 16 bytes before: %s", stalls, (unsigned)(top[i].second >> 16), rip, rcs, rip,
+              hex(a, 48).c_str());
+    }
+    bp = reg_bp;
+    for (int i = 0; i < 10; i++) {
+        const Bit16u rip = mem_readw(stack + (Bit16u)(bp + 2)), rcs = mem_readw(stack + (Bit16u)(bp + 4));
+        wclog(1, "Privateer: STALL %u frame %d: bp %04X, returns to %04X:%04X (raw %04X); arguments [bp+6..]: %s; locals [bp-32..bp-1]: %s", stalls, i,
+              bp, (Bit16u)(rcs - g_privLoadSeg), rip, rcs, hex(stack + (Bit16u)(bp + 6), 16).c_str(), hex(stack + (Bit16u)(bp - 32), 32).c_str());
+        const Bit16u next = mem_readw(stack + bp);
+        if (next <= bp) break;
+        bp = next;
+    }
+    for (int k = 0; k < 4; k++) {
+        wclog(1, "Privateer: STALL %u stack ss:%04X: %s", stalls, (Bit16u)(reg_sp + 64 * k), hex(stack + (Bit16u)(reg_sp + 64 * k), 64).c_str());
+    }
+    const char *dir = getenv("WCNET_DUMP_DIR");
+    if (dir && dir[0]) {
+        const std::string base = std::string(dir) + "/stall" + std::to_string(stalls);
+        FILE *f = fopen((base + "-ds.bin").c_str(), "wb");
+        for (Bit32u o = 0; f && o < 0x10000; o++) fputc(mem_readb(((PhysPt)g_ds << 4) + o), f);
+        if (f) fclose(f);
+        f = fopen((base + "-ss.bin").c_str(), "wb");
+        for (Bit32u o = 0; f && o < 0x10000; o++) fputc(mem_readb(stack + o), f);
+        if (f) fclose(f);
+        f = fopen((base + "-mem.bin").c_str(), "wb");
+        for (Bit32u o = 0; f && o < 0xA0000; o++) fputc(mem_readb(o), f);      // (the first 640 KB: every segment's code and data)
+        if (f) fclose(f);
+        wclog(1, "Privateer: STALL %u memory: %s-{ds,ss,mem}.bin", stalls, base.c_str());
+    }
+    const char *rel = getenv("PRIVSTALLRELEASE");
+    if (rel && atoi(rel)) {
+        wclog(1, "Privateer: STALL %u: the soak's held keys let go (PRIVSTALLRELEASE): %s", stalls, priv_crew_stall_state().c_str());
+        priv_crew_stall_release();
+    }
+}
 void priv_tick() {
     priv_session_tick();
     priv_crew_tick();
@@ -1508,6 +1612,7 @@ void priv_tick() {
     }
     watch_tick();
     tap_step();
+    stall_watch(now);
     if (now < g_nextReportMs) {
         return;
     }

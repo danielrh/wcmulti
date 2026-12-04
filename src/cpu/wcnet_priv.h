@@ -326,6 +326,8 @@ void priv_ships_file_opened(const char *fullname, Bit16u entry);
 void priv_ships_file_closed(Bit16u entry);
 // Its tick (from priv_tick).
 void priv_crew_tick();
+std::string priv_crew_stall_state();
+void priv_crew_stall_release();          // (the soak's held keys let go: PRIVSTALLRELEASE=1, a test of the stall's cause)     // (the stall watcher's line: role, open files, the soak's keys)
 // At stub273:0020, the game about to build the base's ship (ovr273:0000).
 void priv_crew_ship_load();
 bool priv_crew_script_item(const std::string &item, double t);

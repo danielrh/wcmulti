@@ -1546,6 +1546,25 @@ void priv_crew_frame() {
     }
 }
 
+void priv_crew_stall_release() {
+    // (a test of the stall's cause: the soak's held keys let go -- the trigger, Tab, a key of its sequence)
+    if (g_bot.firing) bot_trigger(false);
+    if (g_jl.burning) jl_burner(false);
+    if (g_soakKeyDown >= 0) { KEYBOARD_AddKey((KBD_KEYS)g_soakKeyDown, false); g_soakKeyDown = -1; }
+}
+
+std::string priv_crew_stall_state() {
+    // (for the stall watcher: our role and turret, the files the game has open, the soak's keys and trigger)
+    std::string out = "role " + std::to_string(g_role) + " turret " + std::to_string(g_flight.seat) + ", open files:";
+    for (std::map<Bit16u, OpenFile>::const_iterator it = g_files.begin(); it != g_files.end(); ++it) out += " " + it->second.name;
+    if (g_files.empty()) out += " none";
+    out += ", soak keys waiting " + std::to_string(g_soakKeys.size()) + (g_soakKeyDown >= 0 ? " (one held)" : "");
+    out += g_bot.firing ? ", the trigger held" : "";
+    out += g_jl.burning ? ", Tab held" : "";
+    if (g_jl.on) out += ", pilot's loop state " + std::to_string((int)g_jl.state);
+    return out;
+}
+
 int priv_crew_system_id() {
     return priv_in_flight() ? g_flight.systemId : 0;        // (as the last frame read it)
 }
