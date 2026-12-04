@@ -111,7 +111,7 @@ for (let t = 10; t <= seconds; t += 10) {
 }
 const has = (p, re) => p.logs.some((l) => re.test(l));
 check(has(host, /WC3: HOST at room/), "host: the room's host");
-check(has(host, /GUESTCHEAT joined as pilot 2/), "host: the guest joined");
+check(has(host, /GUESTCHEAT joined as pilot \d/), "host: the guest joined");
 check(has(guest, /WC3: following the host: gump 4's code/), "guest: followed the host into the briefing");
 check(has(guest, /WC3: following the host: gump 5's code/), "guest: took the wingman the host chose");
 check(has(guest, /WC3: following the host: gump 19's code/), "guest: followed the host to the flight deck");
@@ -120,7 +120,7 @@ check(has(guest, /HOSTCHEAT launched: launching/), "guest: launched when the hos
 check(has(guest, /WC3: our autopilot \(2 of the host's 2\)/), "guest: made the host's autopilot (the launch and nav 1)");
 check(has(guest, /wc3: object [0-9a-f]+ Darket#1/) && has(host, /wc3: object [0-9a-f]+ Darket#1/), "both: the same two Darkets at nav 1");
 check(has(guest, /WC3: HOSTCHEAT: Form on me/), "guest: the host's line on its screen (the comms prompt's channel)");
-check(has(guest, /wc3: our IRMISS missile at Darket#1: told/) && has(host, /wc3: @1's IRMISS missile launched here at Darket#1/),
+check(has(guest, /wc3: our IRMISS missile at Darket#1: told/) && has(host, /wc3: @\d's IRMISS missile launched here at Darket#1/),
   "host: the guest's missile launched from its ship there, at the same Darket (an IRMISS: the hardpoint given them)");
 check(has(guest, /wc3: the flight ended as landed/), "guest: landed when the host did");
 const flights = (p) => p.logs.filter((l) => /WC3 flight:/.test(l));
@@ -130,10 +130,17 @@ if (VOICE) {
     `voice: every page's links up with sound coming in while the games fly (${JSON.stringify(voiceSeen)})`);
 }
 if (third) {
-  check(has(host, /THIRDCHEAT joined as pilot 3/), "host: the third pilot joined");
+  // (the guests' seats are whichever page joined first: 2 and 3 either way)
+  const seatOf = (re) => { const l = host.logs.find((x) => re.test(x)); return l ? Number(/pilot (\d)/.exec(l)[1]) : 0; };
+  const guestSeat = seatOf(/GUESTCHEAT joined as pilot \d/), thirdSeat = seatOf(/THIRDCHEAT joined as pilot \d/);
+  check(thirdSeat >= 2 && guestSeat >= 2 && thirdSeat !== guestSeat, `host: the third pilot joined (pilot ${thirdSeat}; the guest pilot ${guestSeat})`);
   check(has(third, /wc3: launched/), "third: launched");
-  check(has(host, /wc3: pilot 3's ship made here/) && has(guest, /wc3: pilot 3's ship made here/), "host and guest: a ship made for the third pilot");
-  check(has(third, /wc3: pilot 2's ship made here/) && has(third, /wc3: pilot 1 flies the wingman's ship here/), "third: the host in the wingman's ship, a ship made for the guest");
+  const made = (p, n) => has(p, new RegExp(`wc3: pilot ${n}'s ship made here`));
+  const wing = (p, n) => has(p, new RegExp(`wc3: pilot ${n} flies the wingman's ship here`));
+  // (the first other pilot by seat flies the wingman's ship; the other one gets a ship made)
+  check(made(host, 3) && wing(host, 2), "host: the guest of seat 2 in the wingman's ship, a ship made for seat 3");
+  check(made(guest, guestSeat === 2 ? 3 : 2) && wing(guest, 1) && made(third, thirdSeat === 2 ? 3 : 2) && wing(third, 1),
+    "guests: the host in the wingman's ship, a ship made for the other guest");
 }
 for (const p of pages) {
   console.log(`${stamp()} [${p.who}] ${flights(p).slice(-2).map((l) => l.replace(/^.*WC3 flight: /, "")).join(" || ")}`);

@@ -7,7 +7,9 @@
 // the page's saved copy, by the Game menu).  PAD=1: a pad (navigator.getGamepads mocked: a standard pad) picked Built in
 // before Fly is the game's joystick (docs/wc3.md 5.5): the page's JOY0.DAT and WC3.CFG, the game made calibrated, the
 // readings exact; in flight the stick held right turns the ship (our heading, logged every 5 s, changes), centred it
-// holds, the trigger fires.
+// holds, the trigger fires.  SAVE=1 (with ROUTE=0): the game saves in slot 3 in its rooms (the !w3save aid: the game's
+// own save, as a Main Terminal's Duty Logs does), the page's Save games list has 00000003.WSG and WSG_NDX.WSG, WC3's
+// own hint, and "Download save games" gives a zip of them (its files' sizes those the game wrote).
 //
 //   node scripts/web-wc3.mjs PAGE_URL SETUP.EXE SETUP-1.BIN [seconds] [extra key script]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, PAGE_ENV ("KEY=value ..." for the emulator), USER_DATA (a profile kept
@@ -21,14 +23,16 @@ const route = "6:esc,10:esc,15:!mouse=0.5:0.9,16:!button=0:1,16.2:!button=0:0,27
   + "27.7:!button=0:0,32:esc,34:esc,37:!mouse=0.12:0.46,37.5:!button=0:1,37.7:!button=0:0,52:!mouse=0.96:0.5,"
   + "52.5:!button=0:1,52.7:!button=0:0,92:a";
 const PAD = process.env.PAD === "1";
-const padMarks = PAD ? "104:!frame=padright,111:!frame=padcentre,122:!frame=padfire,124:!frame=padend" : "";
+const SAVE = process.env.SAVE === "1";
+const padMarks = PAD ? "104:!frame=padright,111:!frame=padcentre,122:!frame=padfire,124:!frame=padend"
+  : SAVE ? "6:esc,10:esc,20:!w3save=3:BROWSER TEST,30:!frame=saved" : "";
 const script = [process.env.ROUTE === "0" ? "" : route, padMarks, extra || ""].filter(Boolean).join(",")
   .split(",").sort((a, b) => parseFloat(a) - parseFloat(b)).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
 const shotDir = process.env.SHOT_DIR || ".";
 const opts = { headless: true, executablePath: process.env.CHROME || "/usr/bin/google-chrome",
-  args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"], viewport: { width: 1280, height: 1100 } };
+  args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"], viewport: { width: 1280, height: 1100 }, acceptDownloads: true };
 const context = process.env.USER_DATA ? await chromium.launchPersistentContext(process.env.USER_DATA, opts)
   : await (await chromium.launch(opts)).newContext({ viewport: opts.viewport });
 const t0 = Date.now();
@@ -123,7 +127,36 @@ if (PAD) {
   check(new Set(headings).size >= 3, "the stick turned the ship (its heading changed in flight)");
   check(headings.length >= 2 && headings[headings.length - 1] === headings[headings.length - 2], "centred, the heading holds");
 }
-for (let t = 10; t <= (PAD ? 0 : seconds); t += 10) {
+if (SAVE) {
+  await page.waitForFunction(() => document.querySelector("#log").textContent.includes("key script 30.0s"), null, { timeout: 600000, polling: 500 });
+  await page.waitForTimeout(6000);        // (the page keeps the save files every 4 s)
+  const listed = await page.$eval("#saveList", (el) => el.innerText);
+  const hint = await page.$eval("#saveHint", (el) => el.textContent);
+  const status = await page.$eval("#saveStatus", (el) => el.textContent);
+  console.log(`${stamp()} saves listed: ${listed.replace(/\n/g, " | ")}; status: ${status}`);
+  check(logs.some((l) => /wc3: saved in slot 3/.test(l)), "the game saved in slot 3 (its own save)");
+  check(/00000003\.WSG/.test(listed) && /WSG_NDX\.WSG/.test(listed), "the page lists 00000003.WSG and WSG_NDX.WSG under Save games");
+  check(/Main Terminal/.test(hint), "the hint is Wing Commander III's own (a Main Terminal's Duty Logs)");
+  const button = await page.$eval("#saveDownload", (el) => ({ disabled: el.disabled, shown: el.offsetParent !== null,
+    panel: !document.getElementById("saves").hidden }));
+  console.log(`${stamp()} the download button: ${JSON.stringify(button)}`);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 30000 }),
+    page.evaluate(() => document.getElementById("saveDownload").click())]);
+  const file = path.join(shotDir, download.suggestedFilename());
+  await download.saveAs(file);
+  const zip = fs.readFileSync(file);
+  // (a stored zip: each local header's name and size)
+  const inside = [];
+  for (let i = 0; i + 30 < zip.length;) {
+    if (zip.readUInt32LE(i) !== 0x04034b50) break;
+    const size = zip.readUInt32LE(i + 18), nameLen = zip.readUInt16LE(i + 26), extra = zip.readUInt16LE(i + 28);
+    inside.push(`${zip.toString("latin1", i + 30, i + 30 + nameLen)} ${size}`);
+    i += 30 + nameLen + extra + size;
+  }
+  console.log(`${stamp()} downloaded ${download.suggestedFilename()} (${zip.length} bytes): ${inside.join(", ")}`);
+  check(inside.includes("00000003.WSG 2882") && inside.some((x) => /^WSG_NDX\.WSG \d+$/.test(x)), "Download save games gives a zip of the save and the index");
+}
+for (let t = 10; t <= (PAD || SAVE ? 0 : seconds); t += 10) {
   await page.waitForTimeout(10000);
   await page.locator("#canvas").screenshot({ path: path.join(shotDir, `wc3-${t}.png`) }).catch(() => {});
 }
@@ -131,8 +164,10 @@ const heap2 = await page.evaluate(() => performance.memory ? performance.memory.
 console.log(`${stamp()} JS heap ${(heap2 / 1048576).toFixed(0)} MB in flight`);
 check(logs.some((l) => /read from this browser's storage as the game asks/.test(l)), "the image read from the browser's storage");
 check(logs.some((l) => /wc3: Wing Commander III found/.test(l)), "WC3.EXE running and found by the hooks");
-check(logs.some((l) => /wc3: room 16 entered/.test(l)), "the gameflow in Flight Control");
-check(logs.some((l) => /wc3: launched/.test(l)), "launched from the bay into space");
+if (!SAVE) {
+  check(logs.some((l) => /wc3: room 16 entered/.test(l)), "the gameflow in Flight Control");
+  check(logs.some((l) => /wc3: launched/.test(l)), "launched from the bay into space");
+}
 fs.writeFileSync(path.join(shotDir, "wc3.log"), logs.join("\n") + "\n");
 await context.close();
 console.log(failed ? `WC3 PAGE FAILED (${failed})` : "WC3 PAGE OK");
