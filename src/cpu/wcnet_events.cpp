@@ -304,6 +304,10 @@ public:
             if (spawned != -1 && entity_type(spawned) == ET_MISSILE && spawned < 32) {
                 g_predictedMissiles |= 1u << spawned;
             }
+            // (each waits for the host's echo; a host that sends none leaves them, and the oldest go)
+            if (g_pendingFires.size() >= 4096) {
+                g_pendingFires.pop_front();
+            }
             g_pendingFires.push_back(pf);
             Event ev;
             *ev.mutable_fire() = fire_;

@@ -1008,7 +1008,12 @@ impl Net {
             "ice" => {
                 let Some(link) = self.links.get_mut(&from) else { return };
                 match link.pending.as_mut() {
-                    Some(pending) => pending.push(payload["candidate"].clone()),
+                    // (candidates wait for the offer's answer; a link has a few dozen at most)
+                    Some(pending) => {
+                        if pending.len() < 256 {
+                            pending.push(payload["candidate"].clone())
+                        }
+                    }
                     None => add_candidate(&link.pc.clone(), &payload["candidate"]).await,
                 }
                 None

@@ -900,6 +900,7 @@ shell command still starts/stops the server or connects.  Useful environment:
 | `WCNET_LOG=0..3` | log verbosity (1 default; 2 per event; 3 full protocol) |
 | `MIS=<n> SERIES=<n>` | jump straight into a campaign mission (series 1.., mission 0.. within it; setting either variable is enough, so `MIS=0 SERIES=1` forces the first mission) |
 | `WCCALLSIGN`, `WCLASTNAME` | override the pilot identity |
+| `WCPASSWORD` | the game's password, for a room or a TCP game (none by default): each link's first message (`Auth` in `src/wc.proto`), sent as it is; a side with one takes nothing from a link until the other side's has come, the same, and a link with another, or with none, is told and closed ("wrong password" in both logs). The page sets it from the box beside **Private** |
 | `WCHOSTPILOT=0..7` | on a client: which of the eight named pilots the host's ship appears as (default: 3, Iceman; never the mission's wingman, who is the client's own player) |
 | `WCHOSTCALLSIGN` | on a client: the host's callsign, the name his ship goes by in the targeting computer (the page sets it from the room's roster; without it the host's first typed line brings it) |
 | `WCHELMETNAME=1` | on a client: leave the stand-in pilot's name on the helmet of the comm picture while the host's line is shown |

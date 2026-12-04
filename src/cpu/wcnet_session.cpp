@@ -1286,6 +1286,7 @@ public:
             if (!c->connected()) {
                 continue;
             }
+            msg.Clear();   // (a guest with nothing to say is not taken for the one before it, whose message this still held)
             if (c->conn.poll(CAT_CHAT, msg).ok() && msg.has_chat()) {
                 // (a guest speaks from its own ship, whatever its message says: ship 0 is the leader, whose name the
                 // other guests take from a chat)
@@ -2280,13 +2281,13 @@ private:
             }
             if (c->seat == SEAT_GUNNER) {
                 c->mannedTurret = frame.has_manned_turret() ? (int)frame.manned_turret() - 1 : -1;
-                for (int i = 0; i < frame.event_size(); i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
                     if (frame.event(i).has_turret()) {
                         enqueue_turret_fire(frame.event(i).turret());
                     }
                 }
             } else {
-                for (int i = 0; i < frame.event_size(); i++) {
+                for (int i = 0; i < frame.event_size() && i < kEventsMost; i++) {
                     if (frame.event(i).has_copilot()) {
                         apply_copilot(c, frame.event(i).copilot().action());
                     }
@@ -3696,7 +3697,7 @@ private:
         }
         if (frame.humans_size() > 0) {
             std::set<int> humans;
-            for (int i = 0; i < frame.humans_size(); i++) {
+            for (int i = 0; i < frame.humans_size() && i < 256; i++) {   // (a room's pilots: a few)
                 humans.insert((int)frame.humans(i));
             }
             if (humans != humans_) {

@@ -1577,6 +1577,8 @@ function chatLine(html, cls) {
   div.innerHTML = html;
   const el = $("chatLog");
   el.appendChild(div);
+  // (a room's chat keeps its last 500 lines: one kept growing with every line anybody sent)
+  while (el.childElementCount > 500) el.removeChild(el.firstElementChild);
   el.scrollTop = el.scrollHeight;
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));

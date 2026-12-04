@@ -797,8 +797,9 @@ message PrivState {
 // message each side sends on a link, before any of the game's.  A side with
 // a password takes nothing from a link until this has come with the same
 // one, and closes a link whose first message is another or whose password
-// differs; a side with none ignores it.  Sent as it is: it keeps strangers
-// out of a game, and is no secret from whoever carries the link.
+// differs; a side with none closes a link that brings one (the other side
+// would take nothing from it).  Sent as it is: it keeps strangers out of a
+// game, and is no secret from whoever carries the link.
 message Auth {
     optional string password = 1;
     // Sent, with no password, by a side about to close the link over it: the

@@ -355,7 +355,8 @@ class HallNet {
       } else if (payload.kind === "ice") {
         const link = this.links.get(from);
         if (!link) return;
-        if (link.pending) link.pending.push(payload.candidate);
+        // (candidates wait for the offer's answer; a link has a few dozen at most, and no more than 256 wait)
+        if (link.pending) { if (link.pending.length < 256) link.pending.push(payload.candidate); }
         else await link.pc.addIceCandidate(payload.candidate || undefined).catch(() => { /* a candidate of an older attempt */ });
       }
     } catch (e) { this.log(`lobby: connecting to pilot ${from + 1}: ${e && e.message ? e.message : e}`); }
