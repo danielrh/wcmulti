@@ -18,6 +18,8 @@ mkdir -p "$OUT/demos"
 (cd "$FROM" && find . -type f ! -name wc.tar.gz ! -path './quick/*' ! -path './site/*' -print0) | while IFS= read -r -d '' f; do
     mkdir -p "$OUT/$(dirname "$f")" && cp -f "$FROM/$f" "$OUT/$f"
 done
+# (the visitor counter is fireflyk64.github.io's, its script at that site's top -- scripts/goatcounter.py: not this site's)
+sed -i '/<script data-goatcounter=/d' "$OUT/index.html"
 list=""
 for g in $GAMES; do
     [ -n "${ZIP[$g]:-}" ] || { echo "unknown game: $g" >&2; exit 2; }
