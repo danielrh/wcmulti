@@ -48,7 +48,7 @@ async function open(name, callsign, before) {
   // (KEYSCRIPT: a key script for both pages, from the first frame in space -- PERF's fight: "2:a,20:!tail=foe:300,...")
   if (process.env.KEYSCRIPT) u.searchParams.set("env.WCNET_KEYSCRIPT", process.env.KEYSCRIPT);
   // (HIRES=1: the High resolution (2x) box ticked, as remembered -- src/cpu/wcnet_wch.cpp)
-  if (process.env.HIRES === "1") await page.addInitScript(() => { try { localStorage.setItem("wc:wcHires", "1"); } catch (e) { /* fresh */ } });
+  if (process.env.HIRES === "1") await page.addInitScript(() => { try { localStorage.setItem("wc:wcHires2x", "1"); localStorage.setItem("wc:wcClearText", "1"); } catch (e) { /* fresh */ } });
   await page.goto(u.toString());
   const hiddenBefore = await page.$eval("#firstnameLabel", (el) => el.hidden);
   await page.setInputFiles("#gamefile", process.env.GAME_FILE);

@@ -1315,7 +1315,7 @@ function renderMission() {
   $("privMouseLabel").hidden = !isPriv() && !isArmada();
   $("privMouseLabel").title = isArmada() ? ARM_MOUSE_TITLE : PRIV_MOUSE_TITLE;
   $("armHiresLabel").hidden = !isArmada();
-  $("wcHiresLabel").hidden = !wcHiresGame();
+  $("wcHiresLabel").hidden = $("wcClearTextLabel").hidden = !wcHiresGame();
   $("privFFLabel").hidden = !isPriv() || one || privCrewRoom();     // (one ship: nobody to hit)
   $("privFF").disabled = !isHost();       // (the host's counts, as Collide's)
   $("privWavesLabel").hidden = !isPriv() || one;     // (alone: the game's own waves anyway)
@@ -2890,20 +2890,27 @@ $("armHires").addEventListener("change", () => {
   if (M && M._wc_web_arm_hires && isArmada()) M._wc_web_arm_hires(armHiresLevel());
 });
 // Wing Commander 1 at 640 x 400 (the user, 2026-11-27: "take the 640x480 technology from privateer and backport it to wing
-// commander 1"; "we must make sure not to break classic WC1"): off unless ticked, WCHIRES at the launch and
+// commander 1"; "we must make sure not to break classic WC1"): WCHIRES at the launch and
 // wc_web_wc_hires while flying; the ` key cycles all, the space alone and the game's own in the emulator
 // (src/cpu/wcnet_wch.cpp).  WC.EXE itself (The Secret Missions 2's addresses are not mapped yet).
-const WC_HIRES_KEY = "wc:wcHires";
-try { $("wcHires").checked = localStorage.getItem(WC_HIRES_KEY) === "1"; } catch (e) { /* off */ }
+// Two boxes for the three levels (the user, 2026-12-13: "make 2 separate checkboxes '2x' and 'cleartext' and have them
+// correspond to the 3 levels (if only cleartext is checked treat it as default low rez) default the 2x on default the
+// cleartext off for the time being...both together is running a bit slow"): 2x alone = the space (level 1), both = all
+// (level 2), neither or Cleartext alone = the game's own.  New keys, so that everybody starts from these defaults.
+const WC_HIRES_KEY = "wc:wcHires2x", WC_CLEAR_KEY = "wc:wcClearText";
+try { $("wcHires").checked = localStorage.getItem(WC_HIRES_KEY) !== "0"; } catch (e) { /* on */ }
+try { $("wcClearText").checked = localStorage.getItem(WC_CLEAR_KEY) === "1"; } catch (e) { /* off */ }
 // (a Wing Commander split screen's games: each at 640 x 400 -- the user's "2 640x400 windows side by side" -- whatever
 // the box says in this browser, which keeps it)
 if (SPLIT_WC) $("wcHires").checked = true;
-const wcHiresLevel = () => ($("wcHires").checked ? 2 : 0);
-$("wcHires").addEventListener("change", () => {
-  try { localStorage.setItem(WC_HIRES_KEY, $("wcHires").checked ? "1" : "0"); } catch (e) { /* not kept */ }
-  const M = running && window.DOSBox;
-  if (M && M._wc_web_wc_hires && wcHiresGame()) M._wc_web_wc_hires(wcHiresLevel());
-});
+const wcHiresLevel = () => (!$("wcHires").checked ? 0 : $("wcClearText").checked ? 2 : 1);
+for (const [id, key] of [["wcHires", WC_HIRES_KEY], ["wcClearText", WC_CLEAR_KEY]]) {
+  $(id).addEventListener("change", () => {
+    try { localStorage.setItem(key, $(id).checked ? "1" : "0"); } catch (e) { /* not kept */ }
+    const M = running && window.DOSBox;
+    if (M && M._wc_web_wc_hires && wcHiresGame()) M._wc_web_wc_hires(wcHiresLevel());
+  });
+}
 // (Privateer's friendly fire between pilots, the host's counts: src/cpu/wcnet_priv_session.cpp, ff_from_env)
 const PRIV_FF_KEY = "wc:privFF";
 try { const v = localStorage.getItem(PRIV_FF_KEY); if (["targeted", "always", "never"].includes(v)) $("privFF").value = v; } catch (e) { /* the first */ }
@@ -3251,7 +3258,7 @@ async function start(fromGesture) {
     if (isPriv()) env.WCPRIVMOUSEINVERT = $("privMouseInvert").checked ? "1" : "0";
     if (isPriv() && privHiresLevel()) env.WCPRIVHIRES = privHiresLevel() === 2 ? "1" : "space";
     if (isArmada() && armHiresLevel()) env.WCARMHIRES = "1";
-    if (wcHiresGame() && wcHiresLevel()) env.WCHIRES = "1";
+    if (wcHiresGame() && wcHiresLevel()) env.WCHIRES = wcHiresLevel() === 2 ? "1" : "space";
     if (isPriv() && PRIV_CLASSIC) env.WCPRIVCLASSIC = "1";
     if (isPriv() && together) env.WCPRIVFF = $("privFF").value;
     if (isPriv() && together) env.WCPRIVWAVES = $("privWaves").value;

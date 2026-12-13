@@ -42,7 +42,7 @@ async function open(name, callsign) {
   const u = new URL(pageUrl);
   for (const [k, v] of Object.entries({ room, server: lobbyUrl, callsign, "env.MIS": MIS, "env.SERIES": SERIES,
                                         "env.WCNET_AUTOKEYS": "1", "env.WCNET_KEYSCRIPT": FIGHT })) u.searchParams.set(k, v);
-  await page.addInitScript(() => { try { localStorage.setItem("wc:wcHires", "1"); } catch (e) { /* fresh */ } });
+  await page.addInitScript(() => { try { localStorage.setItem("wc:wcHires2x", "1"); localStorage.setItem("wc:wcClearText", "1"); } catch (e) { /* fresh */ } });
   await page.goto(u.toString());
   await page.waitForFunction(() => /^(ready|error)$/.test(document.getElementById("sourceStatus").dataset.state || ""), null, { timeout: 300000 });
   await page.waitForFunction(() => !document.getElementById("lobby").hidden && !document.getElementById("fly").disabled, null, { timeout: 120000 });

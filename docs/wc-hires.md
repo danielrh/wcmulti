@@ -10,9 +10,12 @@ brought back to the game its library grew from.  WC.EXE, SM2.EXE, WC2.EXE, SO1.E
   sprites and higher resolution target reticle. Then we can look at fonts as well and top down wireframes."
   640 x 400 as Privateer's, square pixels.
 * "we must make sure not to break classic WC1 and so that the ` returns to the current mode. that game was the first
-  and is the most fragile": off unless the page's **High resolution (2x)** box is ticked (`WCHIRES=1` at the launch,
+  and is the most fragile": the page's **2x** box (`WCHIRES=space` or `1` at the launch,
   `wc_web_wc_hires(level)` while running).  Unticked, none of this runs and its places are not even watched; the `
-  key is the game's as it always was.  Ticked, ` cycles the levels.
+  key is the game's as it always was.  Ticked, ` cycles the levels, from the highest the boxes ask for down.
+* Two boxes since 2026-12-13 (the user: "2 separate checkboxes '2x' and 'cleartext' ... default the 2x on default the
+  cleartext off for the time being...both together is running a bit slow"): **2x** alone is level 1 (ticked in a
+  fresh browser), **2x** and **Cleartext** level 2, Cleartext alone or neither level 0.
 * Three levels: **2** the reticle, the target boxes, the ships and the cockpit's text; **1** the same without the
   text; **0** "exactly original resolution no upres or change at all" (the VGA override let go: DOSBox draws the game).
 * "the privateer reticle and privateer fonts should be useful": the reticle is Privateer's line art (rings fitted,

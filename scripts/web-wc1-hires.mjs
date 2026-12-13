@@ -25,12 +25,13 @@ const u = new URL(pageUrl);
 for (const [k, v] of Object.entries({ room: "HIRES-" + Math.random().toString(36).slice(2, 8).toUpperCase(), server: lobbyUrl, callsign: "HOST",
                                       "env.WCROOM": "", "env.MIS": "0", "env.SERIES": "1",
                                       "env.WCNET_AUTOKEYS": "1", "env.WCNET_KEYSCRIPT": "0.5:!poke=00BA:00,3:!face=2" })) u.searchParams.set(k, v);
-await page.addInitScript(() => { try { localStorage.setItem("wc:wcHires", "1"); } catch (e) { /* fresh */ } });
+// (a fresh browser: 2x ticked, Cleartext not -- the user's defaults, 2026-12-13 -- and the game launched that way)
 await page.goto(u.toString());
 if (process.env.GAME_FILE) await page.setInputFiles("#gamefile", process.env.GAME_FILE);
 await page.waitForFunction(() => /^(ready|error)$/.test(document.getElementById("sourceStatus").dataset.state || ""), null, { timeout: 300000 });
 await page.waitForFunction(() => !document.getElementById("wcHiresLabel").hidden, null, { timeout: 15000 }).catch(() => {});
-check("the box is there for Wing Commander, ticked as remembered", !(await page.locator("#wcHiresLabel").isHidden()) && (await page.isChecked("#wcHires")), null);
+check("the boxes are there for Wing Commander: 2x ticked, Cleartext not (a fresh browser)", !(await page.locator("#wcHiresLabel").isHidden()) && !(await page.locator("#wcClearTextLabel").isHidden())
+  && (await page.isChecked("#wcHires")) && !(await page.isChecked("#wcClearText")), null);
 await page.waitForFunction(() => !document.getElementById("lobby").hidden && !document.getElementById("fly").disabled, null, { timeout: 60000 });
 await page.click("#fly");
 await page.waitForFunction(() => window.DOSBox && window.DOSBox._wc_web_in_flight && window.DOSBox._wc_web_in_flight() === 1, null, { timeout: 300000 });
@@ -40,7 +41,21 @@ const level = () => page.evaluate(() => window.DOSBox._wc_web_wc_hires(-1));
 const canvas = () => page.evaluate(() => { const c = document.querySelector("canvas#canvas") || document.querySelector("canvas"); return [c.width, c.height]; });
 const shot = (name) => page.locator("canvas").first().screenshot({ path: path.join(OUT, name) });
 
-check("in flight: the picture on (level 2)", (await level()) === 2, await level());
+const tickBox = (id, on) => page.evaluate(([id, on]) => { const b = document.getElementById(id); b.checked = on; b.dispatchEvent(new Event("change")); }, [id, on]);
+check("in flight with 2x alone: the space alone (level 1), the canvas 640 x 400", (await level()) === 1 && JSON.stringify(await canvas()) === "[640,400]", [await level(), await canvas()]);
+await page.keyboard.press("Backquote");
+await sleep(1500);
+check("` with 2x alone: the game's own (0)", (await level()) === 0, await level());
+await page.keyboard.press("Backquote");
+await sleep(1500);
+check("` again: the space alone (1), never all", (await level()) === 1, await level());
+await tickBox("wcHires", false);
+await tickBox("wcClearText", true);
+await sleep(1500);
+check("Cleartext alone: the game's own (0)", (await level()) === 0, await level());
+await tickBox("wcHires", true);
+await sleep(1500);
+check("in flight with both: the picture on (level 2)", (await level()) === 2, await level());
 // (the gunsight as Privateer's line art: its shapes are in EMS on the page, which once left it the game's blocks)
 const marks0 = await page.evaluate(() => window.DOSBox._wc_web_wc_hires(-2));
 await sleep(1500);
@@ -76,6 +91,10 @@ check("the box unticked while flying: off", (await level()) === 0, [await level(
 await tick(true);
 await sleep(1500);
 check("ticked again: on", (await level()) === 2, [await level(), await canvas()]);
+await tickBox("wcClearText", false);
+await sleep(1500);
+check("Cleartext unticked: the space alone (1)", (await level()) === 1, await level());
+check("both boxes remembered", (await page.evaluate(() => [localStorage.getItem("wc:wcHires2x"), localStorage.getItem("wc:wcClearText")])).join() === "1,0", null);
 check("the game still flying", (await page.evaluate(() => window.DOSBox._wc_web_in_flight())) === 1, null);
 
 await browser.close();

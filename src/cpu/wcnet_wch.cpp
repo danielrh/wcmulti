@@ -132,6 +132,8 @@ size_t g_cacheBytes = 0;
 int g_allowed = -1;                 // the page's box (WCHIRES=1 at the launch, wc_web_wc_hires since): -1 not read yet
 bool g_never = false;               // WCHIRES=off: nothing of this, ever
 int g_level = 0;                    // what shows: 2 all, 1 the space alone, 0 the game's own (the ` key cycles them)
+int g_top = 2;                      // the highest level asked for (the page's 2x and Cleartext boxes, WCHIRES): the `
+                                    // key cycles from it down to the game's own, never above it
 bool g_override = false;
 Bit16u g_watchedTm = 0, g_watchedSt = 0;   // the drivers' segments the places are watched in (0: none watched)
 bool g_onlyOurs[0x10000];           // an IP watched for these places alone
@@ -148,6 +150,7 @@ void read_env() {
     const bool space = env && !strcmp(env, "space");
     g_allowed = !g_never && env && (space || !strcmp(env, "1") || !strcmp(env, "all"));
     g_level = !g_allowed ? 0 : space ? 1 : 2;
+    if (g_level) g_top = g_level;
 }
 
 bool usable() {
@@ -2146,6 +2149,7 @@ void wch_set(int level) {
     level = level < 0 ? 0 : level > 2 ? 2 : level;
     g_allowed = level ? 1 : 0;
     g_level = level;
+    if (level) g_top = level;
     if (was != level) wclog(1, "Wing Commander: the high-resolution picture %s (the page's)", level_name(level));
 }
 
@@ -2153,7 +2157,9 @@ bool wch_key(bool pressed) {
     read_env();
     if (g_allowed <= 0 || !(is_wc1() || is_wc2())) return false;   // (not allowed: the key is the game's, as it always was)
     if (pressed) {
-        g_level = (g_level + 2) % 3;            // (all, then the space alone, then the game's own, then all)
+        // (all, then the space alone, then the game's own, then all; with the page's 2x box alone -- the user,
+        // 2026-12-13: "both together is running a bit slow" -- the space alone and the game's own)
+        g_level = g_level > 0 ? g_level - 1 : g_top;
         wclog(1, "Wing Commander: the high-resolution picture %s (the ` key)", level_name(g_level));
     }
     return true;
