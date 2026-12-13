@@ -12,7 +12,7 @@ brought back to the game its library grew from.  WC.EXE, SM2.EXE, WC2.EXE, SO1.E
 * "we must make sure not to break classic WC1 and so that the ` returns to the current mode. that game was the first
   and is the most fragile": the page's **2x** box (`WCHIRES=space` or `1` at the launch,
   `wc_web_wc_hires(level)` while running).  Unticked, none of this runs and its places are not even watched; the `
-  key is the game's as it always was.  Ticked, ` cycles the levels, from the highest the boxes ask for down.
+  key is the game's as it always was.  Ticked, ` cycles all three levels: the boxes only set the one a flight starts at.
 * Two boxes since 2026-12-13 (the user: "2 separate checkboxes '2x' and 'cleartext' ... default the 2x on default the
   cleartext off for the time being...both together is running a bit slow"): **2x** alone is level 1 (ticked in a
   fresh browser), **2x** and **Cleartext** level 2, Cleartext alone or neither level 0.

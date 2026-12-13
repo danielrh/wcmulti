@@ -2897,6 +2897,8 @@ $("armHires").addEventListener("change", () => {
 // correspond to the 3 levels (if only cleartext is checked treat it as default low rez) default the 2x on default the
 // cleartext off for the time being...both together is running a bit slow"): 2x alone = the space (level 1), both = all
 // (level 2), neither or Cleartext alone = the game's own.  New keys, so that everybody starts from these defaults.
+// The boxes only set the level a flight starts at: the ` key cycles all three (the user, the same day: "The ' key
+// should definitely go to all modes. The checkbox should just set the start mode").
 const WC_HIRES_KEY = "wc:wcHires2x", WC_CLEAR_KEY = "wc:wcClearText";
 try { $("wcHires").checked = localStorage.getItem(WC_HIRES_KEY) !== "0"; } catch (e) { /* on */ }
 try { $("wcClearText").checked = localStorage.getItem(WC_CLEAR_KEY) === "1"; } catch (e) { /* off */ }
