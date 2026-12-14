@@ -360,6 +360,16 @@ named by its index (a level adds objects as it goes, a bunker's pickup: those ca
   fly there as here and can hit that pilot (a stray shot at the host hits a wingman in its path).  Their hits on
   objects, if any, are the firing machine's to tell (skipped like any remade shot's).  Measured: the guest on the
   host's wing, 93 and 246 enemy shots sent, 92 and 251 remade; the guest's shield (no god mode) 65535 down to 34815.
+  The remade shots make no whizz as they pass us (the user, 2026-12-13: "could we reduce laser sounds from foes..."):
+  the foes' laser one hears is whiz3.wav, played once for an enemy's shot that comes within 16 units of the player
+  (0x191E0, its mark the projectile's `+0x54`), and a remade one was fired at another pilot.  Measured over 130 s with
+  the guest on the host's wing: the guest heard 91 before, 15 after; a pilot alone hears some 55.
+* **The sound's cost (2026-12-13).**  The user: "I wonder if the problem was more on the sound side".  Measured, and it
+  is not: the mixer and all else of the sound take 3.8% of the game's instructions in a fight (silent 0.6%); it plays
+  four effects at once at most (a channel each: explosions, our lasers, passing shots and missiles, the rest), so more
+  foes mix no more.  It keeps eight effects loaded, by turns, and reads another from its archive when played: 5 times a
+  minute alone, 10 with a wingman, 1 to 5 ms each.  Two browser pages with their CPU slowed three times: 38% and 46% of
+  real time with sound, 36% and 44% silent (VOX.INI's musicFlag and soundFlag 0).
 * **The tunnels.**  A tunnel's mouth is a hole in the ground (its entrance test 0x42490 from 0x42540: within a unit
   under the mouth's plane -- the ground's slope there -- inside 0.7 of its half sizes, diving more than 45 degrees);
   in it the object table is the tunnel's (the outdoor objects saved to enemy.sav/enemy2.sav, restored on the way

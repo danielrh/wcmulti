@@ -1021,6 +1021,10 @@ void shot_made(int seat, Bit32u eax) {
 void enemy_shot_made(int seat, Bit32u eax) {
     (void)seat;
     g_enemyShotsMade++;
+    // (no whizz as it passes us: the game plays whiz3.wav once for an enemy's shot within 16 units of its player, and
+    // this one was fired at another pilot -- a craft shoots at the pilot of the machine that flies it.  The user,
+    // 2026-12-13: "could we reduce laser sounds from foes...".  +0x54: the sound played already, 0x191E0's mark)
+    if (eax) tv_w32(eax + 0x54, 1);
     if (eax && g_remoteShots.size() < 256) g_remoteShots.push_back(std::make_pair(eax, PIC_FullIndex() + kRemoteShotMs));
 }
 
