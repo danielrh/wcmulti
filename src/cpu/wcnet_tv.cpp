@@ -16,6 +16,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "wcnet_tv.h"
+#include "wc_fprof.h"
 #include "wcnet_log.h"
 #include "wc_net.h"
 #include "mem.h"
@@ -25,6 +26,8 @@
 #include "pic.h"
 #include "lazyflags.h"
 #include "wcnet_tv_sig.h"
+
+extern double wc_host_idle_ms;      // (dosbox.cpp: the wall time the emulator had nothing to do)
 
 namespace wc {
 
@@ -59,7 +62,8 @@ Bit32u g_places[P_COUNT];
 // makes more frames than a screen shows (85 a game second and more at 60,000 cycles), and each costs the browser
 // its drawing: a frame top reached sooner than 1/60 s after the last sends the CPU to an idle at the padding after
 // 0x49710 ("jmp $; jmp <frame top>"), where each slice's cycles are skipped (as DOSBox's own HLT does: no
-// instructions emulated, the interrupts still taken) until the time is up; then on through the second jmp to the
+// instructions emulated, the interrupts still taken) until the time is up (60 goes down on a host with no room for it:
+// adapt_pace); then on through the second jmp to the
 // frame top, which goes on with the frame (its hooks ran before the idle).
 // The quick start (WCQUICK=1: the site's one-game page /tv, docs/quickplay.md; the user, 2026-12-05: "sidestep the menu
 // screens and go right into flight for the first level with the callsign set to whatever was typed in the webpage"):
@@ -71,6 +75,7 @@ bool g_quick = false;           // the menus' next screen is answered with New G
 bool g_quickNew = false;        // New Game's screens answered
 void quick_flags_off();
 double g_paceFps = -1;
+bool g_paceAdapts = false;      // (60, or as many as the host has room for: adapt_pace)
 Bit32u g_paceStub = 0;          // the idle (linear; 0: no cap)
 double g_paceLast = 0, g_paceUntil = 0;
 bool g_paceResume = false;      // the frame top next reached is the idle's way back
@@ -257,6 +262,7 @@ bool scan() {
         if (g_paceFps < 0) {
             const char *e = getenv("WCNET_TV_FPS");
             g_paceFps = e && e[0] ? atof(e) : 60;
+            g_paceAdapts = !(e && e[0]);
         }
         const Bit32u at = tv_span_spare();
         if (g_paceFps > 0 && at) {
@@ -530,8 +536,63 @@ void tv_tick() {
 bool tv_found() { return g_found; }
 
 // The frame's end at its top: the cap's idle, if this frame came sooner than 1/fps after the last.
+// The frame rate by the room the host has (the user, 2026-12-13, three pilots on three idle computers: "I just heard the
+// sound chattering"; "Terminal velocity goes a bit too slow").  A page's emulator has one core: a pilot alone at 60
+// frames a second takes nine tenths of this machine's, three pilots together all of it, and an emulator behind the
+// clock leaves the sound card's buffer dry (a block of silence each time) and the game in slow motion.  So, twice a
+// second: hardly any idle time left, or the emulated time behind the clock's, and the cap goes down to the step that
+// fits (the frames' work taken as all of it: what is not frames makes the next look step down once more).  It is then
+// held, and goes up only after a minute of looks that were all good, to the rate the worst of them leaves room for (the
+// user: "is it going to seasaw between framerates? we should remember the lowest and hold it for a minute...maybe track
+// samples over the next minute and only up it when all samples were good").  WCNET_TV_FPS set: that rate, always.
+static void adapt_pace() {
+    static const double kSteps[] = { 60, 50, 45, 40, 35, 30, 25, 20 };
+    const int kStepCount = (int)(sizeof(kSteps) / sizeof(kSteps[0]));
+    const double kHoldMs = 60000, kRoom = 0.88;
+    static double wall0 = 0, emu0 = 0, idle0 = 0;
+    static double goodSince = 0, worst = 0;     // (the good looks since, the most any of them needed)
+    static int tight = 0;
+    static bool settling = false;               // (the look after a step down: part of it the old rate's)
+    const double wall = wc_fprof_now();
+    if (wall - wall0 < 500) return;
+    const double w = wall - wall0, emu = PIC_FullIndex() - emu0, idle = wc_host_idle_ms - idle0;
+    const bool whole = wall0 > 0 && w < 1500;   // (the first look, a tab hidden, a level loaded: no measure)
+    wall0 = wall;
+    emu0 += emu;
+    idle0 += idle;
+    const double speed = std::max(0.1, emu / w), busy = 1 - std::min(1.0, std::max(0.0, idle / w));
+    // (the share of the host this rate takes: past 1, behind; faster than the clock, it is catching up after a shortage,
+    // busy with more than this rate's own work)
+    const double need = busy / speed;
+    if (!whole || goodSince == 0) {
+        tight = 0; goodSince = wall; worst = 0;
+        return;
+    }
+    if (settling) { settling = false; return; }
+    int at = 0, to;
+    while (at < kStepCount - 1 && kSteps[at] > g_paceFps + 0.5) at++;
+    worst = std::max(worst, need);
+    if (need > 0.985) {
+        goodSince = wall; worst = 0;
+        if (++tight < 2 && need < 1.1) return;  // (one look a little short may be a hiccup: no step down for it)
+        tight = 0;
+        for (to = at; to < kStepCount - 1 && (to == at || need * kSteps[to] / kSteps[at] > kRoom);) to++;
+    } else {
+        tight = 0;
+        if (wall - goodSince < kHoldMs) return;
+        for (to = at; to > 0 && worst * kSteps[to - 1] / kSteps[at] <= kRoom;) to--;
+        goodSince = wall; worst = 0;            // (no room: the next minute's looks)
+    }
+    if (to == at) return;
+    settling = to > at;
+    g_paceFps = kSteps[to];
+    wclog(1, "Terminal Velocity: at most %.0f frames a second from now (%.0f%% of this computer's time taken at %.0f, the game at %.0f%% of its speed)",
+          g_paceFps, 100 * busy, kSteps[at], 100 * speed);
+}
+
 static void pace_frame() {
     if (!g_paceStub || g_saved.active) return;
+    if (g_paceAdapts) adapt_pace();
     const double now = PIC_FullIndex(), interval = 1000.0 / g_paceFps, next = g_paceLast + interval;
     if (now >= next || next - now > interval) {
         g_paceLast = now;

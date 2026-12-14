@@ -370,6 +370,22 @@ named by its index (a level adds objects as it goes, a bunker's pickup: those ca
   foes mix no more.  It keeps eight effects loaded, by turns, and reads another from its archive when played: 5 times a
   minute alone, 10 with a wingman, 1 to 5 ms each.  Two browser pages with their CPU slowed three times: 38% and 46% of
   real time with sound, 36% and 44% silent (VOX.INI's musicFlag and soundFlag 0).
+* **Why the sound chattered, and the frame rate that follows the computer (2026-12-13).**  The user: "I just heard the
+  sound chattering when I had 3 player terminal velocity game on 3 LAN connected computers with chrome.  The computers
+  were otherwise idle".  The emulator has one core of a computer, however idle the others: a pilot alone at 60 frames a
+  second takes nine tenths of this machine's, each of three all of it.  Behind the clock, the sound card's callback
+  finds too little and gives a block of silence (2048 samples), some hundreds of times a minute.  Not the game's own
+  refill: that is its timer interrupt's (0x22AA0 from the int 8 handler, 0x1367C), whatever the frame rate.  Not the
+  shadows either (Low detail: 65-68% of real time where the best detail had 57-65%).  The frames are what costs, so the
+  cap of 60 (`pace_frame`) now follows the room the host has (`adapt_pace`: the main loop's idle time,
+  `wc_host_idle_ms`, and the emulated time against the clock's, looked at twice a second): behind, down at once to the
+  step that fits (60, 50, 45, 40, 35, 30, 25, 20), and held there; up only after a minute of looks that were all good,
+  to the rate the worst of them leaves room for (the user: "we should remember the lowest and hold it for a minute...
+  maybe track samples over the next minute and only up it when all samples were good"; up after 4 s, it went 35, 40, 45
+  and back to 35).
+  `WCNET_TV_FPS=<n>`: that rate, always (0 none).  Measured with `scripts/web-tv-sound.sh` (three pages fighting in one
+  room): as it was 23 silent blocks of 3828 at 96-98% of the game's speed, now none of 4488 at 100%, 35 to 37 frames a
+  second; the CPU made 1.5 times slower, as it was 845 of 2640 at 57-65%, now 10 of 4488 at 100%, 23 frames.
 * **The tunnels.**  A tunnel's mouth is a hole in the ground (its entrance test 0x42490 from 0x42540: within a unit
   under the mouth's plane -- the ground's slope there -- inside 0.7 of its half sizes, diving more than 45 degrees);
   in it the object table is the tunnel's (the outdoor objects saved to enemy.sav/enemy2.sav, restored on the way

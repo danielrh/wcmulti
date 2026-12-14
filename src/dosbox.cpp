@@ -163,6 +163,10 @@ static int runcount = 0;
 #endif
 #endif
 
+// The wall time (ms) the emulator had nothing to do, its time caught up with the clock's: how much room the host has
+// left (wcnet_tv.cpp's frame rate goes by it).
+double wc_host_idle_ms = 0;
+
 static Bitu Normal_Loop(void) {
 	Bits ret;
 #ifdef EMSCRIPTEN
@@ -402,6 +406,7 @@ increaseticks:
 		} else {
 			ticksAdded = 0;
 			WcFprof prof(FP_IDLE);
+			const double idleFrom = wc_fprof_now();
 #ifndef EMSCRIPTEN
 			SDL_Delay(1);
 #elif defined(EM_ASYNCIFY)
@@ -410,6 +415,7 @@ increaseticks:
 				emscripten_sleep(1);
 			}
 #endif
+			wc_host_idle_ms += wc_fprof_now() - idleFrom;
 			ticksDone -= GetTicks() - ticksNew;
 			if (ticksDone < 0)
 				ticksDone = 0;
