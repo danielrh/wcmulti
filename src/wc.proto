@@ -506,6 +506,7 @@ message TvHello {
     optional uint32 seats = 3;
     optional string look = 4;
     optional bool mesh = 5;             // an open room's: `player` the sender's own seat (everybody linked to everybody)
+    optional bool hard = 6;             // the sender's word (WCTVHARD=1): reinforcements for as many pilots as fly together
 }
 // A pilot's ship, some 15 times a second while it flies: the level, x y z and the three angles, their rates
 // (per second), the shield.  The host relays a guest's to the others (`player` the seat).

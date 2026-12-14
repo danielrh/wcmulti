@@ -132,6 +132,8 @@ bool tv_session_spawn_begin(int spawner);           // a launcher about to make 
 void tv_session_spawn_end();                        // a launcher's update's end: the object it made, told
 bool tv_session_reinforce_begin();                  // the level's reinforcements about to put a craft near us: true, let it
 int tv_session_reinforce_pilots();                  // the pilots our game reinforces for (1 alone; 0: another's game does)
+bool tv_session_hard();                             // the room's Hard (WCTVHARD): as many reinforcements as for so many pilots
+int tv_session_group_hostiles(int ours);            // the hostiles awake near any pilot of the group, `ours` the game's count about ours
 void tv_session_level(int index, const std::string &name);  // a level about to be flown
 // The campaign's call of a level: true, held (made again later); *index may be changed (the host's level).
 bool tv_registered();           // the registered game's program (its campaign loop's shape), not the shareware's

@@ -80,7 +80,7 @@ bool g_paceResume = false;      // the frame top next reached is the idle's way 
 // airShadowFlag and partsFlag, in memory) at a frame's top; off again, the page's own launch settings (Shadows Pentium,
 // Debris Normal).  The 2026-11-16 crowd rig: both lowered 76 / 71 frames a game second against the best's 52 / 51.
 // The picture's size is not touched (the user: "whatever the current res is--but other settings can go down").  The
-// reinforcing game on Low detail also adds fewer craft (below, at the reinforcements' cap).
+// reinforcing game on Low detail also adds fewer craft in a Hard room (below, at the reinforcements' cap).
 int g_lowWanted = 0;            // the page's: 1 low, 0 not
 int g_lowApplied = -1;          // what was last written since the program was found (-1: nothing yet)
 unsigned g_paceIdles = 0;
@@ -735,10 +735,16 @@ void tv_check_hooks(Bit32u eip) {
             reg_eip = launch ? g_places[P_LAUNCH_END] : g_places[P_GENERATE_END];
         }
     } else if (eip == g_places[P_REINFORCE_CAP] || eip == g_places[P_REINFORCE_CLOCK]) {
-        // Reinforcements for a group of pilots flying together (one game reinforces them all): its cap on the awake
-        // hostiles and its clock both times the pilots -- the hostiles counted shared among them, the clock wound for
-        // each of them.
+        // Reinforcements for a group of pilots flying together (one game reinforces them all): the game's own cap on
+        // the awake hostiles and its own clock, as for one pilot (the user, 2026-12-13: "goes a bit too slow ... the
+        // increase enemy spawns for more players. can you keep them to game defaults unless a player chooses a special
+        // hard option?"), the hostiles counted about every pilot of the group: a craft is put about each in turn, and
+        // the game counts only those near its own pilot.  The room's Hard (WCTVHARD): the cap and the clock both times
+        // the pilots -- the hostiles counted shared among them, the clock wound for each of them.
         int n = g_saved.active ? 1 : tv_session_reinforce_pilots();
+        if (n > 1 && eip == g_places[P_REINFORCE_CAP])
+            tv_w32(g_data[D_AWAKE_HOSTILES], (Bit32u)tv_session_group_hostiles((int)tv_r32(g_data[D_AWAKE_HOSTILES])));
+        if (n > 1 && !tv_session_hard()) n = 1;
         // (the reinforcing game on Low detail -- the group's lowest seat -- makes fewer: as for half its pilots, rounded
         // up; two pilots then as one.  The user, 2026-12-07: "ideally the spawn count cap goes down if the host is low
         // res mode")

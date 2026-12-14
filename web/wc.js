@@ -87,7 +87,7 @@ const WC_SPLIT_OFFERED = !QUICK && !SPLIT_PILOT && query.has("split");
 if (SPLIT_PILOT) document.body.classList.add("splitpilot");
 if (SPLIT_WC) document.body.classList.add("splitwc");
 // (the one-game page /tv's Low detail box, kept in this browser: Shadows 486 and Debris Off, at the launch (VOX.INI,
-// WCTVLOW) and in flight (wc_web_tv_low_detail); the reinforcing game on it adds fewer craft -- the user, 2026-12-07)
+// WCTVLOW) and in flight (wc_web_tv_low_detail); in a Hard room the reinforcing game on it adds fewer craft -- the user, 2026-12-07)
 const TV_LOW_KEY = "wcTvLowDetail";
 const TV_P2_KEY = "wcTvSplitP2";    // (the split screen's right pilot: mouse or keys, kept in this browser)
 const tvLowDetail = () => { try { return QUICK === "tv" && localStorage.getItem(TV_LOW_KEY) === "1"; } catch (e) { return false; } };
@@ -1324,6 +1324,8 @@ function renderMission() {
   $("tvCraftLabel").hidden = $("tvCraftGuestLabel").hidden = !isTvRoom() || one;
   $("tvCraftHost").disabled = $("tvCraftGuest").disabled = !isHost() || running;
   tvCraftOffer();
+  $("tvHardLabel").hidden = !isTvRoom() || one;
+  $("tvHard").disabled = running;
   // (Raptor: a pilot shot down, alone out or everybody's wave over: the room's lowest seat's word)
   $("rapOutLabel").hidden = !isRap() || one;
   if (diff) {
@@ -2965,6 +2967,18 @@ function rapOutSet(v) {
   try { localStorage.setItem(RAP_OUT_KEY, v); } catch (e) { /* not kept */ }
 }
 $("rapOut").addEventListener("change", () => rapOutSet($("rapOut").value));
+// Terminal Velocity's Hard (src/cpu/wcnet_tv_session.cpp, WCTVHARD): the level's reinforcements as for every pilot of
+// a group; without it the game's own, as for one (the user, 2026-12-13: "can you keep them to game defaults unless a
+// player chooses a special hard option?").  The lowest seat's word; remembered in this browser.  /tv's #qHard is the
+// same choice.
+const TV_HARD_KEY = "wc:tvHard";
+try { $("tvHard").checked = localStorage.getItem(TV_HARD_KEY) === "1"; } catch (e) { /* the game's own */ }
+function tvHardSet(on) {
+  $("tvHard").checked = on;
+  if ($("qHard")) $("qHard").checked = on;
+  try { localStorage.setItem(TV_HARD_KEY, on ? "1" : "0"); } catch (e) { /* not kept */ }
+}
+$("tvHard").addEventListener("change", () => tvHardSet($("tvHard").checked));
 const FULL_START_KEY = "wc:fullStart";
 try { if (sessionStorage.getItem(FULL_START_KEY) === "off") $("fullStart").checked = false; } catch (e) { /* ticked */ }
 $("fullStart").addEventListener("change", () => { try { sessionStorage.setItem(FULL_START_KEY, $("fullStart").checked ? "on" : "off"); } catch (e) { /* not kept */ } });
@@ -3267,6 +3281,7 @@ async function start(fromGesture) {
     if (privCrewRoom() && together) env.WCPRIVCREW = "1";
     // (an open room's craft are its lowest seat's word: every pilot's page gives its own menus')
     if (isRap() && together) env.WCRAPOUT = $("rapOut").value;
+    if (isTv() && together && $("tvHard").checked) env.WCTVHARD = "1";
     if (isTv() && together && (isHost() || comeAndGo())) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
     if (cfg.lastname && !solo) env.WCLASTNAME = cfg.lastname;
     if (cfg.firstname && !solo) env.WCFIRSTNAME = cfg.firstname;
@@ -4717,6 +4732,7 @@ if (QUICK) {
     $("qP2").addEventListener("change", () => { try { localStorage.setItem(TV_P2_KEY, $("qP2").value); } catch (e) { /* this run only */ } });
   }
   if ($("qChoose")) $("qChoose").addEventListener("click", () => $("gamefile").click());
+  if ($("qHard")) { $("qHard").checked = $("tvHard").checked; $("qHard").addEventListener("change", () => tvHardSet($("qHard").checked)); }
   if ($("qOut")) { $("qOut").value = $("rapOut").value; $("qOut").addEventListener("change", () => rapOutSet($("qOut").value)); }
   const qd = $("qDrop");
   if (qd) {

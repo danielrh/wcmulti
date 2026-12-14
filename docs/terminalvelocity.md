@@ -79,7 +79,8 @@ other settings can go down", "ideally the spawn count cap goes down if the host 
 Off, in VOX.INI at the launch (WCTVLOW=1) and in flight written at a frame's top into the two settings the game reads
 every frame (tvsig's `detail_menu` window, the options menu's labels: `shadows` [0x64D54] / registered [0x64DC0],
 `debris` [0x64DDC] / [0x64E48]); unchecked, the page's Shadows Pentium and Debris Normal again.  The picture's size is
-kept.  The reinforcing game on it (a group's lowest seat) reinforces as for half its pilots, rounded up.  The page calls
+kept.  In a Hard room (section 5, "Hard") the reinforcing game on it (a group's lowest seat) reinforces as for half
+its pilots, rounded up.  The page calls
 `wc_web_tv_low_detail(on)`; the rigs `!tvlow=1|0`.  Their cost in flight is small: a dogfight with a wingman at 60,000 cycles 20.1
 frames a second against 20.6 with the shareware's own settings; the briefing's 3D slides step more slowly.  The
 picture is really 640 wide: the game draws 640 x 240 (its own 640 x 480 breaks its terrain), each row shown twice
@@ -335,7 +336,18 @@ named by its index (a level adds objects as it goes, a bunker's pickup: those ca
   generators' gates are for the registered game, untested.  Measured: pilots apart, the guest's game made craft 476
   and 477 near its pilot and the host's wrote them, 94 craft in both; together, only the host's made them ("left to
   HOST's game") and every awake craft was flown by one machine, a puppet on the other.
-* **An ally brings more hostiles.**  The user, 2026-11-14: "Were we able to up enemy spawns due to ally?".  The game
+* **Reinforcements: the game's own, or Hard.**  The user, 2026-12-13: "Terminal velocity goes a bit too slow. I think it
+  has to do with the increase enemy spawns for more players. can you keep them to game defaults unless a player chooses
+  a special hard option?".  A group flying together is now reinforced as one pilot: the game's own cap on the hostiles
+  awake and its own clock, each new craft still put about the next pilot of the group in turn.  The cap's count is the
+  group's (`tv_session_group_hostiles`: the game counts those within 5 of its cells of its own pilot only, so a craft
+  put about a wingman further off went uncounted, and another came at that wingman's next turn).  Hard (the room panel's
+  "Hard: more enemies" for Terminal Velocity, /tv's "Hard" box; `WCTVHARD=1`; off unless ticked, remembered in the
+  browser, picked before the launch) is the rule below, everybody's until then.  The room's word is its lowest seat's
+  (TvHello.hard).  Measured natively, two pilots, 55,000 cycles, the frame cap off, hunting the first level's craft: the
+  default 0 reinforcements, 1.2 craft awake on average, the host 73 frames a second (the slowest twentieth 54); Hard 7,
+  2.4 awake, 67 (50).  Over open ground: alone 2 awake and no more, two pilots the same 2, Hard 3.
+* **Hard: an ally brings more hostiles.**  The user, 2026-11-14: "Were we able to up enemy spawns due to ally?".  The game
   that reinforces a group of N pilots reinforces it as N: its cap on the hostiles awake times N (the count `[0xDAFC8]`
   divided by N, rounded up, before its difficulty's test: a hook at 0x23E75) and its 4 s clock wound N times as fast
   (0x23EA6: `[0x680F4]` given N-1 more quarters of the frame time), each new craft put about the next pilot of the

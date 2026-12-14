@@ -5,7 +5,7 @@
 #
 #   scripts/web-quick.sh [seconds]
 #   GAME=rap (default) | tv | rv: the page (/quick/raptor, /quick/tv, /quick/vega); RACE=1 both press Play at once;
-#   PHONE=1 the second page a phone's; DROPIN=1, SHOTDOWN=one|all, DOSBOX=1 (scripts/web-quick.mjs); PORT, LOBBY_PORT
+#   HARD=1 (TV) the first page asks for Hard; PHONE=1 the second page a phone's; DROPIN=1, SHOTDOWN=one|all, DOSBOX=1 (scripts/web-quick.mjs); PORT, LOBBY_PORT
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT=${OUT:-/tmp/web-quick}; mkdir -p $OUT; rm -f $OUT/*.png

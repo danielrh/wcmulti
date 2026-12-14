@@ -258,6 +258,7 @@ const shown = await a.page.evaluate(() => ["top", "deck", "pilotBar", "saves"].f
 check(shown.length === 0, `first: the multiplayer page's own panels are not shown (${shown.join(", ") || "none"})`);
 check(await a.page.$eval("#qMore", (el) => /dosbox\/?$|\/$/.test(el.href) && el.offsetParent !== null), "first: the link to the other games is shown");
 await shot(a, "quick-start.png");
+if (process.env.HARD && GAME === "tv") await a.page.click("#qHard");
 let b;
 if (process.env.RACE) {
   // (the second hosts without looking: two lone hosts, as two pilots pressing Play at the same moment can be)
@@ -320,6 +321,14 @@ if (process.env.LOW && GAME === "tv") {
   await sleep(3000);
   check(all(a, /the page's detail again: shadows 2, debris 1/).length > 0, "low: cleared, the page's shadows Pentium and debris normal again");
   check(await g.evaluate(() => localStorage.getItem("wcTvLowDetail")) === "0", "low: the choice kept in the browser");
+}
+// HARD=1 (TV): the first page's Hard box ticked before Play (below, where the pages are opened): its game told so, its word
+// the room's; the second's not.  (Without HARD: neither game asks for it.)
+if (GAME === "tv") {
+  const asked = (p) => all(p, /Hard asked: reinforcements as for every pilot/).length > 0;
+  check(asked(a) === !!process.env.HARD, `hard: the first game ${process.env.HARD ? "asks" : "does not ask"} for more reinforcements`);
+  check(!asked(b), "hard: the second game does not (its box clear)");
+  check(await a.page.evaluate(() => { const x = document.getElementById("qHard"); return !!x && x.offsetParent === null; }), "hard: the box not shown in flight");
 }
 // PHONE=1 (Raptor): the second page's touch controls in the wave: Raptor's buttons, the pad its arrows, Fire its Ctrl
 if (process.env.PHONE && GAME === "rap") {

@@ -43,6 +43,9 @@ PAGES = [
         # (the user, 2026-12-07: "a low detail mode that turns down shadows to basic and turns off debris", "a checkbox
         # that people can check before (or while) the game is running near fullscreen": web/wc.js's #qLow)
         "low": True,
+        # (the user, 2026-12-13, of the reinforcements made for every pilot: "keep them to game defaults unless a player
+        # chooses a special hard option": web/wc.js's #qHard, the same choice as /dosbox's #tvHard)
+        "hard": True,
         # (the user, 2026-12-08: split screen built into the game, "a button next to play solo be play splitscreen":
         # two pilots at one keyboard, side by side; web/wc.js's quickSplit, src/cpu/wcnet_tv_split.cpp)
         "split": True,
@@ -89,7 +92,7 @@ STYLE = """
   #qCallsign { width: 12em; font: inherit; font-size: 16px; padding: 8px 10px; }
   #qPlay { font-size: 20px; font-weight: 800; letter-spacing: .2em; padding: 10px 34px; text-transform: uppercase; }
   #qNow, #qFull { font-size: 13px; padding: 8px 14px; }
-  #qPlayRow #qLowLabel { flex: 0 0 auto; cursor: pointer; color: var(--green); }
+  #qPlayRow #qLowLabel, #qPlayRow #qHardLabel { flex: 0 0 auto; cursor: pointer; color: var(--green); }
   #qSplit { font-weight: 700; letter-spacing: .08em; border-top-right-radius: 0; border-bottom-right-radius: 0; }
   #qSplitGroup { position: relative; display: inline-flex; }
   #qSplitMore { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 8px; padding-right: 8px; }
@@ -117,7 +120,7 @@ STYLE = """
   #splitCursor svg { display: block; filter: drop-shadow(0 0 2px #000); }
   #splitCentre { width: 6px; height: 6px; border-radius: 50%; border: 1px solid rgba(125, 255, 160, .6); }
   body.splitpilot #canvas { cursor: none; }
-  #qLow { width: 16px; height: 16px; margin: 0; accent-color: var(--green); cursor: pointer; }
+  #qLow, #qHard { width: 16px; height: 16px; margin: 0; accent-color: var(--green); cursor: pointer; }
   #qState { min-height: 1.5em; color: var(--green); font-size: 14px; }
   #qState[data-state="error"] { color: var(--red); }
   #qPilots { color: var(--text); font-size: 13px; }
@@ -160,9 +163,15 @@ def panel(p):
     low = ""
     if p.get("low"):
         low = ('\n      <label id="qLowLabel" title="Shadows 486 and no debris, for a slower computer: a crowded fight stays '
-               'smooth (the picture keeps its size). It can be switched in flight; a host on it also brings fewer extra '
-               'enemies for the group">'
+               'smooth (the picture keeps its size). It can be switched in flight; a host on it also brings fewer of '
+               'Hard\'s extra enemies">'
                '<input type="checkbox" id="qLow"> Low detail</label>')
+    hard = ""
+    if p.get("hard"):
+        hard = ('\n      <label id="qHardLabel" title="More enemies for more pilots: the level\'s reinforcements as many times as '
+                'often, and as many at once, as there are pilots flying together (a slower game on a slower computer). '
+                'Unticked: the game\'s own number, as for one pilot. Picked before the launch; the word of the room\'s lowest '
+                'seat counts"><input type="checkbox" id="qHard"> Hard</label>')
     split = ""
     if p.get("split"):
         split = ('\n      <span id="qSplitGroup"><button type="button" class="secondary" id="qSplit" disabled title="Two pilots at '
@@ -197,7 +206,7 @@ def panel(p):
       <label for="qCallsign">Call sign <input type="text" id="qCallsign" maxlength="11" autocomplete="nickname" autocapitalize="characters" spellcheck="false"></label>
       <button type="button" id="qPlay" disabled>Play</button>{split}
       <button type="button" class="secondary" id="qNow" hidden title="Start the game now; whoever comes joins you">Start now</button>
-      <button type="button" class="secondary" id="qFull" hidden>Full screen</button>{low}
+      <button type="button" class="secondary" id="qFull" hidden>Full screen</button>{low}{hard}
     </div>
     <div id="qState" role="status">Loading&hellip;</div>{middle}
     <p class="hint" id="qKeys">{p['keys']}</p>{options}{drop}
