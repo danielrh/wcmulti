@@ -123,6 +123,14 @@ enum { kGunsEveryMs = 5000 };           // (our guns told again this often while
 // kCopyBoltCap of the copies' bolts are alive in our scene (82-116 bytes a bolt: 2.8 KB at most).
 const double kShotArenaMetres = 3000.0, kShotReachMetres = 3500.0, kShotConeDeg = 20.0;
 enum { kShotFloor = 9000, kCopyBoltCap = 24 };
+// The far arena (the user, 2026-12-18: "I think we need fire to be drawn up to at least 8km as long as there are
+// plentiful slots"): a shooter out to kShotFarArenaMetres of ours is copied too while the room is plentiful -- the
+// heap's low of the last 2 s kShotFarFloor or more, under kShotFarBolts of the copies' bolts alive, the kept pointers
+// under kShotFarKeptRoom and the calls' queue under kShotFarCallsRoom; past any of those, the 3 km arena as before.
+// (A Talon at the Drayman 4 km off fired at it unseen: its hits came, its shots not.)
+const double kShotFarArenaMetres = 8000.0;
+enum { kMissileShooterAt = 0x4C, kShipAlive = 0x20 };   // (a missile's shooter, wcnet_priv.cpp's hit_source; its alive byte, a bolt's)
+enum { kShotFarFloor = 12000, kShotFarBolts = 18, kShotFarKeptRoom = 110, kShotFarCallsRoom = 4 };
 // And two more of the game's limits a copy must leave room in: every bolt keeps its shooter in the game's list of kept
 // pointers (seg083:0073: 200 at most, the 201st is the game's error 6281 and its end) -- no copy from kShotKeptRoom
 // on; and our calls of the game's functions wait in a queue of 16, where a hit to apply or a ship to make would be
@@ -323,6 +331,9 @@ void forget_puppets(const char *why);
 void take_scene(const PrivScene &sc, int seat);
 void take_hit(const PrivHit &h);
 void take_shot(int seat, const PrivShot &sh);
+void take_missile(int seat, const PrivMissile &pm);
+void missiles_frame(double now);
+void missiles_forget();
 void take_chat(const Chat &c, int seat);
 void frame_chats_and_shots();
 double g_nextTryMs;
@@ -1387,6 +1398,24 @@ void handle(Peer *p, NetworkMessage &msg) {
                 }
             }
         }
+    } else if (msg.has_priv_missile()) {
+        if (!p->hello) {
+            return;
+        }
+        const int seat = seat_of(p, msg.priv_missile().has_player(), msg.priv_missile().player());
+        take_missile(seat, msg.priv_missile());
+        if (g_net->host) {
+            NetworkMessage out;
+            *out.mutable_priv_missile() = msg.priv_missile();
+            out.mutable_priv_missile()->set_player((Bit32u)p->player);
+            for (size_t i = 0; i < g_net->peers.size(); i++) {
+                Peer *to = g_net->peers[i];
+                if (to != p && to->hello && to->conn.is_open()) {
+                    // (its end as surely as the link allows: a copy left flying would burst on nothing)
+                    if (msg.priv_missile().alive()) to->conn.send_best_effort(out); else to->conn.send(out);
+                }
+            }
+        }
     } else if (msg.has_priv_guns()) {
         if (!p->hello) {
             return;
@@ -1917,6 +1946,7 @@ std::vector<std::pair<Bit16u, int> > g_turnsDone;       // (ship, seat) turned t
 
 void forget_puppets(const char *why) {
     priv_calls_flush(why);
+    missiles_forget();
     priv_wings_flight_changed();
     g_net->sharesPending.clear();
     g_net->extrasToMake.clear();
@@ -2628,14 +2658,14 @@ bool target_shown_here(int seat, Bit32u id) {
     return n && n->obj && !n->parked;
 }
 
-bool shot_worth_copying(Bit16u shooter, bool pilot, int targetSeat, Bit32u targetId) {
+bool shot_worth_copying(Bit16u shooter, bool pilot, int targetSeat, Bit32u targetId, double arena) {
     Bit32s sp[3], own[3], m[9];
     priv_ship_pos(shooter, sp);
     priv_player_pos(own);
     const double u = kUnitsPerMetre;
     const double dx = (own[0] - (double)sp[0]) / u, dy = (own[1] - (double)sp[1]) / u, dz = (own[2] - (double)sp[2]) / u;
     const double dOwn = sqrt(dx * dx + dy * dy + dz * dz);
-    if (dOwn > kShotArenaMetres) return false;
+    if (dOwn > arena) return false;
     if (pilot) return true;
     if (targetSeat >= 0) return target_shown_here(targetSeat, targetId);
     priv_ship_matrix(shooter, m);
@@ -2684,6 +2714,7 @@ void frame_chats_and_shots() {
         }
         const int keptHigh = g_boltGc.high;
         const bool roomy = g_boltGc.stress || (heap_low_recent(2) >= kShotFloor && copies < kCopyBoltCap && priv_kept_pointers() < kShotKeptRoom);
+        const bool plenty = roomy && heap_low_recent(2) >= kShotFarFloor && copies < kShotFarBolts && priv_kept_pointers() < kShotFarKeptRoom;
         static double toldAt = -1e9;
         if (now - toldAt > 5000) {
             toldAt = now;
@@ -2694,9 +2725,9 @@ void frame_chats_and_shots() {
                 who += b;
             }
             wclog(2, "Privateer: copied shots: %u fired, %u left out (out of the arena, aimed at no pilot, or memory); the copies' bolts alive "
-                  "%d of %d at most (bolts in the scene %d, by:%s), the heap's low %d (none under %d), kept pointers %d (the most %d; none from %d)",
+                  "%d of %d at most (bolts in the scene %d, by:%s), the heap's low %d (none under %d), kept pointers %d (the most %d; none from %d); the arena %s",
                   g_net->copiesFired, g_net->copiesSkipped, copies, (int)kCopyBoltCap, nb, who.c_str(), heap_low_recent(2), (int)kShotFloor,
-                  priv_kept_pointers(), keptHigh, (int)kShotKeptRoom);
+                  priv_kept_pointers(), keptHigh, (int)kShotKeptRoom, plenty ? "8 km (room plentiful)" : "3 km");
         }
         for (size_t i = 0; i < g_net->shots.size(); i++) {
             const PrivNet::ShotCopy &sc = g_net->shots[i];
@@ -2711,7 +2742,8 @@ void frame_chats_and_shots() {
                 if (np && !np->parked && !np->pod) obj = np->obj;
             }
             if (!obj) continue;
-            if (!roomy || (priv_calls_queued() >= kShotCallsRoom && !g_boltGc.stress) || !shot_worth_copying(obj, id == 0, sc.targetSeat, sc.targetId)) {
+            const double arena = plenty && priv_calls_queued() < kShotFarCallsRoom ? kShotFarArenaMetres : kShotArenaMetres;
+            if (!roomy || (priv_calls_queued() >= kShotCallsRoom && !g_boltGc.stress) || !shot_worth_copying(obj, id == 0, sc.targetSeat, sc.targetId, arena)) {
                 g_net->copiesSkipped++;
                 continue;
             }
@@ -3180,7 +3212,7 @@ void priv_session_fired(Bit16u ship, int groups, Bit16u target) {
         return;
     }
     // (only where somebody may see it: the receivers copy a shot within their arena alone)
-    if (!somebody_within(kShotArenaMetres + kShotReachMetres)) {
+    if (!somebody_within(kShotFarArenaMetres + kShotReachMetres)) {
         return;
     }
     const double now = PIC_FullIndex();
@@ -3378,6 +3410,313 @@ void crew_comms_frame() {
     g_net->crewLines.clear();
 }
 
+namespace {
+// Missiles (the user, 2026-12-18: "take on missiles if possible.  It may be ok to draw them as dumbfires since for a lot
+// of these scenarios they can simply proceed ahead as long as they explode at the right times").  Another machine's
+// missiles were never seen here (a missile is no ship of the scene, and a copy fires guns alone), though their hits
+// came: a Talon's missiles at Toth's Drayman, shown blowing up with nothing near it.  Now:
+// - our game's missiles (our own ship's, or one of our game's ships', not a copy's) are told (`PrivMissile`) when
+//   launched, where they fly ten times a second, and their end -- with the ship hit, as the receivers know ships
+//   (priv_session_missile_hit, from the game's hit routine), or none when spent;
+// - a receiver's copy of the shooter launches one of the game's own missiles (priv_ship_launch_missile: the copy's
+//   chosen launcher and missile, on our copy of the target; none taken from it), which the reports then fly, carried on
+//   by its velocity between them; at its end it is put on our copy of the ship it hit, where the game's own collision
+//   bursts it (harmless: its shooter is a copy, priv_session_hit), or, spent, taken out as a bolt is (its alive byte).
+// Only while there is room, as for copied gunfire: within the arena of our ship (8 km while plentiful, else 3 km),
+// the heap's low over kShotFloor, the kept pointers under kShotKeptRoom (a missile keeps its shooter and its target),
+// the calls' queue short, and kMissileCopies at once.
+enum { kMissileCopies = 6, kMissileOut = 16, kMissileEveryMs = 100, kMissileStaleMs = 3000, kMissileTries = 3, kMissileFindMs = 600,
+       kMissileBurstMs = 600 };
+struct MissileOut { Bit16u obj, shooter; double sentAt; int hitSeat; Bit32u hitId, tag; };   // (tag: its id as told -- the
+                                                                                                // game gives a new missile
+                                                                                                // a gone one's address)
+Bit32u g_missSeq;
+std::vector<MissileOut> g_missOut;
+struct MissileCopy {
+    int seat;
+    Bit32u id, shooterId;
+    int targetSeat;
+    Bit32u targetId;
+    Bit16u obj, from;           // our missile flown for it (0: none yet), and the copy that launched it
+    double at, askedAt;         // its last report, our launch's
+    int tries;
+    Bit32s pos[3], vel[3], m[9];
+    bool hasM, gone, burst;
+    int hitSeat;
+    Bit32u hitId;
+    double goneAt;
+};
+std::vector<MissileCopy> g_missIn;
+Bit16u g_missFlight;
+
+void missiles_forget() {
+    g_missOut.clear();
+    g_missIn.clear();
+}
+
+// A ship of ours as the receivers know ships (PrivShot's target): our own (our seat, 0), a copy here (its seat, its id
+// there), one of our game's (our seat, its address); false: none
+bool ship_as_known(Bit16u obj, int *seat, Bit32u *id) {
+    if (!obj) return false;
+    if (obj == priv_player_ship()) { *seat = g_net->self; *id = 0; return true; }
+    if (priv_session_puppet_of(obj, seat, id)) return true;
+    *seat = g_net->self;
+    *id = obj;
+    return true;
+}
+
+// ... and the other way: our object for a ship as the sender knows it (0: not shown here)
+Bit16u known_ship(int seat, Bit32u id) {
+    if (seat < 0 || seat >= kMaxSeats) return 0;
+    if (seat == g_net->self) {
+        if (id == 0) return priv_player_ship();
+        return priv_scene_has((Bit16u)id) && priv_ship_is_alive((Bit16u)id) && !is_puppet_obj((Bit16u)id) ? (Bit16u)id : 0;
+    }
+    if (id == 0) return g_net->puppets[seat].obj && !g_net->puppets[seat].parked ? g_net->puppets[seat].obj : 0;
+    const NpcPuppet *n = npc_of(seat, id, false);
+    return n && n->obj && !n->parked && !n->pod ? n->obj : 0;
+}
+
+bool missile_live(Bit16u m) {
+    Bit16u ms[32];
+    const int n = priv_scene_missiles(ms, 32);
+    for (int i = 0; i < n; i++) {
+        if (ms[i] == m) return priv_r8((Bit16u)(m + kShipAlive)) != 0;
+    }
+    return false;
+}
+
+void send_missile(const MissileOut &o, bool alive) {
+    NetworkMessage msg;
+    PrivMissile *pm = msg.mutable_priv_missile();
+    pm->set_player((Bit32u)g_net->self);
+    pm->set_id(o.tag);
+    pm->set_shooter(o.shooter == priv_player_ship() ? 0 : o.shooter);
+    pm->set_alive(alive);
+    if (alive) {
+        const Bit16u target = o.shooter == priv_player_ship() ? priv_player_target() : priv_ai_target(o.shooter);
+        int ts = -1;
+        Bit32u ti = 0;
+        if (!ship_as_known(target, &ts, &ti)) ts = -1;
+        pm->set_target_seat(ts);
+        pm->set_target_id(ti);
+        Bit32s pos[3], vel[3], m[9];
+        priv_bolt_motion(o.obj, pos, vel);
+        priv_ship_matrix(o.obj, m);
+        pm->set_x(pos[0]); pm->set_y(pos[1]); pm->set_z(pos[2]);
+        pm->set_vx(vel[0]); pm->set_vy(vel[1]); pm->set_vz(vel[2]);
+        for (int k = 0; k < 9; k++) pm->add_m(m[k]);
+    } else {
+        pm->set_hit_seat(o.hitSeat);
+        pm->set_hit_id(o.hitId);
+    }
+    for (size_t i = 0; i < g_net->peers.size(); i++) {
+        Peer *q = g_net->peers[i];
+        if (q->hello && q->conn.is_open() && wants_our_space(q->player)) {
+            if (alive) q->conn.send_best_effort(msg); else q->conn.send(msg);
+        }
+    }
+}
+
+void missiles_send(double now) {
+    Bit16u ms[32];
+    const int n = priv_scene_missiles(ms, 32);
+    // the ends first: gone from the scene, or its alive byte down (the game takes it out next)
+    for (size_t i = 0; i < g_missOut.size(); ) {
+        const MissileOut &o = g_missOut[i];
+        bool here = false;
+        for (int k = 0; k < n && !here; k++) here = ms[k] == o.obj && priv_r16((Bit16u)(ms[k] + kMissileShooterAt)) == o.shooter;
+        if (here && priv_r8((Bit16u)(o.obj + kShipAlive))) { i++; continue; }
+        send_missile(o, false);
+        wclog(2, "Privateer: our missile ds:%04X ended%s", o.obj, o.hitSeat >= 0 ? (", on pilot " + std::to_string(o.hitSeat + 1) + "'s " +
+              (o.hitId ? "ship " + std::to_string(o.hitId) : std::string("own ship"))).c_str() : ", spent");
+        g_missOut.erase(g_missOut.begin() + i);
+    }
+    const bool near = somebody_within(kShotFarArenaMetres + kShotReachMetres);
+    for (int k = 0; k < n; k++) {
+        const Bit16u m = ms[k], shooter = priv_r16((Bit16u)(m + kMissileShooterAt));
+        if (!priv_r8((Bit16u)(m + kShipAlive)) || !shooter || is_puppet_obj(shooter)) continue;
+        bool known = false;
+        for (size_t i = 0; i < g_missOut.size() && !known; i++) known = g_missOut[i].obj == m;
+        if (known || !near || g_missOut.size() >= kMissileOut) continue;
+        const MissileOut o = { m, shooter, now, -1, 0, ((++g_missSeq & 0xFFFF) << 16) | m };
+        g_missOut.push_back(o);
+        send_missile(o, true);
+        wclog(2, "Privateer: our game's missile ds:%04X from %s (ds:%04X) told", m, priv_ship_cast_name(shooter).c_str(), shooter);
+    }
+    for (size_t i = 0; i < g_missOut.size(); i++) {
+        if (now - g_missOut[i].sentAt >= kMissileEveryMs) {
+            g_missOut[i].sentAt = now;
+            send_missile(g_missOut[i], true);
+        }
+    }
+}
+
+MissileCopy *missile_copy(int seat, Bit32u id, bool make) {
+    for (size_t i = 0; i < g_missIn.size(); i++) {
+        if (g_missIn[i].seat == seat && g_missIn[i].id == id) return &g_missIn[i];
+    }
+    if (!make || g_missIn.size() >= 32) return NULL;
+    MissileCopy c;
+    memset(&c, 0, sizeof c);
+    c.seat = seat;
+    c.id = id;
+    c.targetSeat = c.hitSeat = -1;
+    c.askedAt = -1e9;
+    g_missIn.push_back(c);
+    return &g_missIn.back();
+}
+
+// our missile flown for c, put where its reports say (carried on by its velocity, a second at most)
+void missile_place(MissileCopy &c, double now) {
+    double age = (now - c.at) / 1000.0;
+    if (age < 0) age = 0;
+    if (age > 1) age = 1;
+    Bit32s pos[3];
+    for (int k = 0; k < 3; k++) pos[k] = c.pos[k] + (Bit32s)(c.vel[k] * age);
+    priv_bolt_set(c.obj, pos, c.vel);
+    if (c.hasM) priv_ship_set(c.obj, pos, c.m);
+}
+
+void missile_retire(MissileCopy &c) {
+    if (c.obj && missile_live(c.obj)) priv_w8((Bit16u)(c.obj + kShipAlive), 0);
+    c.obj = 0;
+}
+
+void take_missile(int seat, const PrivMissile &pm) {
+    if (seat < 0 || seat >= kMaxSeats || seat == g_net->self || g_net->crew) return;
+    MissileCopy *c = missile_copy(seat, pm.id(), pm.alive());
+    if (!c) return;
+    const double now = PIC_FullIndex();
+    if (!pm.alive()) {
+        if (!c->gone) {
+            c->gone = true;
+            c->goneAt = now;
+            c->hitSeat = pm.has_hit_seat() ? pm.hit_seat() : -1;
+            c->hitId = pm.hit_id();
+        }
+        return;
+    }
+    if (c->gone) return;
+    c->at = now;
+    c->shooterId = pm.shooter();
+    c->targetSeat = pm.has_target_seat() ? pm.target_seat() : -1;
+    c->targetId = pm.target_id();
+    c->pos[0] = pm.x(); c->pos[1] = pm.y(); c->pos[2] = pm.z();
+    c->vel[0] = pm.vx(); c->vel[1] = pm.vy(); c->vel[2] = pm.vz();
+    c->hasM = pm.m_size() == 9;
+    for (int k = 0; c->hasM && k < 9; k++) c->m[k] = pm.m(k);
+}
+
+}  // namespace
+
+void priv_session_missile_hit(Bit16u missile, Bit16u target) {
+    if (!g_net || g_net->self < 0) return;
+    for (size_t i = 0; i < g_missOut.size(); i++) {
+        if (g_missOut[i].obj == missile && g_missOut[i].hitSeat < 0) {
+            int seat = -1;
+            Bit32u id = 0;
+            if (ship_as_known(target, &seat, &id)) { g_missOut[i].hitSeat = seat; g_missOut[i].hitId = id; }
+        }
+    }
+}
+
+namespace {
+void missiles_frame(double now) {
+    if (g_net->crew) return;
+    const Bit16u flight = priv_player_ship();
+    if (flight != g_missFlight) {
+        g_missFlight = flight;
+        missiles_forget();
+    }
+    missiles_send(now);
+    if (g_missIn.empty()) return;
+    Bit16u ms[32];
+    const int nm = priv_scene_missiles(ms, 32);
+    int flying = 0;
+    for (size_t i = 0; i < g_missIn.size(); i++) if (g_missIn[i].obj) flying++;
+    Bit32s own[3];
+    priv_player_pos(own);
+    const bool roomy = heap_low_recent(2) >= kShotFloor && priv_kept_pointers() < kShotKeptRoom && priv_calls_queued() < kShotCallsRoom;
+    const bool plenty = roomy && heap_low_recent(2) >= kShotFarFloor && priv_kept_pointers() < kShotFarKeptRoom && priv_calls_queued() < kShotFarCallsRoom;
+    static unsigned launched, burst, spent, skipped;
+    for (size_t i = 0; i < g_missIn.size(); ) {
+        MissileCopy &c = g_missIn[i];
+        // ours still flying for it?  (it may have burst on something on its way: harmless, and then it is done here)
+        if (c.obj && !missile_live(c.obj)) {
+            wclog(2, "Privateer: pilot %d's missile %u (ds:%04X here) burst%s", c.seat + 1, c.id, c.obj,
+                  c.gone ? " on the ship it hit, as its owner's" : " here before its owner's ended (harmless)");
+            if (c.gone && c.hitSeat >= 0) burst++;
+            c.obj = 0;
+            c.burst = true;
+        }
+        if (c.obj && priv_r16((Bit16u)(c.obj + kMissileShooterAt)) != c.from) c.obj = 0;      // (its memory another's now)
+        if (!c.obj && !c.burst && !c.gone && now - c.askedAt < kMissileFindMs) {
+            // the launch asked for: our new missile, from that copy, not one flown for another
+            for (int k = 0; k < nm && !c.obj; k++) {
+                if (priv_r16((Bit16u)(ms[k] + kMissileShooterAt)) != c.from || !priv_r8((Bit16u)(ms[k] + kShipAlive))) continue;
+                bool taken = false;
+                for (size_t j = 0; j < g_missIn.size() && !taken; j++) taken = g_missIn[j].obj == ms[k];
+                if (!taken) {
+                    c.obj = ms[k];
+                    flying++;
+                    launched++;
+                    wclog(2, "Privateer: pilot %d's missile %u flown here as ds:%04X (from ds:%04X; %u so far, %u burst on their ships, %u spent, %u left out)",
+                          c.seat + 1, c.id, c.obj, c.from, launched, burst, spent, skipped);
+                }
+            }
+        }
+        if (c.gone) {
+            // its end: on our copy of the ship it hit (the game's own collision bursts it there), else taken out
+            const Bit16u hit = c.hitSeat >= 0 ? known_ship(c.hitSeat, c.hitId) : 0;
+            if (c.obj && hit && now - c.goneAt < kMissileBurstMs) {
+                Bit32s hp[3];
+                priv_ship_pos(hit, hp);
+                const Bit32s zero[3] = { 0, 0, 0 };
+                priv_bolt_set(c.obj, hp, zero);
+                i++;
+                continue;
+            }
+            if (c.obj) {
+                if (hit) burst++; else spent++;
+                wclog(2, "Privateer: pilot %d's missile %u (ds:%04X here) ended%s", c.seat + 1, c.id, c.obj,
+                      hit ? (now - c.goneAt < kMissileBurstMs ? ": on the ship it hit, not burst there in time: taken out" : "") : ": spent, taken out");
+                missile_retire(c);
+            } else if (c.burst || c.tries) {
+                wclog(2, "Privateer: pilot %d's missile %u ended%s", c.seat + 1, c.id, c.burst ? " (ours for it burst already)" : " (ours for it never seen)");
+            }
+            g_missIn.erase(g_missIn.begin() + i);
+            continue;
+        }
+        if (now - c.at > kMissileStaleMs) {
+            missile_retire(c);
+            g_missIn.erase(g_missIn.begin() + i);
+            continue;
+        }
+        if (c.obj) {
+            missile_place(c, now);
+        } else if (!c.burst && c.tries < kMissileTries && now - c.askedAt >= kMissileFindMs) {
+            const Bit16u from = known_ship(c.seat, c.shooterId);
+            const double dx = (c.pos[0] - (double)own[0]) / kUnitsPerMetre, dy = (c.pos[1] - (double)own[1]) / kUnitsPerMetre,
+                         dz = (c.pos[2] - (double)own[2]) / kUnitsPerMetre;
+            const double arena = plenty ? kShotFarArenaMetres : kShotArenaMetres;
+            if (from && roomy && flying < kMissileCopies && dx * dx + dy * dy + dz * dz <= arena * arena) {
+                const Bit16u target = c.targetSeat >= 0 ? known_ship(c.targetSeat, c.targetId) : 0;
+                if (priv_ship_launch_missile(from, target)) {
+                    c.from = from;
+                    c.askedAt = now;
+                    c.tries++;
+                }
+            } else if (c.tries == 0 && c.askedAt < 0) {
+                c.askedAt = now - kMissileFindMs + 500;     // (asked again in half a second)
+                skipped++;
+            }
+        }
+        i++;
+    }
+}
+}  // namespace
+
 void priv_session_frame() {
     if (!g_net || g_net->self < 0 || !priv_in_flight()) {
         return;
@@ -3573,6 +3912,7 @@ void priv_session_frame() {
     if (g_net->crew) crew_comms_frame();
     bolts_gc(now);
     frame_chats_and_shots();
+    missiles_frame(now);
     turns_frame();
     extras_make_frame(now);
     drones_frame(now);

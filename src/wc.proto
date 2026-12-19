@@ -799,6 +799,27 @@ message PrivShot {
     optional sint32 target_seat = 4;    // its target, as the receivers know ships: the seat of its owner (-1: none known),
     optional uint32 target_id = 5;      // and its id there (0: that pilot's own ship)
 }
+// A missile of the sender's game (Privateer): its own ship's or one of its game's ships', launched (the first report),
+// then where it flies, ten a second, best effort; and its end (alive false), with what it hit if it hit anything.  The
+// receivers' copy of its shooter launches one of the game's own missiles, flown by these reports and ended with it: at
+// the ship it hit, where it bursts (harmless: the sender's game decided the hit), else taken out.
+message PrivMissile {
+    optional uint32 player = 1;
+    optional uint32 id = 2;             // the missile, in the sender's game
+    optional uint32 shooter = 3;        // the ship that launched it there (0: the sender's own ship)
+    optional sint32 target_seat = 4;    // its target as the receivers know ships (-1: none known), as PrivShot's
+    optional uint32 target_id = 5;
+    optional sint32 x = 6;              // its place (world units), velocity (units a second) and attitude (1.0 = 256)
+    optional sint32 y = 7;
+    optional sint32 z = 8;
+    optional sint32 vx = 9;
+    optional sint32 vy = 10;
+    optional sint32 vz = 11;
+    repeated sint32 m = 12;
+    optional bool alive = 13;           // false: it is gone
+    optional sint32 hit_seat = 14;      // (gone) the ship it hit, as the receivers know ships; -1: none (spent)
+    optional uint32 hit_id = 15;
+}
 // A pilot's ship as its own machine flies it (Privateer), best effort, while another pilot shares its system: its place
 // (world units), attitude (3x3, 1.0 = 256), velocity (units a second, from its last places) and appearance (what the
 // others make it as: CLUNKER a Tarsus, TUG an Orion, FIGHTER a Centurion, MERCHANT a Galaxy).  The host relays a
@@ -879,6 +900,7 @@ message NetworkMessage {
     optional PrivCrewLine priv_crew_line = 52;
     optional PrivGuns priv_guns = 53;
     optional PrivExtras priv_extras = 54;
+    optional PrivMissile priv_missile = 55;
     // Terminal Velocity's (from 60: docs/terminalvelocity.md)
     optional TvHello tv_hello = 60;
     optional TvState tv_state = 61;

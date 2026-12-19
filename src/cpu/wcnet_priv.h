@@ -203,6 +203,7 @@ bool priv_session_silent_death(Bit16u ship);
 // A hit in our game, before the damage reaches the model: target, the ship behind it (the shooter, or the other ship of a
 // bump), the quadrant and the damage; returns the damage our game keeps (a hit on another machine's ship is sent to it).
 int priv_session_hit(Bit16u target, Bit16u source, bool bump, int loc, int damage);
+void priv_session_missile_hit(Bit16u missile, Bit16u target);   // (a missile of our game hit that ship: told with its end)
 void priv_session_fired(Bit16u ship, int groups, Bit16u target);
 // The room's chat: a line typed here (the 0 key's prompt) to the others; true when a session takes it.
 bool priv_session_chat(const std::string &text);
@@ -284,6 +285,11 @@ void priv_crew_pilot_clock(Bit32u ms);
 // game's launcher routine run for it from that turret's seat on that target (a crew member's beam in the pilot's game)
 int priv_ship_tractor_station(Bit16u ship);
 bool priv_tractor_station(int station, Bit16u target);
+// A missile launched from that ship (a copy of another machine's) at that target by the game's launcher routine, its
+// own chosen launcher and missile, none taken from it; false: not queued (no launcher chosen, or one at a time)
+bool priv_ship_launch_missile(Bit16u ship, Bit16u target);
+// The missiles in the scene (their objects, as a hit's hitter is)
+int priv_scene_missiles(Bit16u out[], int cap);
 // The player's ship's power moved between its shields and its guns' energy, none made or lost (both are kept in the
 // same units, 256 to a point: the shields' four quadrants in the damage model, the guns' pool in the ship's energy
 // object).  kind 1: the four quadrants made even (their sum kept); 2: up to `points` from the shields (each quadrant

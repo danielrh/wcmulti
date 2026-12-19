@@ -2418,3 +2418,62 @@ Measured (3 pilots, open room and star room alike; the guests waiting 25 km out 
 Drayman 5 km ahead, its brain after pilot 2's ship in every dump (`B14A(MER_DP)->B91C(PLAYER)`), pilot 2's shields
 hit; the host and pilot 3 showed it as pilot 2's ship.  Test knob (env only): `WCPRIVEXTRASANY=1` takes any wing for a
 hostile one (the rigs' launch encounters are a merchant's and the militia's).
+
+## 45. Damage with nothing to see, and the others' fire drawn to 8 km (2026-12-18)
+
+The user, of a room of two at Oxford: in Toth's escort pilot 2 "jumped in during the toth mission intro before enemies
+and suddenly took huge damage that removed the shield generator entirely"; later, chasing a Talon firing at the
+Drayman, "suddenly the drayman blew up--it's possible it was tons of missiles"; in the next mission (S3MB, "the pirate
+ship Rhombus": a Galaxy, cast `rhombus`, with eight PIR_3B Talons) "the shields on all sides started going down evenly".
+
+**What the code says.**  The shooter's game decides a hit (section 10) and our game applies what comes, whatever we see.
+What we see of another machine's ships is less than what they do: (1) their missiles are never shown -- a missile is no
+ship of the scene list (vtable 0x3160), so not in `PrivScene`, and a copy fires guns alone (the launcher's bit taken
+off, section 18); (2) their gunfire was copied only from a shooter within 3 km of our ship (`kShotArenaMetres`), and
+only while the copies' bolts and the heap allow; (3) their ships themselves come one every 2 s at most and only above
+the governor's floor (section 15), so a fresh wave -- the Retros and their co-op extra -- can be shooting at our puppet
+in its owner's game before our game has made them; (4) a Galaxy's turrets are not copied (section 38: "A turret's guns
+are left as they are").  Each is a hit with no shooter to see.  Rams with another machine's encounter ship (Toth's
+Drayman) do hurt our ship (section 18), but the run below put the guest 5 km from Toth at its arrival, no ram.
+
+**Measured** (scratch toth.sh: the holder at Nav 3 for the talk, the guest's own autopilot arriving during it; level 3
+logs every hit with its shooter): the guest arrived 1.1 km from the holder and 5 km from Toth's copy, no hit taken there;
+the bumps between the two pilots' ships at the launch kept 0 on both.  The talk did not go on (the comm's "2" was the
+guest, as in section 16), so the waves were not reached in that run.
+
+**Now:** while the room is plentiful -- the heap's low of the last 2 s 12,000 or more (`kShotFarFloor`), under 18 of
+the copies' bolts alive (`kShotFarBolts`, of the 24), the kept pointers under 110, the calls' queue under 4 -- a shot
+is copied from a shooter out to 8 km of ours (`kShotFarArenaMetres`); otherwise the 3 km as before.  The sender tells
+its shots while a pilot is within 11.5 km (8 km and the 3.5 km reach).  Measured (scratch far.sh: the host holding its
+two Tachyons, the guest kept 5,500 m beside it): 114 of the host's 261 shots drawn on the guest (none before: beyond
+3 km), the arena 8 km half the time and 3 km while the copies' bolts were 18 or more, the guest's heap low 16,636,
+kept pointers 28 at most, no error on either machine.  At 1,500 m the same as before.
+
+**The others' missiles drawn** (the user: "take on missiles if possible.  It may be ok to draw them as dumbfires since
+for a lot of these scenarios they can simply proceed ahead as long as they explode at the right times").  The game's
+launcher routine (seg120:03E5, the launcher's button from the pilot's seat) launches the chosen missile (the weapons'
++0x30 node; the launcher's at +0x2C) when the launcher is whole (seg068:01E0), passes its reliability roll (01FB), its
+refire is done (+0x13 against +0xF) and a missile is left (the missile's +0x25) or ds:13ED is set (the game's own "never
+run out"); it launches on the ship's target (its targeting system's +0xC), and without a lock flies straight ahead,
+725 m/s (measured): a dumbfire.  `priv_ship_launch_missile` runs it on a copy, the seat the pilot's, the target ours of
+the original's, ds:13ED set and the refire counted done for the call, all put back after: the copy's own stock launcher
+and missile (a pirate Talon's DumbFire, a pilot's copy's ImageRec), nothing taken from it.  The missile is the game's
+own (vtable 0x3160, made by seg092:0329), its shooter the copy (+0x4C), so whatever it strikes takes nothing.
+
+`PrivMissile` (NetworkMessage field 55): the game that launched a missile tells it -- launched, then its place, velocity
+and attitude ten times a second (best effort), then its end, with the ship it hit as the receivers know ships (from the
+game's hit routine, the hitter a missile) or none when spent; its id the missile's address and a count (the game gives a
+new missile a gone one's address).  A receiver's copy of the shooter launches one (within the arena, 8 km while
+plentiful, else 3 km; the heap's low over 9,000, the kept pointers under 140, 6 at once); the reports fly it, carried
+on by its velocity between them; at the end it is put on our copy of the ship hit, where the game's own collision
+bursts it, else (spent, or that ship gone: a kill's own explosion is there) taken out by its alive byte, as the bolt
+collector takes out a bolt.  `!privmisstest[=<s>]` (a test aid): the nearest copy launches at our ship, and every
+missile of the scene is logged for that long.
+
+Measured (scratch miss.sh, two pilots, the host's two pirates): the host's three missiles (its own and both pirates')
+flown on the guest and taken out as they were spent; the host 350 m behind a pirate firing a missile every 4 s, each
+hit killing it, the copies taken out with it; the host stalking the guest, a missile every 4 s (friendly fire off: no
+damage, the hit still told): 10 copies flown, 7 burst on the guest's ship as the host's hit it, the rest a moment
+earlier there (each "a copy's shot hit ... harmless"); no error, no restart, the guests' heap low 15,648 and 17,748 in
+flight.  A copy can burst on something its original passed (our place differs from our puppet's in its owner's game by
+the lag): harmless, as a copy's bolt.  Not drawn still: a ship's turrets.

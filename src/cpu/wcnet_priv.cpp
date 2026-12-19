@@ -1072,6 +1072,9 @@ static void comm_log_frame() {
     }
 }
 
+void missile_test_frame();
+double g_missTestUntil = -1;
+bool g_missTestAsk;
 bool g_armorDump;
 static void armor_dump_frame() {
     if (!g_armorDump) return;
@@ -2693,6 +2696,7 @@ bool priv_check_hooks(Bit32u ip) {
             pilot_dump_frame();
             comm_log_frame();
             armor_dump_frame();
+            missile_test_frame();
             wing_arrays_frame();
             anger_frame();
             target_scan_frame();
@@ -2832,6 +2836,7 @@ bool priv_check_hooks(Bit32u ip) {
         bool bump = false;
         const Bit16u source = hit_source(hitter, &bump);
         const int damage = (Bit16s)mem_readw(bp - 6);
+        if (hitter && priv_r16(hitter) == kMissileVtable) priv_session_missile_hit(hitter, target);
         // what of the hit our game keeps (the session decides: the shooter's game decides a hit, a copy's shot is
         // harmless, a hit on another machine's ship goes to it and does nothing here)
         const int keep = priv_copy_bolt(hitter) ? 0 : priv_crew_hit(target, source) ? 0 : priv_session_hit(target, source, bump, (Bit16s)mem_readw(bp + 0xC), damage);
@@ -3490,6 +3495,11 @@ bool priv_script_item(const std::string &item, double t) {
     }
     if (item == "!privcredits" && g_found) {
         wclog(1, "key script %.1fs: our credits %u", t, (unsigned)mem_readd(ds_at(kCredits)));
+        return true;
+    }
+    if (item.compare(0, 13, "!privmisstest") == 0 && g_found) {
+        g_missTestAsk = true;
+        g_missTestUntil = PIC_FullIndex() + 1000.0 * (item.size() > 14 ? atoi(item.c_str() + 14) : 15);
         return true;
     }
     if (item.compare(0, 10, "!privarmor") == 0 && g_found) {
@@ -4949,6 +4959,163 @@ int priv_ship_tractor_station(Bit16u ship) {
     }
     return -1;
 }
+
+// A copy's missile (the user, 2026-12-18: "take on missiles if possible.  It may be ok to draw them as dumbfires since
+// for a lot of these scenarios they can simply proceed ahead as long as they explode at the right times"): another
+// machine's ship launched one, and its copy here launches one too, by the game's launcher routine (seg120:03E5, what
+// the launcher's button does from the pilot's seat: the chosen launcher's node at the weapons' +0x2C, the missile's at
+// +0x30; the launcher whole, seg068:01E0, its refire done, +0x13 against +0xF, a missile left, the missile's +0x25 --
+// or the game's own "missiles never run out", ds:13ED), on the ship's target (its targeting system's +0xC).  For the
+// call the seat is the pilot's, the target ours here of the original's, the never-run-out byte set and the refire
+// counted done; afterwards all as it was.  The missile is the game's own, its shooter the copy, so what it hits takes
+// nothing (priv_session_hit: a copy's shot is harmless; the owner's game decided).
+namespace {
+struct MissileCall { Bit16u ship, target, targetWas; Bit8u seat, never; bool active; } g_missileCall;
+enum { kNeverRunOut = 0x13ED };
+bool launcher_and_missile(Bit16u ship, PhysPt *launcher, PhysPt *missile) {
+    const PhysPt w = ship_weapons(ship);
+    if (!w) return false;
+    PhysPt ln = 0, ms = 0;
+    for (int which = 0; which < 2; which++) {
+        Bit16u off = 0, seg = 0;
+        if (mem_readw_checked(w + 0x2C + 4 * which, &off) || mem_readw_checked(w + 0x2E + 4 * which, &seg) || !seg) return false;
+        const PhysPt node = ((PhysPt)seg << 4) + off;
+        if (mem_readw_checked(node + 4, &off) || mem_readw_checked(node + 6, &seg) || !seg) return false;
+        (which ? ms : ln) = ((PhysPt)seg << 4) + off;
+    }
+    *launcher = ln;
+    *missile = ms;
+    return true;
+}
+void missile_before(int tag) {
+    MissileCall &c = g_missileCall;
+    const Bit16u ship = (Bit16u)tag;
+    const PhysPt w = ship_weapons(ship), ts = ship_targeting(ship);
+    c.seat = mem_readb(w + kWeaponsSeat);
+    mem_writeb(w + kWeaponsSeat, 0);
+    c.targetWas = ts ? mem_readw(ts + 0xC) : 0;
+    if (ts) mem_writew(ts + 0xC, c.target);
+    c.never = priv_r8(kNeverRunOut);
+    priv_w8(kNeverRunOut, 1);
+    PhysPt ln, ms;
+    if (launcher_and_missile(ship, &ln, &ms) && (Bit32s)mem_readd(ln + 0x13) < (Bit32s)mem_readd(ln + 0xF)) mem_writed(ln + 0x13, mem_readd(ln + 0xF));
+    c.active = true;
+}
+void missile_after(Bit16u ship) {
+    MissileCall &c = g_missileCall;
+    if (!c.active) return;
+    c.active = false;
+    priv_w8(kNeverRunOut, c.never);
+    if (!priv_ship_is_alive(ship)) return;
+    const PhysPt w = ship_weapons(ship), ts = ship_targeting(ship);
+    if (w) mem_writeb(w + kWeaponsSeat, c.seat);
+    if (ts && mem_readw(ts + 0xC) == c.target) mem_writew(ts + 0xC, c.targetWas);
+}
+void missile_done(int tag, Bit16u ax, Bit16u dx) {
+    (void)ax; (void)dx;
+    missile_after((Bit16u)tag);
+}
+void missile_cancel(int tag) {
+    missile_after((Bit16u)tag);
+}
+}  // namespace
+
+bool priv_ship_launch_missile(Bit16u ship, Bit16u target) {
+    if (!ship || !priv_ship_is_alive(ship) || !ship_targeting(ship) || g_calls.size() >= 8) return false;
+    PhysPt ln, ms;
+    if (!launcher_and_missile(ship, &ln, &ms)) return false;
+    if (mem_readb(ln + 6) != 0x32 && mem_readb(ln + 6) != 0x33) return false;     // (a missile's or a torpedo's launcher)
+    const Bit16u off = priv_r16((Bit16u)(ship + kShipWeapons)), seg = priv_r16((Bit16u)(ship + kShipWeapons + 2));
+    if (!seg) return false;
+    for (size_t i = 0; i < g_calls.size(); i++) {
+        if (g_calls[i].before == missile_before) return false;          // (one a frame: its state is one)
+    }
+    PrivCall c;
+    c.para = kSeg120;
+    c.off = kFireLaunchers;
+    c.args.push_back(off);
+    c.args.push_back(seg);
+    c.args.push_back(kScene);
+    c.guardObj = ship;
+    c.guardVtable = kShipVtable;
+    c.guardModelOff = priv_r16((Bit16u)(ship + 0x56));
+    c.guardModelSeg = priv_r16((Bit16u)(ship + 0x58));
+    c.guardArgs = weapons_args_ok;
+    c.before = missile_before;
+    c.done = missile_done;
+    c.cancel = missile_cancel;
+    c.tag = ship;
+    g_missileCall.ship = ship;
+    g_missileCall.target = target;
+    g_missileCall.active = false;
+    return queue_call(c);
+}
+
+int priv_scene_missiles(Bit16u out[], int cap) { return scene_objects(out, cap, kMissileVtable); }
+
+// !privmisstest[=<seconds>]: the nearest copy of another machine's ship within 5 km launches a missile at our ship by
+// priv_ship_launch_missile (a test aid: its launcher and missile records logged, then every missile of the scene for
+// that long, each new one's bytes once, all of them each second)
+namespace {
+void missile_test_frame() {
+    const double now = PIC_FullIndex();
+    if (g_missTestAsk) {
+        g_missTestAsk = false;
+        Bit16u ships[48];
+        const int n = priv_scene_ships(ships, 48);
+        Bit32s own[3];
+        priv_player_pos(own);
+        Bit16u best = 0;
+        double bd = 5000.0 * 5000.0;
+        for (int i = 0; i < n; i++) {
+            if (!priv_session_is_puppet(ships[i], 0) || !priv_ship_is_alive(ships[i])) continue;
+            Bit32s p[3];
+            priv_ship_pos(ships[i], p);
+            double d2 = 0;
+            for (int k = 0; k < 3; k++) { const double d = (p[k] - (double)own[k]) / 256.0; d2 += d * d; }
+            if (d2 < bd) { bd = d2; best = ships[i]; }
+        }
+        if (!best) {
+            wclog(1, "Privateer: misstest: no copy within 5 km");
+        } else {
+            const PhysPt w = ship_weapons(best);
+            PhysPt ln = 0, ms = 0;
+            const bool have = launcher_and_missile(best, &ln, &ms);
+            std::string a, b;
+            for (int j = 0; have && j < 0x40; j++) { char h[4]; snprintf(h, 4, "%02X ", mem_readb(ln + j)); a += h; snprintf(h, 4, "%02X ", mem_readb(ms + j)); b += h; }
+            wclog(1, "Privateer: misstest: copy ds:%04X (%s) %.0f m off, weapons %05X seat %d, launcher %05X: %s; missile %05X: %s", best,
+                  priv_ship_cast_name(best).c_str(), sqrt(bd), (unsigned)w, w ? mem_readb(w + 0x3F) : -1, (unsigned)ln, a.c_str(), (unsigned)ms, b.c_str());
+            wclog(1, "Privateer: misstest: launch queued: %d", (int)priv_ship_launch_missile(best, priv_player_ship()));
+        }
+    }
+    if (now > g_missTestUntil) return;
+    static std::vector<Bit16u> seen;
+    static double saidAt = -1e9;
+    Bit16u m[16];
+    const int nm = priv_scene_missiles(m, 16);
+    const bool second = now - saidAt >= 1000;
+    if (second) saidAt = now;
+    for (int i = 0; i < nm; i++) {
+        const bool known = std::find(seen.begin(), seen.end(), m[i]) != seen.end();
+        Bit32s p[3];
+        priv_ship_pos(m[i], p);
+        if (!known) {
+            if (seen.size() > 64) seen.clear();
+            seen.push_back(m[i]);
+            std::string h;
+            for (int j = 0; j < 0x70; j += 2) { char x[6]; snprintf(x, 6, "%04X ", priv_r16((Bit16u)(m[i] + j))); h += x; }
+            wclog(1, "Privateer: misstest: a new missile ds:%04X, shooter ds:%04X (%s): %s", m[i], priv_r16((Bit16u)(m[i] + kBolt2Shooter)),
+                  priv_ship_cast_name(priv_r16((Bit16u)(m[i] + kBolt2Shooter))).c_str(), h.c_str());
+        }
+        if (second || !known) {
+            Bit32s own[3];
+            priv_player_pos(own);
+            wclog(1, "Privateer: misstest: missile ds:%04X at %d, %d, %d m (ours %d, %d, %d)", m[i], p[0] / 256, p[1] / 256, p[2] / 256, own[0] / 256, own[1] / 256, own[2] / 256);
+        }
+    }
+}
+}  // namespace
+
 
 bool priv_tractor_station(int station, Bit16u target) {
     const Bit16u ship = priv_r16(kPlayerShip);
