@@ -2866,8 +2866,9 @@ bool priv_check_hooks(Bit32u ip) {
             PhysPt rec = 0;
             Bit8u bits = 0;
             if (fire_record(ship, &rec)) mem_readb_checked(rec, &bits);
-            wclog(3, "Privateer: guns fired: weapons %04X:%04X (the ship's +%02X), n %04X, ship ds:%04X (%s), its record's +1E %02X, from %04X:%04X", seg,
-                  off, at, mem_readw(sp + 8), ship, priv_ship_cast_name(ship).c_str(), bits, (Bit16u)(mem_readw(sp + 2) - g_privLoadSeg), mem_readw(sp));
+            wclog(3, "Privateer: guns fired: weapons %04X:%04X (the ship's +%02X), n %04X, ship ds:%04X (%s), its record's +1E %02X, seat %d, from %04X:%04X", seg,
+                  off, at, mem_readw(sp + 8), ship, priv_ship_cast_name(ship).c_str(), bits, mem_readb(((PhysPt)seg << 4) + (Bit16u)(off + kWeaponsSeat)),
+                  (Bit16u)(mem_readw(sp + 2) - g_privLoadSeg), mem_readw(sp));
         }
         {
             // the shot as its owner's game sends it: the groups it fired (an AI ship's record says), its target
@@ -5089,6 +5090,28 @@ void missile_test_frame() {
         }
     }
     if (now > g_missTestUntil) return;
+    {
+        // (and the bolts of the scene's other ships: each new one's way against its shooter's nose -- a turret's leaves
+        // off the nose)
+        static std::vector<Bit16u> boltsSeen;
+        Bit16u bl[96];
+        const int nb = all_bolts(bl, 96);
+        std::vector<Bit16u> now2;
+        for (int i = 0; i < nb; i++) {
+            now2.push_back(bl[i]);
+            if (std::find(boltsSeen.begin(), boltsSeen.end(), bl[i]) != boltsSeen.end()) continue;
+            const Bit16u vt = priv_r16(bl[i]);
+            const Bit16u sh = priv_r16((Bit16u)(bl[i] + (vt == kBoltVtable ? kBoltShooter : kBolt2Shooter)));
+            if (!sh || sh == priv_player_ship()) continue;
+            Bit32s p[3], v[3], m[9];
+            priv_bolt_motion(bl[i], p, v);
+            priv_ship_matrix(sh, m);
+            const double vl = sqrt((double)v[0] * v[0] + (double)v[1] * v[1] + (double)v[2] * v[2]), fl = sqrt((double)m[3] * m[3] + (double)m[4] * m[4] + (double)m[5] * m[5]);
+            const double c = vl > 0 && fl > 0 ? (v[0] * (double)m[3] + v[1] * (double)m[4] + v[2] * (double)m[5]) / (vl * fl) : 2;
+            wclog(1, "Privateer: misstest: a bolt (vtable %04X) of ds:%04X (%s): %.0f m/s, its way against the nose %.2f", vt, sh, priv_ship_cast_name(sh).c_str(), vl / 256.0, c);
+        }
+        boltsSeen = now2;
+    }
     static std::vector<Bit16u> seen;
     static double saidAt = -1e9;
     Bit16u m[16];

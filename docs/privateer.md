@@ -2476,4 +2476,12 @@ hit killing it, the copies taken out with it; the host stalking the guest, a mis
 damage, the hit still told): 10 copies flown, 7 burst on the guest's ship as the host's hit it, the rest a moment
 earlier there (each "a copy's shot hit ... harmless"); no error, no restart, the guests' heap low 15,648 and 17,748 in
 flight.  A copy can burst on something its original passed (our place differs from our puppet's in its owner's game by
-the lag): harmless, as a copy's bolt.  Not drawn still: a ship's turrets.
+the lag): harmless, as a copy's bolt.
+
+**Turrets: nothing missing for AI ships.**  An AI ship fires its turrets never: a hostile Galaxy (GLXYTYPE, cast PIR_3B,
+its six guns two Mesons on turret 1, two Mass Drivers on turret 2 and two in the nose) angered at us fired 59 bolts in
+65 s, every one along its nose at the Mass Driver's ~1,200 m/s (`!privmisstest` now logs each new bolt's way against
+its shooter's nose), and the game's gun routine was entered for it from the pilot's seat alone (seat 0: the level-3
+"guns fired" line now gives the seat).  So the Rhombus's turrets fired in no game; its drain was its nose guns and its
+eight Talons'.  What is still drawn wrong: a pilot firing from its own turret's view in an open room -- the others'
+copy fires its forward guns (section 38).
