@@ -33,6 +33,7 @@
 #include "vga.h"
 #include <math.h>
 #include <ctype.h>
+Bitu SBLASTER_DebugState(void);     // (src/hardware/sblaster.cpp: the stall watcher asks)
 
 namespace wc {
 
@@ -97,6 +98,8 @@ enum {
     kDamageDisplay = 0x0489,        // seg034:0489(0x6803, quadrant, damage): the cockpit's damage display (the player's)
     kDamageDisplayObj = 0x6803,
     kSeg120 = 0x489B,
+    kSeg239 = 0x6496,
+    kArchiveOpen = 0x0081,          // seg239:0081(?, name): a file looked up in the game's archives (PRIV.TRE)
     kSeg106 = 0x41AB,
     kBaseZone = 0x03B6,             // seg106:030F, a base's frame: its distance to the player's ship ([bp-4], world units) under
                                     // 0xDAC00 (3,500 m) lands the player at once (ovr372:015B); under 0x138800 (5,000 m) the
@@ -1622,13 +1625,35 @@ static bool comm_menu_check(bool draw) {
 // still taking the room's messages (the soak, 2026-12-04: four of its first five cycles; the user's "black screen"
 // after a jump): where the CPU spends its time then, sampled 2 s every tick, with the call chain by BP, every 30 s
 extern double g_flightFrameAt;
+// (while a stall is looked at: the files the game asks its archives for -- seg239:0081(?, name), the last 12 and how many)
+static bool g_stallNaming = false;
+static std::deque<std::string> g_stallOpens;    // (a list has a cap: 12)
+static unsigned g_stallOpenCount = 0;
+static double g_stallTestUntil = -1;            // (a rig's "!privstalltest": the watcher's report made though frames go on)
+static void stall_open_seen() {
+    static const bool all = getenv("PRIVOPENS") != NULL;     // (a rig's: every file asked for, logged)
+    if (!g_stallNaming && !all) return;
+    const Bit16u name = mem_readw(SegPhys(ss) + (Bit16u)(reg_sp + 6));
+    std::string n;
+    for (int i = 0; i < 48; i++) {
+        const Bit8u c = priv_r8((Bit16u)(name + i));
+        if (c < 32 || c >= 127) break;
+        n += (char)c;
+    }
+    if (all) wclog(1, "Privateer: a file asked of the archives: %s", n.c_str());
+    if (!g_stallNaming) return;
+    g_stallOpenCount++;
+    if (!g_stallOpens.empty() && g_stallOpens.back() == n) return;
+    g_stallOpens.push_back(n);
+    while (g_stallOpens.size() > 12) g_stallOpens.pop_front();
+}
 static void stall_watch(double now) {
     static double sampleUntil = -1, toldAt = -1e9;
     static std::map<Bit32u, unsigned> hist;
-    static unsigned stalls;
-    const bool stalled = priv_in_flight() && g_flightFrameAt > 0 && now - g_flightFrameAt > 8000;
+    static unsigned stalls, waited;
+    const bool stalled = priv_in_flight() && g_flightFrameAt > 0 && (now - g_flightFrameAt > 8000 || now < g_stallTestUntil);
     if (!stalled) {
-        if (sampleUntil >= 0 || toldAt > 0) { sampleUntil = -1; hist.clear(); }
+        if (sampleUntil >= 0 || toldAt > 0) { sampleUntil = -1; hist.clear(); g_stallNaming = false; }
         if (toldAt > 0 && priv_in_flight() && now - g_flightFrameAt < 1000) {
             wclog(1, "Privateer: the flight's frames go on again (stall %u)", stalls);
             toldAt = -1e9;
@@ -1639,25 +1664,38 @@ static void stall_watch(double now) {
         if (now - toldAt < 30000) return;
         sampleUntil = now + 2000;
         hist.clear();
+        waited = 0;
+        g_stallNaming = true;
+        g_stallOpens.clear();
+        g_stallOpenCount = 0;
     }
+    // (the game runs under its memory manager, JEMM, a protected-mode program of its own: a sample taken inside it --
+    // an interrupt or a port it handles for the game -- says nothing of the game's code, and its stack is not the
+    // game's.  The user's freeze of 2026-12-18 was reported from inside it: no call chain, and JEMM's hundreds of
+    // addresses used up the table before most of the game's were seen.  They count as one place, the table is larger,
+    // and the report waits for a moment in the game's own code on the game's own stack.)
+    const bool own = !cpu.pmode || (reg_flags & FLAG_VM);
     const Bit16u cseg = SegValue(cs);
-    const Bit32u key = ((Bit32u)(Bit16u)(cseg - g_privLoadSeg) << 16) | (Bit16u)reg_ip;
-    if (hist.size() < 256 || hist.count(key)) hist[key]++;
+    const Bit32u key = own ? ((Bit32u)(Bit16u)(cseg - g_privLoadSeg) << 16) | (Bit16u)reg_ip : 0xFFFFFFFFu;
+    if (hist.size() < 4096 || hist.count(key)) hist[key]++;
     if (now < sampleUntil) return;
+    if (!(own && SegValue(ss) == g_ds) && ++waited < 50000) return;
+    g_stallNaming = false;
     std::vector<std::pair<unsigned, Bit32u> > top;
     unsigned all = 0;
     for (std::map<Bit32u, unsigned>::const_iterator it = hist.begin(); it != hist.end(); ++it) { top.push_back(std::make_pair(it->second, it->first)); all += it->second; }
     std::sort(top.rbegin(), top.rend());
-    char where[240];
+    char where[520];
     int at = 0;
-    for (size_t i = 0; i < top.size() && i < 8 && at < (int)sizeof(where) - 24; i++) {
-        at += snprintf(where + at, sizeof(where) - at, " %04X:%04X x%u", (unsigned)(top[i].second >> 16), (unsigned)(top[i].second & 0xFFFF), top[i].first);
+    for (size_t i = 0; i < top.size() && i < 16 && at < (int)sizeof(where) - 24; i++) {
+        if (top[i].second == 0xFFFFFFFFu) at += snprintf(where + at, sizeof(where) - at, " (the memory manager) x%u", top[i].first);
+        else at += snprintf(where + at, sizeof(where) - at, " %04X:%04X x%u", (unsigned)(top[i].second >> 16), (unsigned)(top[i].second & 0xFFFF), top[i].first);
     }
-    char chain[200];
+    char chain[320];
     int ca = 0;
     const PhysPt stack = SegPhys(ss);
     Bit16u bp = reg_bp;
-    for (int i = 0; i < 10 && ca < (int)sizeof(chain) - 12; i++) {
+    for (int i = 0; i < 16 && ca < (int)sizeof(chain) - 12; i++) {
         const Bit16u rip = mem_readw(stack + (Bit16u)(bp + 2)), rcs = mem_readw(stack + (Bit16u)(bp + 4));
         ca += snprintf(chain + ca, sizeof(chain) - ca, " %04X:%04X", (Bit16u)(rcs - g_privLoadSeg), rip);
         const Bit16u next = mem_readw(stack + bp);
@@ -1684,14 +1722,16 @@ static void stall_watch(double now) {
           "flags %04X (the load at %04X, the data segment %04X)", stalls, (Bit16u)reg_ax, (Bit16u)reg_bx, (Bit16u)reg_cx, (Bit16u)reg_dx, (Bit16u)reg_si,
           (Bit16u)reg_di, SegValue(ds), SegValue(es), SegValue(ss), (Bit16u)reg_sp, (Bit16u)reg_bp, cseg, (Bit16u)reg_ip, (Bit16u)reg_flags,
           g_privLoadSeg, g_ds);
-    for (size_t i = 0; i < top.size() && i < 3; i++) {
+    for (size_t i = 0, shown = 0; i < top.size() && shown < 3; i++) {
+        if (top[i].second == 0xFFFFFFFFu) continue;
+        shown++;
         const Bit16u rcs = (Bit16u)((top[i].second >> 16) + g_privLoadSeg), rip = (Bit16u)(top[i].second & 0xFFFF);
         const PhysPt a = ((PhysPt)rcs << 4) + (Bit16u)(rip - 16);
         wclog(1, "Privateer: STALL %u code at %04X:%04X (raw %04X:%04X) from 16 bytes before: %s", stalls, (unsigned)(top[i].second >> 16), rip, rcs, rip,
               hex(a, 48).c_str());
     }
     bp = reg_bp;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 16; i++) {
         const Bit16u rip = mem_readw(stack + (Bit16u)(bp + 2)), rcs = mem_readw(stack + (Bit16u)(bp + 4));
         wclog(1, "Privateer: STALL %u frame %d: bp %04X, returns to %04X:%04X (raw %04X); arguments [bp+6..]: %s; locals [bp-32..bp-1]: %s", stalls, i,
               bp, (Bit16u)(rcs - g_privLoadSeg), rip, rcs, hex(stack + (Bit16u)(bp + 6), 16).c_str(), hex(stack + (Bit16u)(bp - 32), 32).c_str());
@@ -1701,6 +1741,17 @@ static void stall_watch(double now) {
     }
     for (int k = 0; k < 4; k++) {
         wclog(1, "Privateer: STALL %u stack ss:%04X: %s", stalls, (Bit16u)(reg_sp + 64 * k), hex(stack + (Bit16u)(reg_sp + 64 * k), 64).c_str());
+    }
+    {
+        // the Sound Blaster as the emulator has it (its DSP takes no command while it is being reset: a driver waiting
+        // on that would wait for ever), and the files the game asked its archives for while we watched
+        const Bitu sb = SBLASTER_DebugState();
+        std::string names;
+        for (size_t i = 0; i < g_stallOpens.size(); i++) names += (i ? ", " : "") + g_stallOpens[i];
+        wclog(1, "Privateer: STALL %u sound: the DSP %s, mode %u, DMA mode %u%s%s%s; files asked for while watched: %u%s%s", stalls,
+              (sb & 15) == 0 ? "IN RESET" : (sb & 15) == 1 ? "WAITING OUT A RESET" : (sb & 15) == 2 ? "ready" : "high speed", (unsigned)((sb >> 4) & 15),
+              (unsigned)((sb >> 8) & 255), (sb & 0x10000) ? ", a transfer under way" : "", (sb & 0x20000) ? ", its interrupt not yet taken" : "",
+              (sb & 0x40000) ? ", speaker on" : "", g_stallOpenCount, names.empty() ? "" : ": the last ", names.c_str());
     }
     const char *dir = getenv("WCNET_DUMP_DIR");
     if (dir && dir[0]) {
@@ -2794,6 +2845,10 @@ bool priv_check_hooks(Bit32u ip) {
         }
         return true;
     }
+    if (ip == kArchiveOpen && codeSeg == (Bit16u)(g_privLoadSeg + kSeg239)) {
+        stall_open_seen();
+        return true;
+    }
     if (ip == kFireGuns && codeSeg == (Bit16u)(g_privLoadSeg + kSeg120)) {
         const PhysPt sp = SegPhys(ss) + reg_sp;
         const Bit16u off = mem_readw(sp + 4), seg = mem_readw(sp + 6);
@@ -2892,6 +2947,7 @@ void priv_watch_list(void (*watch)(Bit16u ip)) {
     watch(kDeathSound);
     watch(kHitPlace);
     watch(kFireGuns);
+    watch(kArchiveOpen);
     watch(kShipLoad);
     watch(kCommMenuUpdate);
     watch(kCommMenuDraw);
@@ -3161,6 +3217,11 @@ bool priv_script_item(const std::string &item, double t) {
         if (target) priv_player_set_target(best);
         wclog(1, "key script %.1fs: !privaim: at %d m from pod ds:%04X (was %d m), variant %d%s", t, metres, best, (int)(bestD / 256), variant,
               target ? ", targeted" : "");
+        return true;
+    }
+    if (item == "!privstalltest" && g_found) {
+        // !privstalltest: the stall watcher's report made once, in a flight whose frames go on (a rig's: what it says)
+        g_stallTestUntil = PIC_FullIndex() + 4000;
         return true;
     }
     if (item.compare(0, 12, "!privspheres") == 0 && g_found) {

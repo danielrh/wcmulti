@@ -726,6 +726,14 @@ static void DSP_Reset(void) {
 	PIC_RemoveEvents(END_DMA_Event);
 }
 
+// (wcnet's stall report, src/cpu/wcnet_priv.cpp: is a game waiting on a DSP that takes no command?)  The DSP's state
+// (0 in reset, 1 waiting out a reset, 2 ready), the card's mode << 4, the DMA mode << 8, flags from bit 16: a transfer
+// with bytes left, the 8-bit interrupt pending, the speaker on
+Bitu SBLASTER_DebugState(void) {
+	return (Bitu)sb.dsp.state | ((Bitu)sb.mode << 4) | ((Bitu)sb.dma.mode << 8) | (sb.dma.left ? 0x10000 : 0) |
+	       (sb.irq.pending_8bit ? 0x20000 : 0) | (sb.speaker ? 0x40000 : 0);
+}
+
 static void DSP_DoReset(Bit8u val) {
 	if (((val&1)!=0) && (sb.dsp.state!=DSP_S_RESET)) {
 //TODO Get out of highspeed mode
