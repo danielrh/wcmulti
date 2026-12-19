@@ -827,8 +827,17 @@ void gunner_frame(double now) {
     {
         // our volleys, counted by our bolts appearing (the pilot's game shows one for each, put on these: the user,
         // 2026-11-27: "Can the firing command include xyz and facing from the guest otherwise the blasts might be lagged")
+        // Not the pictures of the pilot's own shots (station 0 fired on our copy as the pilot's game says: they are our
+        // ship's bolts too): counted, each went back as a volley of our turret, and the pilot's game fired the turret's
+        // guns along the nose (the user, 2026-12-18: "Sometimes when the player fired the rear turret the meson would
+        // come out the front").
         Bit16u mine[64];
-        const int nb = priv_scene_bolts_by(ship, mine, 64);
+        int nb = priv_scene_bolts_by(ship, mine, 64);
+        {
+            int kept = 0;
+            for (int i = 0; i < nb; i++) if (!priv_copy_bolt(mine[i])) mine[kept++] = mine[i];
+            nb = kept;
+        }
         PrivVolleyData v;
         v.n = 0;
         for (int i = 0; i < nb; i++) {
