@@ -645,6 +645,10 @@ enum { kDeathEject = 0x0C0B, kDeathEjectAfter = 0x0C10 };
 // gone from its owner's game, a parked one) dies here without its sound.  (Its 0B6F block left out too, at first --
 // taken for a kill's credit -- a given-back puppet our shots had angered stayed in those lists after the game freed it:
 // the 8-pilot load test's owner reported error 1407 seconds after two give-backs, its flight ended.)
+// The brain's choice of a target, seg014:0531: at 05B4 "cmp word [0E3E], 0" (a hostile ship bearing on us), at 05BE the
+// ship in AX stored as the target (mov [bp-6], ax; push ax; the field; call seg083:01AF); at 066C the player's ship is
+// in AX (seg085:001D's answer: a brain hostile to the player with no target takes the player), stored the same way
+enum { kSeg014 = 0x1089, kBrainThreat = 0x05B4, kBrainThreatTake = 0x05BE, kBrainPlayer = 0x066C, kKeptPointersHold = 180 };
 enum { kDeadShip = 0x0A0B, kDeathSound = 0x0A5D, kDeathSoundAfter = 0x0A73 };
 // The stack's high-water mark (a measurement): DGROUP's top 0xFFF6 - _stklen (ds:620A) up is the stack, below it the
 // heap (seg142:0004).  At a frame's entry the unused stack below SP (less 256 bytes) is painted with a pattern; the
@@ -770,6 +774,13 @@ static Bit16u ai_brain(Bit16u ship) {
     if (priv_r16(pilot) != ship) return 0;                      // (the pilot's +0 is its own ship)
     const Bit16u brain = priv_r16((Bit16u)(pilot + kPilotBrain));
     return brain > 0x6000 && brain < 0xF000 ? brain : 0;
+}
+
+// The brain's attitude to its own game's player (brain+6: 0 and 1 hostile, 2 neutral, 3 and 4 friendly -- the cases of
+// seg014:0191's count and of 078E); -1: no AI brain to vouch for
+static int ai_attitude_of(Bit16u ship) {
+    const Bit16u brain = ai_brain(ship);
+    return brain ? priv_r8((Bit16u)(brain + 6)) : -1;
 }
 
 static Bit16u ai_target_of(Bit16u ship) {
@@ -1455,6 +1466,7 @@ Bit16u priv_ship_target_now(Bit16u ship) { return plan_target(ship); }
 Bit16u priv_ai_target(Bit16u ship) { return ai_target_of(ship); }
 bool priv_ai_set_target(Bit16u ship, Bit16u target) { return ai_set_target(ship, target); }
 int priv_kept_pointers() { return kept_pointers(); }
+int priv_ai_attitude(Bit16u ship) { return ai_attitude_of(ship); }
 int priv_calls_queued() { return (int)g_calls.size(); }
 int priv_ship_pilot_anger(Bit16u ship) { return pilot_anger_of(ship); }
 
@@ -2762,6 +2774,25 @@ bool priv_check_hooks(Bit32u ip) {
         }
         return true;
     }
+    if (ip == kBrainThreat && codeSeg == (Bit16u)(g_privLoadSeg + kSeg014)) {
+        // The brain choosing its target (seg014:0531, SI the brain, its +0 its ship), at its test for a hostile ship
+        // bearing on it (ds:0E3E, found by its scan of the scene, seg014:0191): a ship held on another pilot (the
+        // session's, provoked by that pilot there) has that pilot's ship here taken for it -- AX, and on at the
+        // game's own next instruction, which stores it by its own setter of kept pointers as it would the scan's.
+        // Registers alone: nothing of the game's memory is written by us.
+        const Bit16u held = kept_pointers() < kKeptPointersHold ? priv_session_held_target(priv_r16(reg_si)) : 0;
+        if (!held) return false;
+        reg_ax = held;
+        reg_eip = kBrainThreatTake;
+        return true;
+    }
+    if (ip == kBrainPlayer && codeSeg == (Bit16u)(g_privLoadSeg + kSeg014)) {
+        // The same choice, where a brain with no target (a missile on it kept it from the case above, or its target
+        // was let go) is about to take the player's ship, in AX: a held ship takes its pilot's instead
+        const Bit16u held = kept_pointers() < kKeptPointersHold ? priv_session_held_target(priv_r16(reg_si)) : 0;
+        if (held) reg_ax = held;
+        return false;
+    }
     if (ip == kDeadShip && codeSeg == (Bit16u)(g_privLoadSeg + kSeg053)) {
         priv_session_ship_died(mem_readw(SegPhys(ss) + reg_sp + 8));    // (the far return, this, the scene, the ship)
         return true;
@@ -2950,6 +2981,10 @@ void priv_watch_list(void (*watch)(Bit16u ip)) {
     watch(kNearMalloc);
     watch(kDeathEject);
     watch(kDeadShip);
+    // (the brain's two places in their own segment alone: other segments' code passes these offsets some 2,200 times
+    // a second in a fight, measured)
+    watch_at((Bit16u)(g_privLoadSeg + kSeg014), kBrainThreat);
+    watch_at((Bit16u)(g_privLoadSeg + kSeg014), kBrainPlayer);
     watch(kDeathSound);
     watch(kHitPlace);
     watch(kFireGuns);

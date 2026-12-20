@@ -2543,3 +2543,40 @@ src/ints/bios_keyboard.cpp).  The slice ends at the next event, the timer's inte
 On the page slowed two times: the opening 29 in 100 busy, 1 silent block of 836, in real time; the name screen none;
 the base 35 in 100, 2 of 968 (at the game's load).  At full speed: 28 in 100 busy in the opening, no dropout.
 What is left at a base is the load between screens, which uses all its cycles for its moment.
+
+## 48. An enemy held on the pilot who provokes it (2026-12-20)
+
+The user: "in a mission such as the Basra missions when player one is being attacked as the mission owner and player 2
+is there and starts shooting at the enemy craft they ignore player two and keep firing at player one.  Ideally they
+would react and permanently change targets.  At least for 60 seconds to the other player.  Can we make this work
+somehow?  Without endangering the game to crash"; and, mid-work: "Host should be able to reprovoke of course".
+
+**Why they ignored the helper.**  The brain's choice of a target (seg014:0531, each think that its maneuver's state,
+brain+0x20, is 0): a missile on it first (ds:0E3C); else a hostile ship bearing on it within its guns' range
+(ds:0E3E, found by the scan seg014:0191 -- hostile by seg014:1C83: the player by the brain's own attitude, brain+6,
+any other ship by the factions' table alone); else its orders' ship (ds:0E40); else, with no target, **the player
+outright when its attitude to the player is 0** (0661: no scan), the nearest hostile ship otherwise.  A mission's
+enemy is hostile to its own game's player and often neutral to the helper's face by the factions, so section 18's
+one call of the setter was undone at the next choice.
+
+**The hold.**  A provocation (`PrivHit.provoke`: the helper's hit or taunt of the ship's copy there, now told once
+in 5 s a ship, not once a ship) of a ship whose brain's attitude to our player is 0 or 1 makes a line of ours alone
+(`Hold`, wcnet_priv_session.cpp: the ship, its model, the seat; 32 at most).  The choice itself is hooked at two
+places in its own segment (`watch_at`: other code passes these offsets 2,200 times a second): 05B4, the hostile-ship
+case, and 066C, the player's ship just fetched -- a held ship's brain is given the pilot's ship here **in AX** and
+the game goes on to store it by its own setter of kept pointers, as it would its own find.  Nothing of the game's
+memory is written and no routine of the game's is called by us.  It is answered only while the pilot's ship is shown,
+alive, in the scene and within 12 km, and the kept pointers are under 180; otherwise the game's own rules.  It stands
+while the ship lives (dropped at its death, at a flight's end, or if another ship has its object).  The latest to
+provoke has it: another pilot's provocation passes it on, our own player's hit or taunt (the pilot's anger at the
+player rising, read at the frame) takes it back -- each only once the line is 10 s old, so two pilots firing at one
+ship do not swing it at every shot.  Ships not hostile to our player (a merchant, the militia, an escort) keep
+section 18's single turn: a stray shot must not set a mission's friend on a helper for good.
+
+**Measured** (two machines; a militia Talon angered at the host, the guest with the militia's face, so nothing but
+the hold draws it; `!privbrains` every 3 s): on the host's player for the 8 samples before; "held on pilot 2's ship"
+at 60 s and on it at the next sample; over the 65 s to the host's own provocation 17 of 21 samples on the guest (the
+others the game's own close-quarters case, the nearest ship, the host's); "taken back ... our own player provoked
+it", 9 samples on the host; the guest's next provocation, held again, 6 of 6; the guest's ship hit 27 times.  With
+two such ships the one not provoked stayed on the host.  The load test (5 pilots, 3 pirates, everyone firing, 145
+s): no error, no restart on any machine; five holds made, passed between pilots, dropped at the ships' deaths.

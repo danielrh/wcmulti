@@ -110,6 +110,9 @@ Bit16u priv_ship_target_now(Bit16u ship);                   // the ship its AI i
 // the game's own setter of kept pointers at the next frame (false: not an AI ship we can vouch for).
 Bit16u priv_ai_target(Bit16u ship);
 bool priv_ai_set_target(Bit16u ship, Bit16u target);
+void watch_at(Bit16u seg, Bit16u ip);                        // (wcnet_hooks.cpp: a place watched in its own code segment only)
+int priv_ai_attitude(Bit16u ship);                         // the brain's attitude to our player (0, 1 hostile; 2 neutral; 3, 4 friendly; -1 no brain)
+Bit16u priv_session_held_target(Bit16u ship);               // (the session's) the pilot's ship a provoked ship of ours is held on, 0 none
 int priv_kept_pointers();                                   // the game's kept pointers taken, of 200
 // Up to n live bolts retired (their alive byte cleared: the game takes them out itself): rank 0's first, then 1's, then
 // 2's, at random within a rank.

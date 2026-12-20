@@ -1943,6 +1943,14 @@ void puppet_made(int seat, Bit16u obj) {
 struct TurnAsked { Bit16u ship; int seat; };
 std::vector<TurnAsked> g_turnsAsked;                    // this frame's to do
 std::vector<std::pair<Bit16u, int> > g_turnsDone;       // (ship, seat) turned this flight: once
+// Ships of ours held on a pilot (see turns_frame)
+struct Hold {
+    Bit16u ship, modelOff, modelSeg;    // (the ship as it was when held: an object may be another ship's later)
+    int seat;                           // (-1: our own player took it back; kept for the switch's time alone)
+    double since;                       // (emulated ms)
+    int anger;                          // its pilot's anger at our own player, as last read
+};
+std::vector<Hold> g_holds;
 
 void forget_puppets(const char *why) {
     priv_calls_flush(why);
@@ -1971,6 +1979,7 @@ void forget_puppets(const char *why) {
     g_net->quiet.clear();
     g_turnsAsked.clear();
     g_turnsDone.clear();
+    g_holds.clear();
     priv_hold_ai_none();
     if (any) {
         wclog(2, "Privateer: the puppets forgotten (%s)", why);
@@ -2520,32 +2529,87 @@ void take_pod_taken(const PrivPodTaken &t) {
     wclog(1, "Privateer: our cargo pod ds:%04X taken by pilot %d: put away", obj, (int)t.player() + 1);
 }
 
-// A ship of our game provoked by another pilot (its first hit or taunt of it there: PrivHit.provoke) turned on that
-// pilot's ship, the game's own way: its brain's target set by the game's setter of kept pointers (wcnet_priv.cpp,
-// priv_ai_set_target: the pointer registered, cleared by the game when the ship dies) -- the user, 2026-11-21: "set the
-// target, but somehow safely and only when a guest specifically does something to a target and the target is in good
-// health"; "maybe rate limit it.  Perhaps only the first hit?".  At the frame, and only: once a ship and pilot this
-// flight; our ship an AI ship whose brain we can vouch for, alive, every armour quadrant whole; the pilot's ship shown,
-// alive, within kTurnMetres; the game's list of kept pointers under kKeptPointersRoom of its 200.  The brain chooses
-// again as it thinks, by the game's rules (a ship friendly to the pilot's by the factions may let it go).
-const double kTurnMetres = 5000.0;
-enum { kKeptPointersRoom = 180 };
+// A ship of our game provoked by another pilot (its hit or taunt of it there: PrivHit.provoke) turned on that pilot's
+// ship.  Two ways, by the ship:
+//
+// A ship hostile to our own player (its brain's attitude 0 or 1: a mission's enemies, pirates, Retros) is HELD on the
+// pilot -- the user, 2026-12-20: "when player one is being attacked as the mission owner and player 2 is there and
+// starts shooting at the enemy craft they ignore player two and keep firing at player one.  Ideally they would react
+// and permanently change targets.  At least for 60 seconds to the other player ... Without endangering the game to
+// crash".  Such a brain picks our player whenever it chooses (seg014:0661: its attitude 0, the player, no scan), so a
+// target set once was gone at its next choice.  A hold is a line of ours alone (the ship, the pilot's seat): the
+// game's own choice (seg014:05B4, its "a hostile ship bears on me" case) is given the pilot's ship here in a register
+// (wcnet_priv.cpp, kBrainThreat) and stores it by its own setter, at every choice while the hold stands -- nothing of
+// the game's memory is written, no routine of the game's is called by us.  It stands while the ship lives; it is
+// answered only while the pilot's ship is shown here, alive and within kHoldMetres (else the game's own rules, until
+// the pilot is back).  The latest to provoke it has it: another pilot's provocation passes the hold on, and our own
+// player's hit or taunt of it takes it back (the user, mid-work: "Host should be able to reprovoke of course") -- the
+// line then stands for our own player (seat -1: the game's own rules) -- each only once the line is kSwitchSeconds
+// old, so that two pilots firing on one ship do not swing it at every shot.
+//
+// Any other ship (a merchant, the militia, an escort: a stray shot must not set a mission's friend on a helper for
+// good) is turned once, as before, by the game's setter of kept pointers at the frame (wcnet_priv.cpp,
+// priv_ai_set_target) -- the user, 2026-11-21: "set the target, but somehow safely and only when a guest specifically
+// does something to a target and the target is in good health".  Once a ship and pilot a flight; every armour
+// quadrant whole; the brain chooses again as it thinks, by the game's rules.
+//
+// Both: our ship an AI ship whose brain we can vouch for, alive, in the scene; the pilot's ship shown, alive, within
+// kTurnMetres; the game's list of kept pointers under kKeptPointersRoom of its 200.
+const double kTurnMetres = 5000.0, kHoldMetres = 12000.0, kSwitchSeconds = 10.0;
+enum { kKeptPointersRoom = 180, kHoldCap = 32 };
+
+static Hold *hold_of(Bit16u ship) {
+    for (size_t i = 0; i < g_holds.size(); i++) {
+        if (g_holds[i].ship == ship) return &g_holds[i];
+    }
+    return NULL;
+}
+
+static void hold_drop(Bit16u ship, const char *why) {
+    for (size_t i = 0; i < g_holds.size(); i++) {
+        if (g_holds[i].ship != ship) continue;
+        if (g_holds[i].seat >= 0) wclog(1, "Privateer: our ship ds:%04X no longer held on pilot %d's ship (%s)", ship, g_holds[i].seat + 1, why);
+        g_holds.erase(g_holds.begin() + i);
+        return;
+    }
+}
+
+// The holds kept true, once a frame: a ship gone, or another in its place, is forgotten; our own player's hit or
+// taunt of a held ship (its pilot's anger at the player rises, the game's own count) takes it back once the hold is
+// kSwitchSeconds old
+static void holds_frame(double now) {
+    for (size_t i = 0; i < g_holds.size();) {
+        Hold &h = g_holds[i];
+        const char *no = NULL;
+        if (!priv_ship_is_alive(h.ship) || !priv_scene_has(h.ship) || is_puppet_obj(h.ship)) no = "it is gone";
+        else if (priv_r16((Bit16u)(h.ship + 0x56)) != h.modelOff || priv_r16((Bit16u)(h.ship + 0x58)) != h.modelSeg) no = "another ship is in its place";
+        else {
+            const int a = priv_ship_pilot_anger(h.ship);
+            const bool rose = a >= 0 && h.anger >= 0 && ((a & 0xFF) > (h.anger & 0xFF) || (a & 0x100) > (h.anger & 0x100));
+            h.anger = a;
+            if (rose && h.seat >= 0 && now - h.since >= kSwitchSeconds * 1000.0) {
+                wclog(1, "Privateer: our ship ds:%04X taken back from pilot %d's ship: our own player provoked it", h.ship, h.seat + 1);
+                h.seat = -1;
+                h.since = now;
+            } else if (h.seat < 0 && now - h.since >= kSwitchSeconds * 1000.0) {
+                no = "ours again";
+            }
+        }
+        if (no) hold_drop(h.ship, no);      // (erases this one)
+        else i++;
+    }
+}
+
 void turns_frame() {
+    const double now = PIC_FullIndex();
+    holds_frame(now);
     for (size_t i = 0; i < g_turnsAsked.size(); i++) {
         const Bit16u ship = g_turnsAsked[i].ship;
         const int seat = g_turnsAsked[i].seat;
         if (seat < 0 || seat >= kMaxSeats || seat == g_net->self) continue;
-        bool done = false;
-        for (size_t j = 0; j < g_turnsDone.size() && !done; j++) done = g_turnsDone[j].first == ship && g_turnsDone[j].second == seat;
-        if (done) continue;
         const char *no = NULL;
         const Puppet &pp = g_net->puppets[seat];
-        Bit32s a[4] = { 0, 0, 0, 0 };
         if (is_puppet_obj(ship) || !priv_ship_is_alive(ship) || !priv_scene_has(ship)) no = "it is gone";
-        if (!no) {
-            priv_ship_armor(ship, a);
-            if (a[0] <= 0 || a[1] <= 0 || a[2] <= 0 || a[3] <= 0) no = "its armour is broken";
-        }
         if (!no && (!pp.obj || pp.parked || !priv_ship_is_alive(pp.obj))) no = "the pilot's ship is not shown here";
         if (!no) {
             Bit32s sp[3], tp[3];
@@ -2555,7 +2619,37 @@ void turns_frame() {
             if (dx * dx + dy * dy + dz * dz > kTurnMetres * kTurnMetres) no = "the pilot's ship is too far";
         }
         if (!no && priv_kept_pointers() >= kKeptPointersRoom) no = "the game's kept pointers are nearly full";
-        const Bit16u was = priv_ai_target(ship);
+        const int attitude = no ? -1 : priv_ai_attitude(ship);
+        if (!no && attitude < 0) no = "no AI brain to vouch for";
+        const Bit16u was = no ? 0 : priv_ai_target(ship);
+        if (!no && (attitude == 0 || attitude == 1)) {
+            // hostile to our own player: held
+            Hold *h = hold_of(ship);
+            if (h && h->seat == seat) continue;                                 // (held on that pilot already)
+            if (h && now - h->since < kSwitchSeconds * 1000.0) continue;        // (another's, or taken back: not old enough to pass on)
+            if (!h && g_holds.size() >= kHoldCap) continue;
+            Hold n;
+            n.ship = ship;
+            n.modelOff = priv_r16((Bit16u)(ship + 0x56));
+            n.modelSeg = priv_r16((Bit16u)(ship + 0x58));
+            n.seat = seat;
+            n.since = now;
+            n.anger = priv_ship_pilot_anger(ship);
+            if (h) *h = n;
+            else g_holds.push_back(n);
+            wclog(1, "Privateer: our %s (ds:%04X) held on pilot %d's ship (ds:%04X; it was after %s ds:%04X), provoked there", priv_ship_cast_name(ship).c_str(),
+                  ship, seat + 1, pp.obj, was ? priv_ship_cast_name(was).c_str() : "nobody", was);
+            continue;
+        }
+        // any other ship: turned once, by the game's setter
+        bool done = false;
+        for (size_t j = 0; j < g_turnsDone.size() && !done; j++) done = g_turnsDone[j].first == ship && g_turnsDone[j].second == seat;
+        if (done) continue;
+        if (!no) {
+            Bit32s a[4] = { 0, 0, 0, 0 };
+            priv_ship_armor(ship, a);
+            if (a[0] <= 0 || a[1] <= 0 || a[2] <= 0 || a[3] <= 0) no = "its armour is broken";
+        }
         if (!no && was == pp.obj) no = "it is after that ship already";
         if (!no && !priv_ai_set_target(ship, pp.obj)) no = "no AI brain to vouch for";
         if (g_turnsDone.size() < 64) g_turnsDone.push_back(std::make_pair(ship, seat));
@@ -2572,10 +2666,11 @@ void turns_frame() {
 // Our pilot angered another machine's encounter ship here -- our fire or our comm's taunt: the game raised its pilot's
 // anger at us, as at any ship -- told to its owner (the user, 2026-11-20: "the enemy wouldn't really react to fire or
 // comms from the guest"; 2026-11-21: "I think we should still send it over the wire as proto"; "maybe rate limit it.
-// Perhaps only the first hit?").  Once a ship: the first time only.  The owner's game turns the ship on us by the game's
-// own setter of its brain's target (turns_frame, above).
+// Perhaps only the first hit?").  Once in kProvokeEveryMs a ship (it was once a ship: a later one lets the owner's game
+// pass a held ship from one pilot to another, turns_frame, above; the owner's game acts on the first alone otherwise).
+const double kProvokeEveryMs = 5000.0;
 void send_provoke(NpcPuppet &p, double now) {
-    if (p.provokedAt > -1e8) return;
+    if (now - p.provokedAt < kProvokeEveryMs) return;
     p.provokedAt = now;
     NetworkMessage msg;
     PrivHit *h = msg.mutable_priv_hit();
@@ -3059,8 +3154,28 @@ bool priv_session_silent_death(Bit16u ship) {
 }
 
 // One of our ships died (the game's dead-ship handler had it): reported dead, not gone, when it leaves the scene
+// The pilot's ship here a held ship of ours is to go after now, 0 none (the brain's choice asks, at the tick: near
+// memory alone is read)
+Bit16u priv_session_held_target(Bit16u ship) {
+    if (!g_net || g_net->self < 0 || g_holds.empty() || !ship) return 0;
+    const Hold *h = NULL;
+    for (size_t i = 0; i < g_holds.size() && !h; i++) {
+        if (g_holds[i].ship == ship) h = &g_holds[i];
+    }
+    if (!h || h->seat < 0 || h->seat >= kMaxSeats) return 0;
+    if (priv_r16((Bit16u)(ship + 0x56)) != h->modelOff || priv_r16((Bit16u)(ship + 0x58)) != h->modelSeg) return 0;
+    const Puppet &pp = g_net->puppets[h->seat];
+    if (!pp.obj || pp.parked || pp.obj == ship || !priv_ship_is_alive(pp.obj) || !priv_ship_is_alive(ship) || !priv_scene_has(pp.obj)) return 0;
+    Bit32s sp[3], tp[3];
+    priv_ship_pos(ship, sp);
+    priv_ship_pos(pp.obj, tp);
+    const double dx = ((double)tp[0] - sp[0]) / kUnitsPerMetre, dy = ((double)tp[1] - sp[1]) / kUnitsPerMetre, dz = ((double)tp[2] - sp[2]) / kUnitsPerMetre;
+    return dx * dx + dy * dy + dz * dz <= kHoldMetres * kHoldMetres ? pp.obj : 0;
+}
+
 void priv_session_ship_died(Bit16u ship) {
     if (!g_net || g_net->self < 0 || !ship) return;
+    hold_drop(ship, "it died");
     for (size_t j = 0; j < g_net->sentShips.size(); j++) {
         if (g_net->sentShips[j].id == ship) g_net->sentShips[j].died = true;
     }
