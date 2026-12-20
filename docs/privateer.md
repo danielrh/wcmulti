@@ -2514,3 +2514,32 @@ was looked at by putting it at 190, 60 in a test build -- thin, symmetric.  Not 
 **Speed, measured natively** (two pirates, guns held, 60 s of fight, the emulator's CPU time for the 120 s run): off
 45.5 s, the space alone 49.6, the space and the sights 49.9, all 47.2 -- the levels are within the runs' spread (the
 fights differ); nothing here shows level 3 faster than all.  Not measured on the page.
+
+## 47. The opening's and the screens' waits idled (2026-12-20)
+
+The user: "I notice the music stalls a bit in bases sometimes and during the intro cutscene. can we improve the
+performance during non-flight times?"
+
+**Measured on the page** (scratch sound.mjs: headless Chrome, `WCMIXERSTATS=1`, the opening left to play 45 s, then a
+new pilot and the base; Chrome's TaskDuration for the busy share; the CPU slowed two times by the debugger to stand
+for a slower machine).  As it was: the opening 72 in 100 busy and no dropout at full speed, but slowed two times 100
+in 100 busy, the opening at 0.7 of real time and 190 of 836 sound blocks silent (one every 0.2 s); the new pilot's
+name screen the same (24 silent blocks in 2 s); the base itself 35 in 100 busy and none (section 27's idling).
+
+**Where the cycles went** (`!privtrace`, natively).  The opening: 96 in 100 of its instructions in four, the timer
+object's "until this timer's time is up" (seg 0x6310:0220: `mov eax,[si] / add eax,[si+4] / cmp eax,[5493] / jae`,
+2.1 million rounds in 0.3 s; DS:5493 the clock the timer's interrupt moves); the same segment's "for this long" at
+0203.  The name screen: the game's keyboard-buffer emptier (seg 0x61E8:0084, INT 16h AH=01h until no key) called
+round a loop, 86,000 a second, each a trip through the memory manager.  The title, the pad, the concourse, the bar
+and the commodity exchange were idle already (the emulator's CPU time a second the same in each).
+
+**Now** (wcnet_priv_native.cpp, outside a flight, `WCPRIVIDLE=0` and the game as it was leave them): the two clock
+loops, known by their bytes, end the slice as a hlt does while they would go round again (`clock_wait`); the BIOS's
+check that finds no key within 0.1 ms of the last such does the same (`priv_bios_keyboard_poll`, from
+src/ints/bios_keyboard.cpp).  The slice ends at the next event, the timer's interrupt among them, so no wait is longer.
+
+**Measured after.**  Natively: the window's picture the same at every half second of the opening with and without
+(80 frames, 5 to 44.5 s); the emulator's CPU time for 62 s of opening, title, name and base 9.7 s where it was 40.5.
+On the page slowed two times: the opening 29 in 100 busy, 1 silent block of 836, in real time; the name screen none;
+the base 35 in 100, 2 of 968 (at the game's load).  At full speed: 28 in 100 busy in the opening, no dropout.
+What is left at a base is the load between screens, which uses all its cycles for its moment.
