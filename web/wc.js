@@ -1311,7 +1311,7 @@ function renderMission() {
   $("difficultyLabel").hidden = !diff || noRoomOptions;
   // (Privateer: Face, yours on the others' comm screens, in the Conn and Collide choices' place)
   $("privFaceLabel").hidden = !isPriv();
-  $("privHiresLabel").hidden = $("privHiresCockpitLabel").hidden = !isPriv();
+  $("privHiresLabel").hidden = $("privHiresSightsLabel").hidden = $("privHiresCockpitLabel").hidden = !isPriv();
   $("privMouseLabel").hidden = !isPriv() && !isArmada();
   $("privMouseLabel").title = isArmada() ? ARM_MOUSE_TITLE : PRIV_MOUSE_TITLE;
   $("armHiresLabel").hidden = !isArmada();
@@ -2803,12 +2803,16 @@ $("privFace").addEventListener("change", () => { try { localStorage.setItem(PRIV
 // (src/cpu/wcnet_priv_hires.cpp).  "Hi-res cockpit" (the user, 2026-11-22: "Can we have a third toggle mode where
 // reticle and cockpit are not high rez but sprites in space are?"; "Target boxes are but aiming and all other things are
 // not in that third mode"): unticked, the space alone -- the ships, the lasers, the target box -- the crosshair, the
-// radar and the cockpit the game's own.  The level: 0 off, 1 the space alone, 2 all.
-const PRIV_HIRES_KEY = "wc:privHires", PRIV_HIRES_COCKPIT_KEY = "wc:privHiresCockpit";
+// radar and the cockpit the game's own.  "Hi-res sights" (the user, 2026-12-20: "a fourth mode in between where the
+// sprites and targeting boxes and crosshair and itts are high resolution but everything else is low resolution"): with
+// the cockpit's box unticked, the crosshair and the ITTS's cross with the space; ticked by default.  The level: 0 off,
+// 1 the space alone, 2 all, 3 the space and the sights.
+const PRIV_HIRES_KEY = "wc:privHires", PRIV_HIRES_COCKPIT_KEY = "wc:privHiresCockpit", PRIV_HIRES_SIGHTS_KEY = "wc:privHiresSights";
 // (ticked unless this browser unticked it: the user, 2026-11-22, "we can tick it for now by default")
 try { $("privHires").checked = localStorage.getItem(PRIV_HIRES_KEY) !== "0"; } catch (e) { $("privHires").checked = true; }
 if (SPLIT_WC) $("privHires").checked = true;     // (a split screen's game: 640 x 400, as Wing Commander's)
 try { $("privHiresCockpit").checked = localStorage.getItem(PRIV_HIRES_COCKPIT_KEY) !== "0"; } catch (e) { $("privHiresCockpit").checked = true; }
+try { $("privHiresSights").checked = localStorage.getItem(PRIV_HIRES_SIGHTS_KEY) !== "0"; } catch (e) { $("privHiresSights").checked = true; }
 // ?privclassic=1: Privateer exactly as it was before that work (the user, 2026-11-22: "is there a way on the website to
 // run privateer without high res code loaded at all in case it causes an issue?"): the boxes greyed out, WCPRIVCLASSIC
 const PRIV_CLASSIC = new URLSearchParams(location.search).get("privclassic") === "1";
@@ -2822,10 +2826,13 @@ if (PRIV_CLASSIC) {
   $("privHires").checked = false;
   $("privHiresLabel").title = "Off for this visit: the page was opened with ?privclassic=1, Privateer as it was (no high resolution, nor its speed-ups). Open it without that to have them.";
 }
-const privHiresLevel = () => (PRIV_CLASSIC || !$("privHires").checked ? 0 : $("privHiresCockpit").checked ? 2 : 1);
-const privHiresBoxes = () => { $("privHiresCockpit").disabled = PRIV_CLASSIC || !$("privHires").checked; };
+const privHiresLevel = () => (PRIV_CLASSIC || !$("privHires").checked ? 0 : $("privHiresCockpit").checked ? 2 : $("privHiresSights").checked ? 3 : 1);
+const privHiresBoxes = () => {
+  $("privHiresCockpit").disabled = PRIV_CLASSIC || !$("privHires").checked;
+  $("privHiresSights").disabled = PRIV_CLASSIC || !$("privHires").checked || $("privHiresCockpit").checked;   // (the cockpit's has them)
+};
 privHiresBoxes();
-for (const [id, key] of [["privHires", PRIV_HIRES_KEY], ["privHiresCockpit", PRIV_HIRES_COCKPIT_KEY]]) {
+for (const [id, key] of [["privHires", PRIV_HIRES_KEY], ["privHiresCockpit", PRIV_HIRES_COCKPIT_KEY], ["privHiresSights", PRIV_HIRES_SIGHTS_KEY]]) {
   $(id).addEventListener("change", () => {
     try { localStorage.setItem(key, $(id).checked ? "1" : "0"); } catch (e) { /* not kept */ }
     privHiresBoxes();
@@ -3272,7 +3279,7 @@ async function start(fromGesture) {
     if (isPriv()) env.WCPRIVPOINTER = privPointer;
     if (isWc1() && wc1Keys === "original") env.WCNET_TURNLATCH = "1";
     if (isPriv()) env.WCPRIVMOUSEINVERT = $("privMouseInvert").checked ? "1" : "0";
-    if (isPriv() && privHiresLevel()) env.WCPRIVHIRES = privHiresLevel() === 2 ? "1" : "space";
+    if (isPriv() && privHiresLevel()) env.WCPRIVHIRES = privHiresLevel() === 2 ? "1" : privHiresLevel() === 3 ? "sights" : "space";
     if (isArmada() && armHiresLevel()) env.WCARMHIRES = "1";
     if (wcHiresGame() && wcHiresLevel()) env.WCHIRES = wcHiresLevel() === 2 ? "1" : "space";
     if (isPriv() && PRIV_CLASSIC) env.WCPRIVCLASSIC = "1";

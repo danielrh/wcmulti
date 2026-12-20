@@ -2373,7 +2373,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_arm_hires(int level) {
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int wc_web_priv_hires(int on) {
     if (on >= 0) {
-        wc::priv_hires_set(on);         // (the page's two boxes' level, while flying: 0, 1 space alone, 2 all; WCPRIVHIRES at the launch)
+        wc::priv_hires_set(on);         // (the page's boxes' level, while flying: 0, 1 space alone, 2 all, 3 space and sights; WCPRIVHIRES at the launch)
     }
     return wc::priv_hires_on() ? 1 : 0;
 }

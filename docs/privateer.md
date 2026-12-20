@@ -1202,7 +1202,7 @@ callers in a fight) at 640 x 400, and everything else the game's own pixels -- t
 other line and ellipse the game's pixels stepped as blocks (line_blocks), the cockpit window's edge block for block (no
 smoothing).  The page: "High resolution (2x)" and beside it "Hi-res cockpit" (ticked by default, greyed while the first
 is unticked; remembered); `WCPRIVHIRES=1` (all) or `=space`, `wc_web_priv_hires(level)` while flying.  The ` key cycles
-all -> the space alone -> off -> all.  The nav map is drawn outside the flight's buffer: the game's own at every level.
+all -> (since section 46) the space and the sights -> the space alone -> off -> all.  The nav map is drawn outside the flight's buffer: the game's own at every level.
 
 Looked at (scratch levels.sh: the Tarsus, two pirates, one targeted, guns firing; the picture at each level and the nav
 map): at the space alone the crosshair and radar are the game's blocks, the target box a fine pixel wide, the Talon
@@ -2485,3 +2485,32 @@ its shooter's nose), and the game's gun routine was entered for it from the pilo
 "guns fired" line now gives the seat).  So the Rhombus's turrets fired in no game; its drain was its nose guns and its
 eight Talons'.  What is still drawn wrong: a pilot firing from its own turret's view in an open room -- the others'
 copy fires its forward guns (section 38).
+
+## 46. A fourth level: the space and the sights (2026-12-20)
+
+The user: "Can we have a fourth mode in between where the sprites and targeting boxes and crosshair and itts are high
+resolution but everything else is low resolution? I'm hoping that one is a lot faster than all high res since fonts
+don't need to be high rez (also high res graphics needs high res itts)".
+
+**The ITTS's cross.**  Found by logging each drawing routine's callers with a target locked: the crosshair's place
+(para 0x2897, return 00D6: one object's draw method, the shape at the object's +10h, +12h) draws two shapes a frame,
+the crosshair (27 x 27 at 160, 75) and a cross of 11 x 11 with its anchor at 5, 5 -- the ITTS's.  The cross's own
+update (para 0x28B6:0049) reads the lead point from the player's record (the word at DS:66B2, +18h: three longs) and
+puts the cross at 0, 0, behind the cockpit, while that is (100h, 100h, 100h): no lead.  The radar's routine reads the
+same point.  So the cross was already line art at level 2 (the crosshair's caller), and blocks at level 1.
+
+**Level 3** (`hires_sights`): level 1 with that caller's shapes drawn as at level 2 (`shape_lines`: one fine pixel,
+the crosshair's ring fitted, both mirrored about their middles).  The text, the radar, the target display's ship, the
+cockpit's lettering, every line but the target box's and the window's edge are the game's own pixels, as at level 1.
+`WCPRIVHIRES=sights`, `wc_web_priv_hires(3)`; the page's third box, "Hi-res sights" (ticked by default, remembered,
+greyed while "Hi-res cockpit" is ticked, which has them anyway): cockpit unticked and sights ticked is level 3, both
+unticked level 1.  The ` key: all -> the space and the sights -> the space alone -> off -> all.
+
+**Looked at** (the Centurion of OXFORD01.SAV, a pirate targeted and locked, each level): at level 3 the crosshair and
+the target box a fine pixel wide, the letters, AUTO, the target's ship and the radar blocks.  The rig's L and I did
+not bring the cross out (it stayed at 0, 0 with every targeting computer, 60-68 in the save's TARGETNG): its drawing
+was looked at by putting it at 190, 60 in a test build -- thin, symmetric.  Not seen with a real lead.
+
+**Speed, measured natively** (two pirates, guns held, 60 s of fight, the emulator's CPU time for the 120 s run): off
+45.5 s, the space alone 49.6, the space and the sights 49.9, all 47.2 -- the levels are within the runs' spread (the
+fights differ); nothing here shows level 3 faster than all.  Not measured on the page.

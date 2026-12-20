@@ -7,7 +7,7 @@
 //   PLAYWRIGHT_DIR=... SHOT_DIR=... node scripts/web-priv.mjs PAGE_URL LOBBY_URL INSTALLER [seconds]
 //   RF=1: Righteous Fire (the menu's other program)
 //   HIRES=1: the page's "High resolution (2x)" (ticked by default) left ticked: 640 x 400 in flight, the frame rate
-//   held, ` cycles it (all, the space alone, off), Hi-res cockpit unticked and ticked; HIRES=0: unticked before Fly, the game's own picture and none of the high resolution's hooks
+//   held, ` cycles it (all, the space and the sights, the space alone, off), Hi-res cockpit and Hi-res sights unticked and ticked; HIRES=0: unticked before Fly, the game's own picture and none of the high resolution's hooks
 //   CLASSIC=1: the page opened with ?privclassic=1: the box unticked and greyed, the game as it was (WCPRIVCLASSIC)
 //   ROOM=<code>: the page joins that room as a guest (scripts/web-priv.sh ROOM=1 makes a native host's) and checks the
 //   room's presence lines (src/cpu/wcnet_priv_session.cpp) instead of flying alone
@@ -224,7 +224,7 @@ if (process.env.HIRES && process.env.HIRES !== "0") {
   const at = await page.$eval("#canvas", (c) => { const b = c.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
   await page.screenshot({ path: path.join(shotDir, "web-priv-hires.png"), clip: at });
   await page.focus("#canvas");
-  // the ` key cycles the three: all, the space alone, off, all
+  // the ` key cycles the four: all, the space and the sights, the space alone, off, all
   const since = async (mark, re, ms) => {
     for (let waited = 0; waited < ms; waited += 250) {
       if (logs.slice(mark).some((l) => re.test(l))) return true;
@@ -232,22 +232,27 @@ if (process.env.HIRES && process.env.HIRES !== "0") {
     }
     return false;
   };
-  for (const [want, shot] of [["on in space alone", "space"], ["off", "off"], ["on", ""]]) {
+  for (const [want, shot] of [["on in space and the sights", "sights"], ["on in space alone", "space"], ["off", "off"], ["on", ""]]) {
     const mark = logs.length;
     await page.keyboard.down("Backquote");
     await sleep(200);
     await page.keyboard.up("Backquote");
-    check(`the backquote key: ${want}`, await since(mark, new RegExp(`high-resolution picture ${want === "on" ? "on(?! in)" : want}`), 5000));
+    check(`the backquote key: ${want}`, await since(mark, new RegExp(`high-resolution picture ${want === "on" ? "on(?! in)" : want}(?! and)`), 5000));
     await sleep(700);
     if (shot) await page.screenshot({ path: path.join(shotDir, `web-priv-hires-${shot}.png`), clip: at });
   }
-  // the third mode by the page's box: Hi-res cockpit unticked, then ticked again, while flying
-  for (const [tick, want] of [[false, "on in space alone"], [true, "on"]]) {
+  // the other modes by the page's boxes, while flying: Hi-res cockpit unticked (the space and the sights), Hi-res
+  // sights unticked (the space alone) and ticked, Hi-res cockpit ticked again (all; the sights' box greyed)
+  check("Hi-res sights: shown, ticked, greyed while Hi-res cockpit is ticked",
+    await page.evaluate(() => { const el = document.getElementById("privHiresSights"); return !!el && el.offsetParent !== null && el.checked && el.disabled; }));
+  for (const [id, name, tick, want] of [["privHiresCockpit", "Hi-res cockpit", false, "on in space and the sights \\(the crosshair, the ITTS\\)"],
+    ["privHiresSights", "Hi-res sights", false, "on in space alone"], ["privHiresSights", "Hi-res sights", true, "on in space and the sights \\(the crosshair, the ITTS\\)"],
+    ["privHiresCockpit", "Hi-res cockpit", true, "on"]]) {
     const mark = logs.length;
-    if (tick) await page.check("#privHiresCockpit"); else await page.uncheck("#privHiresCockpit");
-    check(`Hi-res cockpit ${tick ? "ticked" : "unticked"} while flying: ${want}`,
+    if (tick) await page.check("#" + id); else await page.uncheck("#" + id);
+    check(`${name} ${tick ? "ticked" : "unticked"} while flying: ${want.replace(/\\/g, "")}`,
       await since(mark, new RegExp(`high-resolution picture ${want} \\(the page's\\)`), 5000)
-        && await page.evaluate(() => localStorage.getItem("wc:privHiresCockpit")) === (tick ? "1" : "0"));
+        && await page.evaluate((i) => localStorage.getItem("wc:" + i), id) === (tick ? "1" : "0"));
   }
   await page.focus("#canvas");
 }

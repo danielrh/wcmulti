@@ -94,7 +94,8 @@ const Place kPlaces[] = {
 };
 enum { kPlaceCount = sizeof(kPlaces) / sizeof(kPlaces[0]) };
 enum {
-    kCrosshairCaller = 0x2897,      // seg060: the crosshair's shape, drawn as one-pixel lines
+    kCrosshairCaller = 0x2897,      // seg060: the crosshair's shape (27 x 27) and the ITTS's cross (11 x 11, at 0, 0
+                                    // while there is no lead to show), drawn as one-pixel lines
     kRadarCaller = 0x13AE,          // the radar's: its art (one shape a frame, under the blips), drawn as line art
     kBracketCaller = 0x2903,        // the target's box (its lines): one pixel wide in space alone too
     kStarCaller = 0x47E5,           // the star field's: a star of one pixel is one fine pixel (the larger ones are pictures)
@@ -158,7 +159,7 @@ bool g_haveCornerX = false;
 
 bool g_onlyOurs[0x10000];           // an IP watched for these places alone
 
-int g_want = -1;                    // the page's level (WCPRIVHIRES at the launch): 0 off, 1 space, 2 all (see hires_level)
+int g_want = -1;                    // the page's level (WCPRIVHIRES at the launch): 0 off, 1 space, 2 all, 3 space and sights (see hires_level)
 int g_level = 0;                    // what shows: the page's level, or the backquote key's since
 bool g_never = false;               // WCPRIVHIRES=off, or the game as it was (priv_classic): nothing of this runs
 bool g_used = false;                // wanted once: its places are watched from then on
@@ -170,18 +171,25 @@ int g_setW = 0;
 // sprites in space are?"; "Target boxes are but aiming and all other things are not in that third mode"): 2, all of
 // it; 1, the space alone -- the ships, bases and planets drawn from their art (scaled and turned), the lasers and the
 // target boxes at 640 x 400, the cockpit, its window's edge, the crosshair, the radar, every other line and the text
-// the game's own pixels; 0, the game's picture.  WCPRIVHIRES=1 (or all) 2, =space 1; the page's two boxes.
+// the game's own pixels; 0, the game's picture.  WCPRIVHIRES=1 (or all) 2, =space 1; the page's boxes.
+// A fourth, between the two (the user, 2026-12-20: "a fourth mode in between where the sprites and targeting boxes
+// and crosshair and itts are high resolution but everything else is low resolution", "fonts don't need to be high
+// rez", "high res graphics needs high res itts"): 3, the space and the sights -- level 1 with the crosshair and the
+// ITTS's cross drawn as at level 2 (one routine draws both, kCrosshairCaller); the text, the radar, the target
+// display's ship, the other lines and the window's edge the game's own pixels.  WCPRIVHIRES=sights.
 inline int hires_level() {
     if (g_want < 0) {
         const char *env = getenv("WCPRIVHIRES");
         g_never = priv_classic() || (env && !strcmp(env, "off"));
-        g_want = g_never || !env || !env[0] || env[0] == '0' ? 0 : !strcmp(env, "space") ? 1 : 2;
+        g_want = g_never || !env || !env[0] || env[0] == '0' ? 0 : !strcmp(env, "space") ? 1 : !strcmp(env, "sights") ? 3 : 2;
         g_level = g_want;
     }
     return g_never ? 0 : g_level;
 }
 
 inline bool hires_cockpit() { return hires_level() == 2; }
+
+inline bool hires_sights() { return hires_level() >= 2; }   // (the crosshair and the ITTS: with all of it, or level 3)
 
 inline bool hires_wanted() {
     return hires_level() > 0;
@@ -2605,7 +2613,7 @@ void call(const Place &p) {
                 if (s->px[0] >= 0 && px >= t.x0 && px <= t.x1 && py >= t.y0 && py <= t.y1) plot(t, fine_x(px), fine_y(py), (Bit8u)s->px[0]);
             } else if (hires_cockpit() && target_art_call() && s->w <= kWireMax && s->h <= kWireMax) {
                 wire_gather(t, *s, x, y);
-            } else if (caller == kCrosshairCaller && hires_cockpit()) shape_lines(t, *s, x, y);
+            } else if (caller == kCrosshairCaller && hires_sights()) shape_lines(t, *s, x, y);
             else if (hires_cockpit() && art_word(t, caller, *s, x, y)) {
             }
             else if (caller == kRadarCaller && hires_cockpit()) shape_radar(t, *s, x, y);
@@ -2817,13 +2825,13 @@ bool game_picture() {           // the game's own 320 x 200, shown from the star
 bool priv_hires_on() { return g_override; }
 
 static const char *level_name(int level) {
-    return level == 2 ? "on" : level == 1 ? "on in space alone" : "off";
+    return level == 2 ? "on" : level == 3 ? "on in space and the sights (the crosshair, the ITTS)" : level == 1 ? "on in space alone" : "off";
 }
 
 void priv_hires_set(int level) {
     const int was = hires_level();
     if (g_never) return;
-    g_want = g_level = level < 0 ? 0 : level > 2 ? 2 : level;
+    g_want = g_level = level < 0 ? 0 : level > 3 ? 2 : level;
     if (g_level != was) wclog(1, "Privateer: the high-resolution picture %s (the page's)", level_name(g_level));
     now_wanted();
 }
@@ -2838,7 +2846,8 @@ void priv_hires_flip() {
         wclog(1, "Privateer: the high-resolution picture is off for this run (the game as it was)");
         return;
     }
-    g_level = (hires_level() + 2) % 3;          // (all, then the space alone, then off, then all)
+    static const int kNext[4] = { 2, 0, 3, 1 };  // (all, then the space and the sights, then the space alone, then off, then all)
+    g_level = kNext[hires_level() & 3];
     now_wanted();
     wclog(1, "Privateer: the high-resolution picture %s", level_name(g_level));
 }
