@@ -26,6 +26,7 @@
 #include "inout.h"
 #include "dos_inc.h"
 #include "SDL.h"
+#include "../cpu/wcnet_priv_native.h"
 
 /* SDL by default treats numlock and scrolllock different from all other keys.
  * In recent versions this can disabled by a environment variable which we set in sdlmain.cpp
@@ -529,6 +530,7 @@ static Bitu INT16_Handler(void) {
 			} else {
 				/* no key available */
 				CALLBACK_SZF(true);
+				wc::priv_bios_keyboard_poll();	// (Privateer's screens wait round it: idled, wcnet_priv_native.cpp)
 				break;
 			}
 //			CALLBACK_Idle();

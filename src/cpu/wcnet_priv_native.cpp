@@ -743,6 +743,13 @@ enum { kTwinCount = sizeof(g_twins) / sizeof(g_twins[0]) };
 enum { kSeg075 = 0x3127, kFrameWait = 0x062B };
 const Bit8u kWaitCode[] = { 0x66, 0x8B, 0x46, 0xFC, 0x66, 0x83, 0xC0, 0x14, 0x66, 0x3B, 0x06, 0x36, 0x36, 0x73, 0xF1 };
 
+// The clock's waits (seg 0x6310, the game's timer object; its clock the long at DS:5493): 0219, "until this timer's time is
+// up" (start at [si], length at [si+4]), the loop at 0220, where the opening's scenes spend 96 in 100 of their
+// instructions (traced natively: 2.1 million rounds in 0.3 s); 01FC, "for this long", the loop at 0203.
+enum { kSegClock = 0x6310, kClockWait = 0x0220, kClockDelay = 0x0203, kClock = 0x5493 };
+const Bit8u kClockWaitCode[] = { 0x66, 0x8B, 0x04, 0x66, 0x03, 0x44, 0x04, 0x66, 0x3B, 0x06, 0x93, 0x54, 0x73, 0xF2 };
+const Bit8u kClockDelayCode[] = { 0x66, 0x8B, 0x46, 0x08, 0x66, 0x03, 0x44, 0x01, 0x66, 0x2B, 0x06, 0x93, 0x54, 0x66, 0x83, 0xF8, 0x00, 0x77, 0xED };
+
 enum Mode { MODE_GAME, MODE_TWINS, MODE_CHECK };
 
 Mode mode() {
@@ -961,6 +968,31 @@ void frame_wait() {
     if (r.ok && since + 0x14 >= now && CPU_Cycles > 0) {
         CPU_IODelayRemoved += CPU_Cycles;
         CPU_Cycles = 0;
+    }
+}
+
+// The clock's waits outside a flight (the user, 2026-12-20: "the music stalls a bit in bases sometimes and during the
+// intro cutscene. can we improve the performance during non-flight times?"): while the loop would go round again, the
+// slice's remaining cycles are skipped up to the next event (the timer's interrupt moves the clock), as CPU_HLT does.
+void clock_wait(bool delay) {
+    static unsigned idled = 0;
+    if (priv_in_flight()) return;
+    Run r;
+    run_of(r);
+    const PhysPt code = SegPhys(cs) + (delay ? kClockDelay : kClockWait);
+    const Bit8u *want = delay ? kClockDelayCode : kClockWaitCode;
+    const size_t n = delay ? sizeof(kClockDelayCode) : sizeof(kClockWaitCode);
+    for (size_t i = 0; i < n; i++) {
+        if (get8(r, code + i) != want[i]) return;
+    }
+    const u32 now = get32(r, r.ds, kClock);
+    bool again;
+    if (delay) again = (u32)(get32(r, r.ss, (Bit16u)(reg_bp + 8)) + get32(r, r.ds, (Bit16u)(reg_si + 1)) - now) > 0;
+    else again = (u32)(get32(r, r.ds, reg_si) + get32(r, r.ds, (Bit16u)(reg_si + 4))) >= now;
+    if (r.ok && again && CPU_Cycles > 0) {
+        CPU_IODelayRemoved += CPU_Cycles;
+        CPU_Cycles = 0;
+        if (idled++ == 0) wclog(1, "Privateer: the clock's wait idled outside a flight (the opening's scenes, the screens' pauses)");
     }
 }
 
@@ -1241,6 +1273,22 @@ void priv_dos_keyboard_poll() {
     if (idled++ == 0) wclog(1, "Privateer: a base's wait for a key idled (DOS's keyboard flush called round a loop)");
 }
 
+// The same for the screens that wait round the BIOS's "is there a key" (INT 16h AH=01h, the game's seg 0x61E8:0084
+// emptying the keyboard's buffer: the new pilot's name and callsign, 86,000 calls a second traced there, each a trip
+// through the memory manager): one that found no key within 0.1 ms of the last such ends the slice.
+void priv_bios_keyboard_poll() {
+    if (!priv_found() || !idle_wanted() || priv_in_flight()) return;
+    static double last = -1e9;
+    static unsigned idled = 0;
+    const double now = PIC_FullIndex();
+    const bool round = now - last < 0.1;
+    last = now;
+    if (!round || CPU_Cycles <= 0) return;
+    CPU_IODelayRemoved += CPU_Cycles;
+    CPU_Cycles = 0;
+    if (idled++ == 0) wclog(1, "Privateer: a screen's wait for a key idled (the BIOS's keyboard check called round a loop)");
+}
+
 void priv_native_watch(void (*watch)(Bit16u ip)) {
     memset(g_only, 0, sizeof(g_only));
     memset(g_return, 0, sizeof(g_return));
@@ -1253,6 +1301,10 @@ void priv_native_watch(void (*watch)(Bit16u ip)) {
     if (idle_wanted()) {
         g_only[kFrameWait] = !wc_net_watch[kFrameWait];
         watch(kFrameWait);
+        g_only[kClockWait] = !wc_net_watch[kClockWait];
+        watch(kClockWait);
+        g_only[kClockDelay] = !wc_net_watch[kClockDelay];
+        watch(kClockDelay);
     }    if (jemm_mode() != JEMM_OWN) {
         g_jemm.code = 0;
         g_jemm.open = false;
@@ -1272,6 +1324,10 @@ bool priv_native_hook(Bit32u ip) {
     const Bit16u para = (Bit16u)(SegValue(cs) - priv_load_seg());
     if (ip == kFrameWait && para == kSeg075 && idle_wanted()) {
         frame_wait();
+        return true;
+    }
+    if ((ip == kClockWait || ip == kClockDelay) && para == kSegClock && idle_wanted()) {
+        clock_wait(ip == kClockDelay);
         return true;
     }
     if (mode() != MODE_GAME) {
