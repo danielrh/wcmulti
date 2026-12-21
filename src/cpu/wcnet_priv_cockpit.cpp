@@ -33,6 +33,7 @@
 #include <string.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include "wcnet_priv_ships.h"
 #include "wcnet_log.h"
 
@@ -480,6 +481,61 @@ void dump_host(const std::string &leafName, const Bytes &d) {
 }
 
 }   // namespace
+
+// The Bolt Reflector's picture (the user, 2026-12-20: "can you make art for it?", "Use a combination of righteous
+// fire speed enhancer and shield generator"): the shield generator's picture with Righteous Fire's Speed Enhancer laid
+// over its middle, both about their own origins -- the enhancer's body between the generator's two dishes.  The
+// enhancer's picture is a filled rectangle: its ground (the colour of its corners, what joins them) is left out.  Both
+// are the player's own files' pictures (SHIPSTUF.IFF's SHAP: a pack of one shape), in the bay's palette as they are.
+bool priv_item_picture(const std::vector<Bit8u> &shield, const std::vector<Bit8u> &enhancer, std::vector<Bit8u> *out) {
+    Shape a, b;
+    if (!pack_shape(shield, 0, &a) || !pack_shape(enhancer, 0, &b) || a.pix.empty() || b.pix.empty()) return false;
+    int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    for (int k = 0; k < 2; k++) {
+        const Shape &s = k ? b : a;
+        for (size_t i = 0; i < s.pix.size(); i++) {
+            x0 = std::min(x0, s.pix[i].x); x1 = std::max(x1, s.pix[i].x);
+            y0 = std::min(y0, s.pix[i].y); y1 = std::max(y1, s.pix[i].y);
+        }
+    }
+    const int w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w > 160 || h > 120) return false;
+    std::vector<int> top(w * h, kNone), canvas(w * h, kNone);
+    for (size_t i = 0; i < b.pix.size(); i++) top[(b.pix[i].y - y0) * w + (b.pix[i].x - x0)] = b.pix[i].c;
+    // the enhancer's ground: from its four corners, through their colour
+    int bx0 = b.pix[0].x, bx1 = bx0, by0 = b.pix[0].y, by1 = by0;
+    for (size_t i = 0; i < b.pix.size(); i++) {
+        bx0 = std::min(bx0, b.pix[i].x); bx1 = std::max(bx1, b.pix[i].x);
+        by0 = std::min(by0, b.pix[i].y); by1 = std::max(by1, b.pix[i].y);
+    }
+    const int ground = top[(by0 - y0) * w + (bx0 - x0)];
+    if (ground != kNone) {
+        std::vector<int> todo;
+        const int corners[4][2] = { { bx0, by0 }, { bx1, by0 }, { bx0, by1 }, { bx1, by1 } };
+        for (int i = 0; i < 4; i++) todo.push_back((corners[i][1] - y0) * w + (corners[i][0] - x0));
+        while (!todo.empty()) {
+            const int at = todo.back();
+            todo.pop_back();
+            if (top[at] != ground) continue;
+            top[at] = kNone;
+            const int x = at % w, y = at / w;
+            if (x > 0) todo.push_back(at - 1);
+            if (x + 1 < w) todo.push_back(at + 1);
+            if (y > 0) todo.push_back(at - w);
+            if (y + 1 < h) todo.push_back(at + w);
+        }
+    }
+    for (size_t i = 0; i < a.pix.size(); i++) canvas[(a.pix[i].y - y0) * w + (a.pix[i].x - x0)] = a.pix[i].c;
+    int over = 0;
+    for (int i = 0; i < w * h; i++) if (top[i] != kNone) { canvas[i] = top[i]; over++; }
+    if (over < 100) return false;                   // (no enhancer left: not the picture we know)
+    const int ext[4] = { x1, -x0, -y0, y1 };
+    Bytes shape;
+    shape_encode(canvas, w, h, -x0, -y0, ext, &shape);
+    out->clear();
+    pack_build(shape, out);
+    return true;
+}
 
 bool priv_ship_cockpit(const PrivAddedShip &ship, PrivTreFile file, std::vector<Bit8u> *iff, std::vector<Bit8u> *pak) {
     // WCPRIVCKDIR=<dir>: <cockpit>.IFF and .PAK from there (a rig's: scripts/privships/stilcock.py --files, a recipe

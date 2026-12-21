@@ -2655,5 +2655,34 @@ saved game's word 0x80, two pirate Talons, the shields filled every 2 s): 5 bolt
 no error of the game's (the heap's low 8,576, the fight's own).
 
 **Open.**  No picture of a turned bolt yet (the rig's pirates shoot from behind, and an Orion's view aft is a
-wall).  The turned bolts are not drawn in the others' games.  A crew's gunner has none (the pilot's game has the
-ship).  The picture is shield generator 5's.  Its price in Righteous Fire is the same; no test there yet.
+wall).  A crew's gunner has none (the pilot's game has the ship).  Its price in Righteous Fire is the same; no test
+there yet.  (Its picture and the others' games: section 50.)
+
+## 50. The Bolt Reflector's picture, and its bolts in the others' games (2026-12-20)
+
+The user: "can you make art for it? can you make other player see the turned bolts as if they were fired, right?";
+"Use a combination of righteous fire speed enhancer and shield generator".
+
+**The picture** (`priv_item_picture`, wcnet_priv_cockpit.cpp) is made as the game reads its archive, of the player's
+own files' two pictures: shield generator 5's (item 0x31) with Righteous Fire's Speed Enhancer (item 0x46) laid over
+its middle, each about its own origin -- the enhancer's body between the generator's two dishes.  The enhancer's
+picture is a filled rectangle (82 x 65, its ground colour 95, black in the bay's palette, OPTPALS.PAK's 18th): the
+ground joined to its corners is left out.  The enhancer is in the archive's own SHIPSTUF.IFF when the game is
+Righteous Fire; for Privateer it is read from RF.TRE beside PRIV.TRE, on the drive of the file the game opened
+(`sibling_file`: through DOS, our own reads).  No RF.TRE, or pictures not as known: shield generator 5's, as before.
+
+**In the others' games** nothing is made either.  The owner's game tells that it turned a bolt (`PrivReflect`, field
+56: the seat and how many since the last told; best effort, one message in 100 ms at most, relayed by the host as
+a shot is).  A receiver owes its copy of that pilot's ship as many turned bolts (8 at most, for 1.5 s), and pays one
+with each bolt that strikes the copy in its own game: where the game would end that bolt it is kept, its velocity
+negated, its age 0, its shooter the copy -- the owner's mechanism with another ship.  A copy's shot is harmless
+here whatever it strikes (section 38): the owner's game, whose turned bolt is its own shot, decides the hits.  So
+the picture is of the bolt the receiver saw strike, not the owner's very bolt: a bolt that struck the copy before
+the message came is gone, and the debt is paid by the next; a receiver that draws no fire on the copy (out of the
+arena) shows none.  A crew's room sends and shows none.
+
+**Measured** (native): the bay shows the new picture, "Thank You" and "NO ROOM ON SHIP" over it as before.  Two
+machines (both ORIONREF.SAV from Achilles, the reflector off on the guest, two pirate Talons made by the host, its
+shields filled every 2 s, 130 s): the host sent 49 bolts back, the guest's game saw 62 bolts strike its copy of the
+host's ship and told "pilot 1's sent a bolt back: shown here" (its log tells the first five and each fiftieth: 5
+to 49 shown); no error of either game.  No picture of one from the guest's seat yet.

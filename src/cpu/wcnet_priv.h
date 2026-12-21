@@ -209,6 +209,8 @@ bool priv_session_waves_hard();
 int priv_session_hit(Bit16u target, Bit16u source, bool bump, int loc, int damage);
 void priv_session_missile_hit(Bit16u missile, Bit16u target);   // (a missile of our game hit that ship: told with its end)
 void priv_session_fired(Bit16u ship, int groups, Bit16u target);
+void priv_session_reflected();                // (our Bolt Reflector sent a bolt back: the others told)
+bool priv_session_reflect_take(Bit16u ship);  // (a bolt struck this ship here: a pilot's whose reflector owes us a turned bolt?)
 // The room's chat: a line typed here (the 0 key's prompt) to the others; true when a session takes it.
 bool priv_session_chat(const std::string &text);
 

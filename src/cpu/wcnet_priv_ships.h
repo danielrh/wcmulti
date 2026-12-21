@@ -93,6 +93,7 @@ bool priv_ship_pads(const PrivAddedShip &ship, PrivTreFile file, const std::vect
 // MIDGAMES\TAKEOFFS.PAK or LANDINGS.PAK (given) with the ship flying in the place of its scene ship; false: left.
 bool priv_ship_scene(const PrivAddedShip &ship, PrivTreFile file, const std::vector<Bit8u> &pak, bool landing, std::vector<Bit8u> *out);
 // OPTIONS\SHIPART.IFF (given) with the ship's picture in its hull's upgrade bay; false: left as it is.
+bool priv_item_picture(const std::vector<Bit8u> &shield, const std::vector<Bit8u> &enhancer, std::vector<Bit8u> *out);
 bool priv_ship_bay(const PrivAddedShip &ship, PrivTreFile file, const std::vector<Bit8u> &shipart, std::vector<Bit8u> *out);
 // The conversations of its sale (wcnet_priv_convs.cpp): each file's name in DATA\CONV and its bytes.
 bool priv_ship_convs(const PrivAddedShip &ship, PrivTreFile file, std::vector<std::pair<std::string, std::vector<Bit8u> > > *files);

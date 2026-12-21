@@ -799,6 +799,12 @@ message PrivShot {
     optional sint32 target_seat = 4;    // its target, as the receivers know ships: the seat of its owner (-1: none known),
     optional uint32 target_id = 5;      // and its id there (0: that pilot's own ship)
 }
+// The sender's Bolt Reflector sent a bolt back (Privateer): the receivers turn round the next bolt that strikes their
+// copy of the sender's ship (a picture, harmless: the sender's game decides what its turned bolt hits).
+message PrivReflect {
+    optional uint32 player = 1;
+    optional uint32 count = 2;          // how many, since the last told
+}
 // A missile of the sender's game (Privateer): its own ship's or one of its game's ships', launched (the first report),
 // then where it flies, ten a second, best effort; and its end (alive false), with what it hit if it hit anything.  The
 // receivers' copy of its shooter launches one of the game's own missiles, flown by these reports and ended with it: at
@@ -901,6 +907,7 @@ message NetworkMessage {
     optional PrivGuns priv_guns = 53;
     optional PrivExtras priv_extras = 54;
     optional PrivMissile priv_missile = 55;
+    optional PrivReflect priv_reflect = 56;
     // Terminal Velocity's (from 60: docs/terminalvelocity.md)
     optional TvHello tv_hello = 60;
     optional TvState tv_state = 61;

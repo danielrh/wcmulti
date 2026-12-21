@@ -2375,7 +2375,7 @@ enum {
     kReflectShield = 500                        // shield generator 5's (TYPES\SHIELDS.IFF's fifth: 500 a quadrant)
 };
 static PhysPt ship_model(Bit16u obj);
-static Bit16u g_reflectPending[16];
+static Bit16u g_reflectPending[16], g_reflectPendingShip[16];
 static int g_reflectPendingN = 0;
 static unsigned g_reflected = 0;
 
@@ -2392,8 +2392,11 @@ static bool reflector_ready(Bit16u ship, int quadrant) {
     return size >= kReflectShield && now > (size << 8) / 2;
 }
 
-static bool reflect_bolt(Bit16u bolt) {
-    const Bit16u ship = priv_r16(kPlayerShip), vt = priv_r16(bolt);
+// (ship: whose shot it becomes -- our own ship's, or in another pilot's game its copy of the owner's ship, where the
+// turned bolt is a picture: a copy's bolt, harmless, the owner's game deciding what it hits)
+static bool reflect_bolt(Bit16u bolt, Bit16u ship) {
+    const Bit16u vt = priv_r16(bolt);
+    const bool own = ship == priv_r16(kPlayerShip);
     if (!ship || (vt != kBoltVtable && vt != kBolt2Vtable)) return false;
     const Bit16u field = (Bit16u)(bolt + (vt == kBoltVtable ? 0x25 : 0x4C));
     if (!priv_r16(field)) {
@@ -2415,6 +2418,8 @@ static bool reflect_bolt(Bit16u bolt) {
     mem_writed(SegPhys(ds) + (Bit16u)(bolt + (vt == kBoltVtable ? kBoltAge : kBolt2Age)), 0);
     priv_w8((Bit16u)(bolt + kShipAlive), 1);
     priv_copy_bolt_forget(bolt);
+    if (!own) return true;          // (a copy's shot from here on: the session keeps nothing of its hits)
+    priv_session_reflected();
     g_reflected++;
     if (g_reflected <= 5 || g_reflected % 50 == 0 || wclog_level() >= 3) {
         wclog(1, "Privateer: bolt reflector: a bolt (vtable %04X) sent back, %.0f m/s (%u so far)", vt,
@@ -2952,8 +2957,10 @@ bool priv_check_hooks(Bit32u ip) {
         for (size_t i = 0; i < sizeof(code); i++) if (mem_readb(SegPhys(cs) + reg_ip + i) != code[i]) return true;
         for (int i = 0; i < g_reflectPendingN; i++) {
             if (g_reflectPending[i] != reg_di) continue;
+            const Bit16u ship = g_reflectPendingShip[i];
             g_reflectPending[i] = g_reflectPending[--g_reflectPendingN];
-            if (reflect_bolt(reg_di)) reg_eip = reg_ip + sizeof(code);       // (kept: its alive byte left set)
+            g_reflectPendingShip[i] = g_reflectPendingShip[g_reflectPendingN];
+            if (reflect_bolt(reg_di, ship)) reg_eip = reg_ip + sizeof(code);       // (kept: its alive byte left set)
             break;
         }
         return true;
@@ -2972,10 +2979,14 @@ bool priv_check_hooks(Bit32u ip) {
             mem_writew(bp - 6, (Bit16u)keep);
         }
         // the Bolt Reflector: a bolt (not a missile, not our own) that struck our ship's shield goes back
-        if (hitter && target == priv_r16(kPlayerShip) && source != target && (priv_r16(hitter) == kBoltVtable || priv_r16(hitter) == kBolt2Vtable) &&
-            reflector_ready(target, (Bit16s)mem_readw(bp + 0xC))) {
-            if (!priv_r8((Bit16u)(hitter + kShipAlive))) reflect_bolt(hitter);             // (its own handler ended it already)
-            else if (g_reflectPendingN < 16) g_reflectPending[g_reflectPendingN++] = hitter; // (... or will: kBoltEnds)
+        // (and in the others' games: a bolt that strikes their copy of a ship whose reflector sent one back, section 50)
+        if (hitter && source != target && (priv_r16(hitter) == kBoltVtable || priv_r16(hitter) == kBolt2Vtable) &&
+            (target == priv_r16(kPlayerShip) ? reflector_ready(target, (Bit16s)mem_readw(bp + 0xC)) : priv_session_reflect_take(target))) {
+            if (!priv_r8((Bit16u)(hitter + kShipAlive))) reflect_bolt(hitter, target);     // (its own handler ended it already)
+            else if (g_reflectPendingN < 16) {                                              // (... or will: kBoltEnds)
+                g_reflectPendingShip[g_reflectPendingN] = target;
+                g_reflectPending[g_reflectPendingN++] = hitter;
+            }
         }
         if (wclog_level() >= 3) {
             wclog(3, "Privateer: hit on ds:%04X (%s) by ds:%04X (vtable %04X, %s ds:%04X %s): quadrant %d, %d, kept %d", target,

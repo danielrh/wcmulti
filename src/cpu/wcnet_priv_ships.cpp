@@ -403,10 +403,36 @@ bool gameflow_with_sales(const std::vector<Bit8u> &in, std::vector<Bit8u> *out) 
 // (not a gun's 0-0x0A, a missile's 0x0B-0x10, a launcher's 0x15-0x18, a turret's 0x2A-0x2C), and one the game's
 // purchase (ovr287:3186: a jump by the number) does nothing for -- with shield generator 5's picture (the player's
 // own file's: no art of ours), put after it in the list.
-enum { kItemReflector = 0x1C, kItemShield5 = 0x31, kReflectorPrice = 275000, kReflectorKey = 0x80 };
+enum { kItemReflector = 0x1C, kItemShield5 = 0x31, kItemSpeedEnhancer = 0x46, kReflectorPrice = 275000, kReflectorKey = 0x80 };
 const char kReflectorName[] = "Bolt Reflector";
 
-bool shipstuf_with_reflector(const std::vector<Bit8u> &in, std::vector<Bit8u> *out) {
+// An item's picture in a SHIPSTUF.IFF (its FORM GUNT's SHAP), by the item's number.
+bool shipstuf_shape(const std::vector<Bit8u> &in, int item, std::vector<Bit8u> *shap) {
+    if (in.size() < 12 || memcmp(&in[0], "FORM", 4) || memcmp(&in[8], "SHPM", 4)) return false;
+    size_t at = 12;
+    while (at + 8 <= in.size()) {
+        const Bit32u n = get32be(&in[at + 4]);
+        if (n > in.size() - at - 8) return false;
+        if (!memcmp(&in[at], "FORM", 4) && n >= 4 && !memcmp(&in[at + 8], "GUNT", 4)) {
+            int id = -1;
+            size_t k = at + 12, sAt = 0, sLen = 0;
+            const size_t end = at + 8 + n;
+            while (k + 8 <= end) {
+                const Bit32u m = get32be(&in[k + 4]);
+                if (m > end - k - 8) return false;
+                if (!memcmp(&in[k], "INFO", 4) && m >= 1) id = in[k + 8];
+                if (!memcmp(&in[k], "SHAP", 4)) { sAt = k + 8; sLen = m; }
+                k += 8 + m + (m & 1);
+            }
+            if (id == item && sLen) { shap->assign(in.begin() + sAt, in.begin() + sAt + sLen); return true; }
+        }
+        at += 8 + n + (n & 1);
+    }
+    return false;
+}
+
+// (picture: the item's, when one could be made -- else shield generator 5's)
+bool shipstuf_with_reflector(const std::vector<Bit8u> &in, const std::vector<Bit8u> &picture, std::vector<Bit8u> *out) {
     if (in.size() < 12 || memcmp(&in[0], "FORM", 4) || memcmp(&in[8], "SHPM", 4)) return false;
     size_t at = 12, after = 0;
     std::vector<Bit8u> shape;
@@ -431,6 +457,7 @@ bool shipstuf_with_reflector(const std::vector<Bit8u> &in, std::vector<Bit8u> *o
         at += 8 + n + (n & 1);
     }
     if (!after) return false;
+    if (!picture.empty()) shape = picture;
     std::vector<Bit8u> item;
     item.insert(item.end(), "GUNT", "GUNT" + 4);
     item.insert(item.end(), "INFO", "INFO" + 4); put32be(item, 2); item.push_back(kItemReflector); item.push_back(0);
@@ -570,6 +597,79 @@ struct DirLess {
 
 // The TRE just opened: its directory read, the added ships' files made from the game's own, the directory the program
 // shall see built.  Anything amiss (another TRE's layout, a file missing, no room): the game reads the file as it is.
+// The Bolt Reflector's picture from the player's own files: shield generator 5's and Righteous Fire's Speed Enhancer's
+// (item 0x46: in this TRE's SHIPSTUF.IFF when the game is Righteous Fire, else RF.TRE's beside it); empty: none made.
+std::vector<Bit8u> reflector_picture(const std::vector<Bit8u> &stuf);
+// A file of another TRE beside the game's own (RF.TRE beside PRIV.TRE), read through DOS; false: none.
+bool sibling_file(const char *tre, const std::string &name, std::vector<Bit8u> *out) {
+    std::string path = g_tre.file;
+    const size_t cut = path.find_last_of("\\/:");
+    path = (cut == std::string::npos ? std::string() : path.substr(0, cut + 1)) + tre;
+    if (!strcasecmp(path.c_str(), g_tre.file.c_str())) return false;
+    // (the name DOS gave us is its drive's own: the drive from the open file itself)
+    const Bit8u real = g_tre.entry >= 0 ? RealHandle((Bit16u)g_tre.entry) : 0xFF;
+    if (real >= DOS_FILES || !Files[real] || Files[real]->GetDrive() >= DOS_DRIVES) return false;
+    path = std::string(1, (char)('A' + Files[real]->GetDrive())) + ":\\" + path;
+    Inside in;
+    Bit16u entry = 0;
+    if (!DOS_OpenFile(path.c_str(), OPEN_READ, &entry)) return false;
+    bool ok = false;
+    Bit8u h[8];
+    Bit16u got = 8;
+    std::vector<Bit8u> dir;
+    if (DOS_ReadFile(entry, h, &got) && got == 8) {
+        const Bit32u count = get32le(h), dataStart = get32le(h + 4);
+        if (count && count <= 4000 && dataStart >= 8 + count * kTreEntry && dataStart <= (1u << 20)) {
+            dir.resize(dataStart - 8);
+            Bit32u left = dataStart - 8, at = 0;
+            bool read = true;
+            while (left && read) {
+                Bit16u part = (Bit16u)(left > 0x8000 ? 0x8000 : left);
+                const Bit16u want = part;
+                read = DOS_ReadFile(entry, &dir[at], &part) && part == want;
+                at += part; left -= part;
+            }
+            for (Bit32u i = 0; read && i < count && !ok; i++) {
+                const Bit8u *e = &dir[i * kTreEntry];
+                if (strncmp((const char *)e + 1, name.c_str(), kTreName) != 0) continue;
+                Bit32u p = get32le(e + 66), size = get32le(e + 70);
+                if (!size || size > (4u << 20) || !DOS_SeekFile(entry, &p, DOS_SEEK_SET)) break;
+                out->resize(size);
+                Bit32u done = 0;
+                ok = true;
+                while (done < size && ok) {
+                    Bit16u part = (Bit16u)(size - done > 0x8000 ? 0x8000 : size - done);
+                    const Bit16u want = part;
+                    ok = DOS_ReadFile(entry, &(*out)[done], &part) && part == want;
+                    done += part;
+                }
+            }
+        }
+    }
+    DOS_CloseFile(entry);
+    return ok;
+}
+
+std::vector<Bit8u> reflector_picture(const std::vector<Bit8u> &stuf) {
+    std::vector<Bit8u> shield, enhancer, rf, made;
+    if (!shipstuf_shape(stuf, kItemShield5, &shield)) return made;
+    const char *where = g_tre.file.c_str();
+    if (!shipstuf_shape(stuf, kItemSpeedEnhancer, &enhancer)) {
+        where = "RF.TRE beside it";
+        if (!sibling_file("RF.TRE", tre_name("OPTIONS", "SHIPSTUF.IFF"), &rf) || !shipstuf_shape(rf, kItemSpeedEnhancer, &enhancer)) {
+            wclog(1, "Privateer: bolt reflector: no Righteous Fire Speed Enhancer's picture found: shown with shield generator 5's");
+            return made;
+        }
+    }
+    if (!priv_item_picture(shield, enhancer, &made)) {
+        made.clear();
+        wclog(1, "Privateer: bolt reflector: its picture could not be made: shown with shield generator 5's");
+    } else {
+        wclog(1, "Privateer: bolt reflector: its picture made of shield generator 5's and the Speed Enhancer's (%s), %u bytes", where, (unsigned)made.size());
+    }
+    return made;
+}
+
 void tre_build() {
     VTre &t = g_tre;
     t.on = false; t.added.clear(); t.head.clear(); t.pos = 0;
@@ -606,7 +706,7 @@ void tre_build() {
     real_file(tre_name("OPTIONS", "LIMITS.IFF"), &limits);
     {
         const char *off = getenv("WCPRIVREFLECTOR");
-        if (!(off && !strcmp(off, "0")) && !limits.empty() && real_file(tre_name("OPTIONS", "SHIPSTUF.IFF"), &in) && shipstuf_with_reflector(in, &out) &&
+        if (!(off && !strcmp(off, "0")) && !limits.empty() && real_file(tre_name("OPTIONS", "SHIPSTUF.IFF"), &in) && shipstuf_with_reflector(in, reflector_picture(in), &out) &&
             limits_without(limits, kItemReflector, &pak)) {
             tre_add(tre_name("OPTIONS", "SHIPSTUF.IFF"), out);
             limitsOwn = limits;

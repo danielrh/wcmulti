@@ -332,6 +332,7 @@ void take_scene(const PrivScene &sc, int seat);
 void take_hit(const PrivHit &h);
 void take_shot(int seat, const PrivShot &sh);
 void take_missile(int seat, const PrivMissile &pm);
+void take_reflect(int seat, int count);
 void missiles_frame(double now);
 void missiles_forget();
 void take_chat(const Chat &c, int seat);
@@ -1395,6 +1396,23 @@ void handle(Peer *p, NetworkMessage &msg) {
             NetworkMessage out;
             *out.mutable_priv_shot() = msg.priv_shot();
             out.mutable_priv_shot()->set_player((Bit32u)p->player);
+            for (size_t i = 0; i < g_net->peers.size(); i++) {
+                Peer *to = g_net->peers[i];
+                if (to != p && to->hello && to->conn.is_open()) {
+                    to->conn.send_best_effort(out);
+                }
+            }
+        }
+    } else if (msg.has_priv_reflect()) {
+        if (!p->hello) {
+            return;
+        }
+        const int seat = seat_of(p, msg.priv_reflect().has_player(), msg.priv_reflect().player());
+        take_reflect(seat, (int)msg.priv_reflect().count());
+        if (g_net->host) {
+            NetworkMessage out;
+            *out.mutable_priv_reflect() = msg.priv_reflect();
+            out.mutable_priv_reflect()->set_player((Bit32u)p->player);
             for (size_t i = 0; i < g_net->peers.size(); i++) {
                 Peer *to = g_net->peers[i];
                 if (to != p && to->hello && to->conn.is_open()) {
@@ -3324,6 +3342,62 @@ int priv_session_hit(Bit16u target, Bit16u source, bool bump, int loc, int damag
     }
     send_hit(target, loc, damage, ours);
     return 0;
+}
+
+// The Bolt Reflector in the others' games (the user, 2026-12-20: "can you make other player see the turned bolts as if
+// they were fired, right?").  The owner's game turns a bolt round and tells how many (PrivReflect, best effort, at
+// most one message in kReflectTellMs); a receiver owes its copy of that pilot's ship as many turned bolts, for
+// kReflectOwedMs and kReflectOwedCap at most, and pays one with each bolt that strikes the copy here: that bolt, where
+// the game would end it, flies back the way it came as the copy's shot -- a picture (a copy's bolt: harmless), what
+// the turned bolt hits being the owner's game's to decide.  Nothing is made: a bolt the game was about to end is kept.
+enum { kReflectTellMs = 100, kReflectOwedMs = 1500, kReflectOwedCap = 8 };
+namespace {
+struct ReflectOwed { int n; double at; } g_reflectOwed[kMaxSeats];
+int g_reflectUntold = 0;
+double g_reflectToldAt = -1e9;
+}
+namespace {
+void take_reflect(int seat, int count) {
+    if (seat < 0 || seat >= kMaxSeats || seat == g_net->self || count <= 0 || g_net->crew) return;
+    ReflectOwed &o = g_reflectOwed[seat];
+    const double now = PIC_FullIndex();
+    if (now - o.at > kReflectOwedMs) o.n = 0;
+    o.n = std::min((int)kReflectOwedCap, o.n + count);
+    o.at = now;
+}
+}
+bool priv_session_reflect_take(Bit16u ship) {
+    if (!g_net || g_net->self < 0 || g_net->crew || !ship) return false;
+    for (int s = 0; s < kMaxSeats; s++) {
+        if (g_net->puppets[s].obj != ship || s == g_net->self) continue;
+        ReflectOwed &o = g_reflectOwed[s];
+        if (o.n <= 0 || PIC_FullIndex() - o.at > kReflectOwedMs) { o.n = 0; return false; }
+        o.n--;
+        static unsigned shown;
+        if (++shown <= 5 || shown % 50 == 0) wclog(1, "Privateer: bolt reflector: pilot %d's sent a bolt back: shown here (%u so far)", s + 1, shown);
+        return true;
+    }
+    return false;
+}
+void priv_session_reflected() {
+    if (!g_net || g_net->self < 0 || g_net->crew) return;
+    const double now = PIC_FullIndex();
+    if (g_reflectUntold < 255) g_reflectUntold++;
+    if (now - g_reflectToldAt < kReflectTellMs) return;        // (the rest go with the next)
+    NetworkMessage msg;
+    PrivReflect *r = msg.mutable_priv_reflect();
+    r->set_player((Bit32u)g_net->self);
+    r->set_count((Bit32u)g_reflectUntold);
+    bool sent = false;
+    for (size_t i = 0; i < g_net->peers.size(); i++) {
+        if (g_net->peers[i]->hello && g_net->peers[i]->conn.is_open() && wants_our_space(g_net->peers[i]->player)) {
+            g_net->peers[i]->conn.send_best_effort(msg);
+            sent = true;
+        }
+    }
+    (void)sent;
+    g_reflectUntold = 0;
+    g_reflectToldAt = now;
 }
 
 void priv_session_fired(Bit16u ship, int groups, Bit16u target) {
