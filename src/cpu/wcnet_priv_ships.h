@@ -49,6 +49,8 @@ struct PrivAddedShip {
     int sceneView;
 };
 
+// The Bolt Reflector (an Orion's upgrade of ours, docs/privateer.md section 49) is fitted to the player's ship.
+bool priv_reflector_fitted();
 // The ship the player owns, if an added one (0: one of the game's four).
 const PrivAddedShip *priv_added_ship();
 // An added ship by its id (0: none such here).
@@ -75,7 +77,8 @@ enum {
     kShipsSaleEnd = 0x1194,         // ovr286:1194: the sale's end
     kShipsBayPlace = 0x14BA,        // ovr287:14BA: the upgrade bay's "may what is in hand go on this place?"
     kShipsBayCount = 0x1F8D,        // ovr287:1F8D: the places counted (ds:09A4), before one is asked for
-    kShipsBayDone = 0x31E7          // ovr287:31E7: back in the purchase (ovr287:3186) from the mounting
+    kShipsBayDone = 0x31E7,         // ovr287:31E7: back in the purchase (ovr287:3186) from the mounting
+    kShipsBayBuy = 0x3194           // ovr287:3194: the purchase, its frame made (the Bolt Reflector's is ours)
 };
 bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg);
 

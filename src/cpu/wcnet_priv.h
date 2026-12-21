@@ -205,6 +205,7 @@ void priv_session_ship_died(Bit16u ship);
 bool priv_session_silent_death(Bit16u ship);
 // A hit in our game, before the damage reaches the model: target, the ship behind it (the shooter, or the other ship of a
 // bump), the quadrant and the damage; returns the damage our game keeps (a hit on another machine's ship is sent to it).
+bool priv_session_waves_hard();
 int priv_session_hit(Bit16u target, Bit16u source, bool bump, int loc, int damage);
 void priv_session_missile_hit(Bit16u missile, Bit16u target);   // (a missile of our game hit that ship: told with its end)
 void priv_session_fired(Bit16u ship, int groups, Bit16u target);
@@ -311,6 +312,7 @@ void priv_ship_comm_put(Bit16u ship, int msg);
 bool priv_comm_line(Bit16u *speaker, std::string *text);
 // The bolt (or whatever hit) is one of those copies'.
 bool priv_copy_bolt(Bit16u hitter);
+void priv_copy_bolt_forget(Bit16u bolt);      // (a bolt sent back by the Bolt Reflector is ours now)
 // A key pressed and let go for the game by the layer itself (past the crew's key filter).
 void priv_tap_key(int kbdKey);
 bool priv_tapping();

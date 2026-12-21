@@ -2580,3 +2580,80 @@ others the game's own close-quarters case, the nearest ship, the host's); "taken
 it", 9 samples on the host; the guest's next provocation, held again, 6 of 6; the guest's ship hit 27 times.  With
 two such ships the one not provoked stayed on the host.  The load test (5 pilots, 3 pirates, everyone firing, 145
 s): no error, no restart on any machine; five holds made, passed between pilots, dropped at the ships' deaths.
+
+## 49. The Bolt Reflector: an Orion's upgrade of ours (2026-12-20)
+
+The user: "a special Upgrade only available on the Orion with shield 5 that is called bolt reflector.  When shield 5
+has more than half life it recreates incoming bolts with the reverse vector as if they were fired.  If bolt type is
+too hard to ascertain then you can make it laser.  Should cost 275000"; "For hard mode it should not be purchasable";
+"Hopefully this mechanism will be client side so the game logic need not change"; "When purchased without shield
+level five should somehow say need shield level 5 in the ship dealer like when no room on ship happens".
+
+Code: `wcnet_priv_ships.cpp` (the item, the sale, the saved game), `wcnet_priv.cpp` (the flight).
+`WCPRIVREFLECTOR=0`: neither sold nor working; `=1` (a rig's): an Orion has one whatever its saved game says.
+
+**The item.**  The upgrade bay's items are `OPTIONS\SHIPSTUF.IFF`'s FORM GUNTs (INFO: the item's number and a second
+byte; LABL, at most 0x18 bytes; COST: the price and a sale's, two dwords; SHAP), read whole by ovr294:05A7 into a list
+of records (+0 the kind the bay places it by: 0 a gun for numbers to 0x0A, 4 a missile 0x0B-0x10, 3 a launcher
+0x15-0x18, 5 a turret 0x2A-0x2C, else 6; +1 the number; +3 the name; +0x1E the price).  `OPTIONS\LIMITS.IFF` (read at
+every entry of the bay, ovr294:030C from ovr287:0D5E) lists per hull the numbers NOT sold: CLNK the Tarsus's (hull 0),
+TUGS the Orion's (1), FIGH the Centurion's (2), MRCH the Galaxy's (3).  The purchase is ovr287:3186(the item's node,
+room): the price against the credits (answer 1, "INSUFFICIENT CREDIT"), a place for a gun or a launcher, then a jump
+by the number (ovr287:366E, numbers 0x0B-0x49) to the item's own fitting, each "is one fitted?" (answer 2, "NO ROOM
+ON SHIP") or fitted and paid for (0, "Thank You").  The ship as the bases keep it is ds:6561 (near): +0xC0 its shield
+generator's kind (0x5A-0x5E generators 1-5, 0xFF none), +0xC3 whether one is fitted (ovr269:1964).
+
+The reflector is one more FORM GUNT in the file as the game reads it (the virtual TRE of section 42; nothing on disk):
+number 0x1C -- used by no item of PRIV.TRE or RF.TRE, kind 6 (no place asked for), and one the game's jump does
+nothing for -- named "Bolt Reflector", 275,000, with shield generator 5's picture (the player's own file's; no art of
+ours), next to it in the list.  LIMITS.IFF has the number added to all four hulls' lists; an Orion's owner outside a
+hard room (`WCPRIVWAVES=hard`, the room's rule: section 43) reads the file as it was -- one entry, two contents, chosen
+at the read as an added ship's is.  So: listed for every Orion, never for another ship, never in a hard room.
+
+**The purchase** is ours (`kShipsBayBuy`, ovr287:3194, told by its code's bytes): for the reflector the routine is
+left through its own answers -- 2 when one is fitted; 2 when the ship has no shield generator 5 (or better: Righteous
+Fire's), and for that one the words "NO ROOM ON SHIP" in the program's memory (SHIPMTXT.IFF's, found by a search: two
+places) are written over with "NEED SHIELD LEVEL 5" until the next purchase begins (the text runs four bytes into the
+next string, "ORDNANCE LOADED", which only a later purchase shows); 1 when the credits are short; else the price
+taken and 0.  Nothing of the ship as the game keeps it changes: no item of the game's is fitted, nothing is on a SELL
+list.
+
+**Kept in the saved game** beside the added ship's id: the first record's word's high byte (the game writes 0 and
+reads the low byte alone), bit 7.  It goes with the ship: taken only for an Orion's record, cleared at a dealer's
+sale of a ship.  A game without this layer, or an older build of it, loads such a game as an Orion without one.
+Selling shield generator 5 leaves the reflector aboard, idle until one is fitted again.
+
+**In flight** all of it happens in the owner's own game, to the bolt that struck its ship; no message of the room's
+and no rule of it changes.  At the hit routine (seg053:1206, section 10's place: the ship, the quadrant, the thing
+that hit), for a bolt (vtable 0x2DE8 or 0x2F22; not a missile, not our own) on our ship whose shield of that quadrant
+is generator 5's size (500 points) and above half of it: the hit lands as it would -- the shields pay, so under fire
+they fall to half and the reflecting stops until they are back -- and the bolt is marked.  The game then ends a bolt
+that hit something in the bolt's own handler (the laser kind's seg090:00E3, the other's seg091:01C8: the same routine
+twice; each returns at once when the thing hit is the bolt's own shooter, then makes the flash, then clears the alive
+byte, seg090:01D2 / seg091:02B7).  There the marked bolt is kept: the two instructions skipped, its velocity (the
+motion record's) negated, its age 0 (+0x27, the other kind's +0x48: a whole life to fly), its shooter our ship (+0x25
+/ +0x4C).  The same object, so its type, picture and damage are the bolt's own, the game's heap gives nothing, and
+the flash of the hit shows where it turned.  The shooter is a kept pointer (seg083: a list of the fields' far
+addresses, a dying ship's fields zeroed and dropped by value): the field is in the list already and takes the new
+value as it is; one whose shooter had died is put back in the list (under 180 of its 200) or the bolt is let go.
+From then on it is a shot of ours as any other: the game leaves a bolt's own shooter alone, and whose hit it is the
+room decides by the shooter as for our guns (a hit on another's ship goes to its owner; friendly fire's rule holds).
+A copy of another game's bolt (a picture, harmless) that strikes us is turned the same and is a real shot of ours
+after.  The others do not see the turned bolts (their copies of our ship fire its guns, and these are none).
+
+"Half" is half of the generator's size, half of the cockpit's bar -- what a shield HOLDS is another matter: it is fed
+from the ship's energy (the recharge, seg101:0517, multiplies), and the rig's Orion (privsaves/ORION01.SAV: generator
+5, no guns, a small engine, its energy bar empty) holds 202 of 500 points a quadrant: under half, and it reflects
+nothing, as its bars say.  A rig fills them (`!privshields`: our shields to their size, at the next frame).
+
+**Measured** (native; saved games made from ORION01.SAV with the base 0, Achilles): the bay lists "Bolt Reflector,
+Cost: 275000" after Shield Generator 5; bought: "Thank You", 836,300 -> 561,300 credits; again: "NO ROOM ON SHIP";
+with generator 3 fitted: "NEED SHIELD LEVEL 5", nothing paid; `WCPRIVWAVES=hard`: not in the list; saved by the
+game's own SAVE (the Personal Computer: C, S, a name): the new file's first word 01 80, and loaded: "has one fitted".  In flight (the
+saved game's word 0x80, two pirate Talons, the shields filled every 2 s): 5 bolts sent back (both kinds, 1,220 and
+1,548 m/s), 5 hits on the pirates "shot by PLAYER" where a run without had none; shields under half: none sent back;
+no error of the game's (the heap's low 8,576, the fight's own).
+
+**Open.**  No picture of a turned bolt yet (the rig's pirates shoot from behind, and an Orion's view aft is a
+wall).  The turned bolts are not drawn in the others' games.  A crew's gunner has none (the pilot's game has the
+ship).  The picture is shield generator 5's.  Its price in Righteous Fire is the same; no test there yet.

@@ -388,6 +388,10 @@ int waves_from_env() {
     if (env && strcmp(env, "hard") == 0) return kWavesHard;
     return kWavesMedium;
 }
+}
+// The room's waves are hard (alone: the page's choice, if any).
+bool priv_session_waves_hard() { return (g_net ? g_net->waves : waves_from_env()) == kWavesHard; }
+namespace {
 const char *waves_name(int waves) {
     return waves == kWavesEasy ? "easy (every wing as the mission makes it)"
          : waves == kWavesHard ? "hard (every hostile wing doubled, all of it the nav point owner's)"

@@ -61,6 +61,7 @@ const PrivAddedShip kShips[] = {
 const int kShipCount = (int)(sizeof(kShips) / sizeof(kShips[0]));
 
 int g_ship = 0;             // the added ship the player owns (its id; 0: one of the game's four)
+bool g_reflector = false;   // the Bolt Reflector is fitted (the saved game's word's bit 7, below)
 int g_gameRows = 4;         // APPRCOCK.IFF's rows of the game's own hulls: the added ships' follow
 int g_hullHeld = -1;        // the hull byte's own value while it is hidden from the hold's routines (-1: not)
 int g_shipEnv = -1;         // WCPRIVSHIP=<name>: the player's ship is that one whatever the game says (a rig's)
@@ -390,6 +391,100 @@ bool gameflow_with_sales(const std::vector<Bit8u> &in, std::vector<Bit8u> *out) 
     return true;
 }
 
+// ---- The Bolt Reflector (docs/privateer.md section 49) --------------------------------------------------------------
+// The user, 2026-12-20: "a special Upgrade only available on the Orion with shield 5 that is called bolt reflector.
+// When shield 5 has more than half life it recreates incoming bolts with the reverse vector as if they were fired
+// ... Should cost 275000"; "For hard mode it should not be purchasable"; "When purchased without shield level five
+// should somehow say need shield level 5 in the ship dealer like when no room on ship happens".
+//
+// OPTIONS\SHIPSTUF.IFF: FORM SHPM { FORM GUNT { INFO (the item's number, a second byte), LABL, COST (two dwords:
+// the price, what a sale gives), SHAP } ... FORM SOFT ... }: the upgrade bay's items (ovr294:05A7 reads them all).
+// The reflector is one more, number 0x1C -- no item's in PRIV.TRE or RF.TRE, of the kind the bay asks no place for
+// (not a gun's 0-0x0A, a missile's 0x0B-0x10, a launcher's 0x15-0x18, a turret's 0x2A-0x2C), and one the game's
+// purchase (ovr287:3186: a jump by the number) does nothing for -- with shield generator 5's picture (the player's
+// own file's: no art of ours), put after it in the list.
+enum { kItemReflector = 0x1C, kItemShield5 = 0x31, kReflectorPrice = 275000, kReflectorKey = 0x80 };
+const char kReflectorName[] = "Bolt Reflector";
+
+bool shipstuf_with_reflector(const std::vector<Bit8u> &in, std::vector<Bit8u> *out) {
+    if (in.size() < 12 || memcmp(&in[0], "FORM", 4) || memcmp(&in[8], "SHPM", 4)) return false;
+    size_t at = 12, after = 0;
+    std::vector<Bit8u> shape;
+    while (at + 8 <= in.size()) {
+        const Bit32u n = get32be(&in[at + 4]);
+        if (n > in.size() - at - 8) return false;
+        if (!memcmp(&in[at], "FORM", 4) && n >= 4 && !memcmp(&in[at + 8], "GUNT", 4)) {
+            int id = -1;
+            std::vector<Bit8u> shap;
+            size_t k = at + 12;
+            const size_t end = at + 8 + n;
+            while (k + 8 <= end) {
+                const Bit32u m = get32be(&in[k + 4]);
+                if (m > end - k - 8) return false;
+                if (!memcmp(&in[k], "INFO", 4) && m >= 1) id = in[k + 8];
+                if (!memcmp(&in[k], "SHAP", 4)) shap.assign(in.begin() + k + 8, in.begin() + k + 8 + m);
+                k += 8 + m + (m & 1);
+            }
+            if (id == kItemReflector) return false;         // (a file that has the number already: left as it is)
+            if (id == kItemShield5 && !shap.empty()) { shape = shap; after = at + 8 + n + (n & 1); }
+        }
+        at += 8 + n + (n & 1);
+    }
+    if (!after) return false;
+    std::vector<Bit8u> item;
+    item.insert(item.end(), "GUNT", "GUNT" + 4);
+    item.insert(item.end(), "INFO", "INFO" + 4); put32be(item, 2); item.push_back(kItemReflector); item.push_back(0);
+    const Bit32u nameLen = (Bit32u)sizeof(kReflectorName);                  // (with its 0; the game takes 0x18 at most)
+    item.insert(item.end(), "LABL", "LABL" + 4); put32be(item, nameLen);
+    item.insert(item.end(), kReflectorName, kReflectorName + nameLen);
+    if (nameLen & 1) item.push_back(0);
+    item.insert(item.end(), "COST", "COST" + 4); put32be(item, 8);
+    for (int i = 0; i < 4; i++) item.push_back((Bit8u)((Bit32u)kReflectorPrice >> (8 * i)));
+    for (int i = 0; i < 4; i++) item.push_back(0);
+    item.insert(item.end(), "SHAP", "SHAP" + 4); put32be(item, (Bit32u)shape.size());
+    item.insert(item.end(), shape.begin(), shape.end());
+    if (shape.size() & 1) item.push_back(0);
+    out->assign(in.begin(), in.begin() + after);
+    out->insert(out->end(), "FORM", "FORM" + 4); put32be(*out, (Bit32u)item.size());
+    out->insert(out->end(), item.begin(), item.end());
+    out->insert(out->end(), in.begin() + after, in.end());
+    const Bit32u total = (Bit32u)out->size() - 8;
+    (*out)[4] = (Bit8u)(total >> 24); (*out)[5] = (Bit8u)(total >> 16); (*out)[6] = (Bit8u)(total >> 8); (*out)[7] = (Bit8u)total;
+    return true;
+}
+
+// OPTIONS\LIMITS.IFF with an item number added to every hull's list of what its dealers do not sell.
+bool limits_without(const std::vector<Bit8u> &in, Bit8u item, std::vector<Bit8u> *out) {
+    static const char *const tags[4] = { "CLNK", "TUGS", "FIGH", "MRCH" };
+    if (in.size() < 20 || memcmp(&in[0], "FORM", 4) || memcmp(&in[8], "SHIP", 4)) return false;
+    out->assign(in.begin(), in.begin() + 12);
+    size_t at = 12;
+    int done = 0;
+    while (at + 8 <= in.size()) {
+        const Bit32u n = get32be(&in[at + 4]);
+        if (n > in.size() - at - 8) return false;
+        bool hull = false;
+        for (int h = 0; h < 4; h++) if (!memcmp(&in[at], tags[h], 4)) hull = true;
+        if (hull) {
+            out->insert(out->end(), in.begin() + at, in.begin() + at + 4);
+            put32be(*out, n + 1);
+            out->insert(out->end(), in.begin() + at + 8, in.begin() + at + 8 + n);
+            out->push_back(item);
+            if ((n + 1) & 1) out->push_back(0);
+            done++;
+        } else {
+            out->insert(out->end(), in.begin() + at, in.begin() + std::min(in.size(), at + 8 + n + (n & 1)));
+        }
+        at += 8 + n + (n & 1);
+    }
+    const Bit32u total = (Bit32u)out->size() - 8;
+    (*out)[4] = (Bit8u)(total >> 24); (*out)[5] = (Bit8u)(total >> 16); (*out)[6] = (Bit8u)(total >> 8); (*out)[7] = (Bit8u)total;
+    return done == 4;
+}
+
+bool g_reflectorSold = false;       // the TRE read has the item (else nothing offers it)
+bool reflector_offered();
+
 enum { kTreEntry = 74, kTreName = 65 };
 
 struct TreAdded {
@@ -504,6 +599,23 @@ void tre_build() {
     else { wclog(1, "Privateer: added ships: %s's SHIP2CHR.IFF not as expected: left as it is", t.file.c_str()); t.added.clear(); return; }
     if (real_file(tre_name("MIDGAMES", "DEATHAPR.IFF"), &in) && deathapr_with_rows(in, &out)) tre_add(tre_name("MIDGAMES", "DEATHAPR.IFF"), out);
     else { wclog(1, "Privateer: added ships: %s's DEATHAPR.IFF not as expected: left as it is", t.file.c_str()); t.added.clear(); return; }
+    // The Bolt Reflector: the item, and every hull's dealers told not to sell it -- but an Orion's owner outside a
+    // hard room reads the list as it was (one entry, two contents: reflector_offered at the read).
+    std::vector<Bit8u> limits, limitsOwn;
+    g_reflectorSold = false;
+    real_file(tre_name("OPTIONS", "LIMITS.IFF"), &limits);
+    {
+        const char *off = getenv("WCPRIVREFLECTOR");
+        if (!(off && !strcmp(off, "0")) && !limits.empty() && real_file(tre_name("OPTIONS", "SHIPSTUF.IFF"), &in) && shipstuf_with_reflector(in, &out) &&
+            limits_without(limits, kItemReflector, &pak)) {
+            tre_add(tre_name("OPTIONS", "SHIPSTUF.IFF"), out);
+            limitsOwn = limits;
+            limits = pak;
+            g_reflectorSold = true;
+        } else if (!(off && !strcmp(off, "0"))) {
+            wclog(1, "Privateer: bolt reflector: %s's SHIPSTUF.IFF or LIMITS.IFF not as expected: not sold", t.file.c_str());
+        }
+    }
     for (int i = 0; i < kShipCount; i++) {
         if (!priv_ship_cockpit(kShips[i], real_file, &out, &pak)) {
             wclog(1, "Privateer: added ships: the %s's cockpit could not be made from %s: left as it is", kShips[i].name, t.file.c_str());
@@ -514,7 +626,7 @@ void tre_build() {
         tre_add(tre_name("COCKPITS", (std::string(kShips[i].cockpit) + ".PAK").c_str()), pak);
         if (priv_ship_appearance(kShips[i], real_file, &out)) tre_add(tre_name("APPEARNC", (std::string(kShips[i].appearance) + ".IFF").c_str()), out);
         else real_file(tre_name("APPEARNC", (std::string(kShips[i].appearance) + ".IFF").c_str()), &out);
-        if (real_file(tre_name("OPTIONS", "LIMITS.IFF"), &in) && limits_for_ship(kShips[i], in, &pak)) tre_add(tre_name("OPTIONS", "LIMITS.IFF"), in, kShips[i].id, &pak);
+        if (!limits.empty() && limits_for_ship(kShips[i], limits, &pak)) tre_add(tre_name("OPTIONS", "LIMITS.IFF"), limits, kShips[i].id, &pak);
         if (real_file(tre_name("TYPES", (std::string(kShips[i].type) + ".IFF").c_str()), &in) && type_with_launcher(kShips[i], &in)) tre_add(tre_name("TYPES", (std::string(kShips[i].type) + ".IFF").c_str()), in);
         if (real_file(tre_name("OPTIONS", "SHIPART.IFF"), &in) && priv_ship_bay(kShips[i], real_file, in, &pak)) tre_add(tre_name("OPTIONS", "SHIPART.IFF"), in, kShips[i].id, &pak);
         if (real_file(tre_name("MIDGAMES", "TAKEOFFS.PAK"), &in) && priv_ship_scene(kShips[i], real_file, in, false, &pak)) tre_add(tre_name("MIDGAMES", "TAKEOFFS.PAK"), in, kShips[i].id, &pak);
@@ -524,6 +636,7 @@ void tre_build() {
         if (!skel.empty() && skeleton_with_marks(kShips[i], out, &skel)) skelChanged = true;
     }
 
+    if (g_reflectorSold) tre_add(tre_name("OPTIONS", "LIMITS.IFF"), limits, kReflectorKey, &limitsOwn);
     if (skelChanged) tre_add(tre_name("APPEARNC", "SKELETON.IFF"), skel);
     // the sales: the conversations, and the rooms' script that runs them (neither there: the ships are flown all the
     // same, from a saved game)
@@ -638,7 +751,8 @@ bool priv_tre_read(Bit16u entry, Bit8u *data, Bit16u *amount) {
             const PrivAddedShip *owner = a.owns.empty() ? 0 : priv_added_ship();
             const std::vector<Bit8u> *from = &a.data;
             if (owner && a.owns.count(owner->id)) from = &a.owns.find(owner->id)->second;
-            if (!a.owns.empty() && in == 0 && getenv("PRIVSHIPLOG")) wclog(1, "Privateer: added ships: %s read as %s", a.name.c_str(), from != &a.data ? owner->name : "the game's");
+            else if (a.owns.count(kReflectorKey) && reflector_offered()) from = &a.owns.find(kReflectorKey)->second;
+            if (!a.owns.empty() && in == 0 && getenv("PRIVSHIPLOG")) wclog(1, "Privateer: added ships: %s read as %s", a.name.c_str(), from == &a.data ? "the game's" : owner ? owner->name : "an Orion's (the Bolt Reflector sold)");
             memcpy(data + done, &(*from)[in], n);
         }
         done += n;
@@ -681,12 +795,72 @@ const PrivAddedShip *priv_added_ship() {
     return s;
 }
 
+// The Bolt Reflector fitted: bought (the saved game's word's bit 7) and the ship still an Orion.  WCPRIVREFLECTOR=1
+// (a rig's): fitted whatever the saved game says; =0: neither sold nor working.
+bool priv_reflector_fitted() {
+    static int env = -2;
+    if (env == -2) { const char *e = getenv("WCPRIVREFLECTOR"); env = e ? atoi(e) : -1; }
+    if (env == 0) return false;
+    const int hull = g_hullHeld >= 0 ? g_hullHeld : priv_r8(kHullByte);
+    return hull == 1 && (g_reflector || env == 1);
+}
+
 namespace {
 
 bool code_is(const Bit8u *want, size_t n) {
     const PhysPt at = SegPhys(cs) + reg_ip;
     for (size_t i = 0; i < n; i++) if (mem_readb(at + i) != want[i]) return false;
     return true;
+}
+
+// The dealers offer the reflector to an Orion's owner (hull 1), and not in a hard room (the user: "For hard mode it
+// should not be purchasable").  Asked when the bay reads LIMITS.IFF, at every entry (ovr287:0D5E).
+bool reflector_offered() {
+    return g_reflectorSold && priv_r8(kHullByte) == 1 && !priv_session_waves_hard();
+}
+
+// The ship as the bases keep it (ds:6561, near): +0xC0 its shield generator's kind (0x5A-0x5E generators 1-5, 0xFF
+// none; ovr269:1964 fits one), +0xC3 whether one is fitted.
+bool base_shield5() {
+    const Bit16u ship = priv_r16(0x6561);
+    if (!ship) return false;
+    const int kind = priv_r8((Bit16u)(ship + 0xC0));
+    return priv_r8((Bit16u)(ship + 0xC3)) && kind >= 0x5E && kind != 0xFF;
+}
+
+// The dealer's notice.  A purchase refused for want of room (the purchase's answer 2) shows SHIPMTXT.IFF's "NO ROOM
+// ON SHIP"; for the reflector without shield generator 5 the words in the program's memory are written over until
+// the next purchase begins (the user: "should somehow say need shield level 5 in the ship dealer like when no room
+// on ship happens").  The text is longer than the one it covers: its end lies on the next string's start
+// ("ORDNANCE LOADED": a purchase's own notice, shown only after the next purchase began).
+struct Notice { PhysPt at[4]; int places, n; Bit8u was[4][32]; };
+Notice g_notice = { { 0, 0, 0, 0 }, 0, 0, { { 0 } } };
+const char kNoRoom[] = "NO ROOM ON SHIP";
+const char kNeedShield[] = "NEED SHIELD LEVEL 5";
+
+void notice_restore() {
+    for (int k = 0; k < g_notice.places; k++) {
+        bool ours = true;
+        for (int i = 0; i < g_notice.n; i++) if (mem_readb(g_notice.at[k] + i) != (Bit8u)kNeedShield[i]) ours = false;
+        for (int i = 0; ours && i < g_notice.n; i++) mem_writeb(g_notice.at[k] + i, g_notice.was[k][i]);
+    }
+    g_notice.places = 0;
+}
+
+void notice_put() {
+    notice_restore();
+    const int want = (int)sizeof(kNoRoom), n = (int)sizeof(kNeedShield);
+    g_notice.n = n;
+    for (PhysPt p = 0x600; p + 32 < 0x100000 && g_notice.places < 4; p++) {
+        if (mem_readb(p) != 'N' || mem_readb(p + 1) != 'O' || mem_readb(p + 2) != ' ') continue;
+        bool is = true;
+        for (int i = 3; is && i < want; i++) if (mem_readb(p + i) != (Bit8u)kNoRoom[i]) is = false;
+        if (!is) continue;
+        const int k = g_notice.places++;
+        g_notice.at[k] = p;
+        for (int i = 0; i < n; i++) { g_notice.was[k][i] = mem_readb(p + i); mem_writeb(p + i, (Bit8u)kNeedShield[i]); }
+    }
+    wclog(1, "Privateer: bolt reflector: the dealer's notice written at %d place%s", g_notice.places, g_notice.places == 1 ? "" : "s");
 }
 
 // The hold's size.  The game sets it by the hull in its own code (ovr269:0AA5, 0B40, 0B89: 50 for the Centurion, 75
@@ -789,7 +963,12 @@ bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg) {
     case kShipsRecordLoad:
         if (codeSeg != (Bit16u)(loadSeg + kStub262)) return false;
         {
-            const int id = mem_readb(SegPhys(ds) + (Bit16u)(mem_readw(stack + 4) + 1));
+            // (the word's high byte: the added ship's id, and bit 7 the Bolt Reflector on an Orion)
+            const int word = mem_readb(SegPhys(ds) + (Bit16u)(mem_readw(stack + 4) + 1));
+            const int id = word & 0x7F;
+            const bool reflector = (word & 0x80) && mem_readb(SegPhys(ds) + mem_readw(stack + 4)) == 1;
+            if (reflector != g_reflector) wclog(1, "Privateer: bolt reflector: the game loaded has %s", reflector ? "one fitted" : "none");
+            g_reflector = reflector;
             const PrivAddedShip *s = ship_by_id(id);
             hold_end();
             if (s && mem_readb(SegPhys(ds) + mem_readw(stack + 4)) != s->hull) s = 0;
@@ -804,7 +983,9 @@ bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg) {
         if (!code_is(code, sizeof(code))) return false;
         for (size_t i = 0; i < sizeof(before); i++) if (mem_readb(SegPhys(cs) + reg_ip - sizeof(before) + i) != before[i]) return false;
         const PrivAddedShip *s = priv_added_ship();
-        if (s && g_ship == s->id) mem_writeb(SegPhys(ds) + (Bit16u)(reg_si + 1), (Bit8u)s->id);
+        const Bit8u word = (Bit8u)((s && g_ship == s->id ? s->id : 0) | (g_reflector && mem_readb(SegPhys(ds) + reg_si) == 1 ? 0x80 : 0));
+        if (word) mem_writeb(SegPhys(ds) + (Bit16u)(reg_si + 1), word);
+        if (word & 0x80) wclog(1, "Privateer: bolt reflector: told in the game's record (its word's high byte %02X)", word);
         return true;
     }
     case kShipsHoldSet: {
@@ -869,6 +1050,8 @@ bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg) {
         g_sale.accepted = true;
         hold_end();
         g_ship = s ? s->id : 0;
+        if (g_reflector) wclog(1, "Privateer: bolt reflector: traded in with the ship");
+        g_reflector = false;                    // (an extra of the ship traded in)
         wclog(1, "Privateer: added ships: bought, %s%s", s ? "a " : "one of the game's own ships", s ? s->name : "");
         return true;
     }
@@ -926,6 +1109,41 @@ bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg) {
         g_bayFull = false;
         for (size_t i = 0; i < sizeof(full); i++) if (mem_readb(SegPhys(cs) + 0x31CD + i) != full[i]) return true;
         reg_ip = 0x31CD;
+        return true;
+    }
+    case kShipsBayBuy: {
+        // The purchase (ovr287:3186(item's node, room)), its frame made: the item's record is [[SI+4]+1] (+1 its
+        // number, +0x1E the price).  The game's own answers: 0 bought ("Thank You"), 1 "INSUFFICIENT CREDIT", 2 "NO
+        // ROOM ON SHIP" -- each a mov al / pop di / pop si / leave / retf of the routine, gone to from here.
+        static const Bit8u code[] = { 0xC6, 0x46, 0xFE, 0x00, 0xC7, 0x46, 0xFC, 0x00, 0x00, 0x8B, 0x5C, 0x04 };
+        if (!code_is(code, sizeof(code))) return false;
+        notice_restore();
+        const PhysPt ds_ = SegPhys(ds);
+        const Bit16u rec = mem_readw(ds_ + (Bit16u)(mem_readw(ds_ + (Bit16u)(reg_si + 4)) + 1));
+        if (mem_readb(ds_ + (Bit16u)(rec + 1)) != kItemReflector) return true;
+        const Bit32s price = (Bit32s)mem_readd(ds_ + (Bit16u)(rec + 0x1E)), credits = (Bit32s)priv_r32(0x655A);
+        int answer = 0;
+        const char *why = "bought";
+        if (!reflector_offered()) { answer = 2; why = "not this ship's, or a hard room"; }
+        else if (g_reflector) { answer = 2; why = "one is fitted"; }
+        else if (!base_shield5()) { answer = 2; why = "no shield generator 5"; }
+        else if (price > credits) { answer = 1; why = "too dear"; }
+        static const Bit16u to[3] = { 0x3664, 0x31AE, 0x31CD };
+        const Bit8u ret[] = { 0xB0, (Bit8u)answer, 0x5F, 0x5E, 0xC9, 0xCB };
+        for (size_t i = 0; i < sizeof(ret); i++) {
+            if (mem_readb(SegPhys(cs) + to[answer] + i) != ret[i]) {
+                wclog(1, "Privateer: bolt reflector: the purchase's code is not as expected: left to the game");
+                return true;
+            }
+        }
+        if (answer == 0) {
+            mem_writed(ds_ + 0x655A, (Bit32u)(credits - price));
+            g_reflector = true;
+        } else if (answer == 2 && !g_reflector && reflector_offered()) {
+            notice_put();
+        }
+        wclog(1, "Privateer: bolt reflector: asked for at %d credits with %d in hand: %s", price, credits, why);
+        reg_ip = to[answer];
         return true;
     }
     case kShipsHoldPlainEnd:

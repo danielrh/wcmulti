@@ -2357,6 +2357,90 @@ bool priv_pointer_pixels(int *x0, int *y0, Bit16u rows[16]) {
 // (vtable 0x2DE8, kind 0x12) +0x25, the other bolt's (0x2F22, kind 0x14) and a missile's (0x3160, kind 0x16) +0x4C:
 // the only three projectile classes in the program (a scan of its vtables).  0: none known.
 enum { kBoltVtable = 0x2DE8, kBolt2Vtable = 0x2F22, kMissileVtable = 0x3160, kBoltShooter = 0x25, kBolt2Shooter = 0x4C };
+// ---- The Bolt Reflector in flight (docs/privateer.md section 49) ----------------------------------------------------
+// The user, 2026-12-20: "When shield 5 has more than half life it recreates incoming bolts with the reverse vector as
+// if they were fired"; "Hopefully this mechanism will be client side so the game logic need not change".  It is: all
+// of it happens in the reflector's owner's game, to the bolt that struck its ship.  The hit lands as it would (the
+// shields pay for it: under fire they fall to half and the reflecting stops until they are back); the bolt, which
+// the game would now end (its own handler, the laser's seg090:00E3 and the other kind's seg091:01C8, clears its
+// alive byte last), is kept instead: its velocity turned about, its age 0, its shooter our ship -- the same object,
+// so its type, picture and damage are the bolt's own and nothing is taken from the game's memory.  From then on it
+// is a shot of ours as any other (the game leaves a bolt's own shooter alone; whose hit it is the room's rules
+// decide by the shooter, as for our guns).
+enum {
+    kSeg090 = 0x3727, kBoltEnds = 0x01D2,       // seg090:01D2: mov al,0 / mov [di+0x20],al -- the bolt (DI) ended by what it hit
+    kSeg091 = 0x3771, kBolt2Ends = 0x02B7,      // seg091:02B7: the same, the other kind's
+    kBoltAge = 0x27, kBolt2Age = 0x48,          // a bolt's age (int32, against its type's life: seg090:02EC, seg091:0C27)
+    kModelShieldSize = 0x10,                    // the damage model's shield a quadrant, in points (a word each)
+    kReflectShield = 500                        // shield generator 5's (TYPES\SHIELDS.IFF's fifth: 500 a quadrant)
+};
+static PhysPt ship_model(Bit16u obj);
+static Bit16u g_reflectPending[16];
+static int g_reflectPendingN = 0;
+static unsigned g_reflected = 0;
+
+// Our ship's shield of that quadrant is generator 5's (or better: 500 points a quadrant) and above half of that --
+// half of the cockpit's bar.  (What a shield holds is another matter: it is fed from the ship's energy, and an Orion
+// with generator 5 and too small an engine for it was measured holding 202 points a quadrant: under half, and it
+// reflects nothing, as its bars say.)
+static bool reflector_ready(Bit16u ship, int quadrant) {
+    if (quadrant < 0 || quadrant > 3 || !priv_reflector_fitted() || priv_crew_gunner()) return false;
+    const PhysPt model = ship_model(ship);
+    if (!model) return false;
+    const Bit32s size = (Bit32s)mem_readw(model + kModelShieldSize + 2 * quadrant);
+    const Bit32s now = (Bit32s)mem_readd(model + kModelShield + 6 * quadrant);
+    return size >= kReflectShield && now > (size << 8) / 2;
+}
+
+static bool reflect_bolt(Bit16u bolt) {
+    const Bit16u ship = priv_r16(kPlayerShip), vt = priv_r16(bolt);
+    if (!ship || (vt != kBoltVtable && vt != kBolt2Vtable)) return false;
+    const Bit16u field = (Bit16u)(bolt + (vt == kBoltVtable ? 0x25 : 0x4C));
+    if (!priv_r16(field)) {
+        // (its shooter died: the field is in the game's list of kept pointers no longer -- put back, as the game's
+        // setter seg083:01AF would, while the list has room: 200 is the game's error 6281)
+        const int n = priv_r16(kKeptPointers);
+        const Bit16u off = priv_r16((Bit16u)(kKeptPointers + 2)), seg = priv_r16((Bit16u)(kKeptPointers + 4));
+        if (n < 0 || n >= 180 || !seg) return false;
+        const PhysPt e = ((PhysPt)seg << 4) + (Bit16u)(off + 4 * n);
+        mem_writew(e, field);
+        mem_writew(e + 2, SegValue(ds));
+        priv_w16(kKeptPointers, (Bit16u)(n + 1));
+    }
+    priv_w16(field, ship);
+    Bit32s pos[3], vel[3];
+    priv_bolt_motion(bolt, pos, vel);
+    for (int i = 0; i < 3; i++) vel[i] = -vel[i];
+    priv_bolt_set(bolt, pos, vel);
+    mem_writed(SegPhys(ds) + (Bit16u)(bolt + (vt == kBoltVtable ? kBoltAge : kBolt2Age)), 0);
+    priv_w8((Bit16u)(bolt + kShipAlive), 1);
+    priv_copy_bolt_forget(bolt);
+    g_reflected++;
+    if (g_reflected <= 5 || g_reflected % 50 == 0 || wclog_level() >= 3) {
+        wclog(1, "Privateer: bolt reflector: a bolt (vtable %04X) sent back, %.0f m/s (%u so far)", vt,
+              sqrt((double)vel[0] * vel[0] + (double)vel[1] * vel[1] + (double)vel[2] * vel[2]) / 256.0, g_reflected);
+    }
+    return true;
+}
+
+// !privshields (a rig's): our shields filled to their size -- the Bolt Reflector's tests want them above half (they
+// fall back to what the ship's energy feeds).
+static bool g_shieldsFill = false;
+static void shields_fill_frame() {
+    if (!g_shieldsFill) return;
+    g_shieldsFill = false;
+    const Bit16u ship = priv_r16(kPlayerShip);
+    const PhysPt model = ship ? ship_model(ship) : 0;
+    Bit32s size[4] = { 0, 0, 0, 0 }, was[4] = { 0, 0, 0, 0 };
+    for (int q = 0; model && q < 4; q++) {
+        size[q] = (Bit32s)mem_readw(model + kModelShieldSize + 2 * q);
+        was[q] = (Bit32s)mem_readd(model + kModelShield + 6 * q);
+        mem_writed(model + kModelShield + 6 * q, (Bit32u)(size[q] << 8));
+    }
+    wclog(1, "Privateer: our shields filled: sizes %d %d %d %d points (were %d %d %d %d of 256ths); the Bolt Reflector %s", size[0], size[1], size[2], size[3],
+          was[0], was[1], was[2], was[3], priv_reflector_fitted() ? "is fitted" : "is not fitted");
+}
+
 static Bit16u hit_source(Bit16u hitter, bool *bump) {
     *bump = false;
     if (!hitter) return 0;
@@ -2547,6 +2631,8 @@ static void copy_bolts_frame();
 static void guns_dump_frame() {
     target_pod_frame();
     copy_bolts_frame();
+    shields_fill_frame();
+    g_reflectPendingN = 0;          // (a hit's bolt is ended in the hit's own pass: nothing waits a frame)
     if (!g_gunsDump) return;
     g_gunsDump = false;
     const double t = PIC_FullIndex() / 1000.0;
@@ -2861,6 +2947,17 @@ bool priv_check_hooks(Bit32u ip) {
         }
         return true;
     }
+    if ((ip == kBoltEnds && codeSeg == (Bit16u)(g_privLoadSeg + kSeg090)) || (ip == kBolt2Ends && codeSeg == (Bit16u)(g_privLoadSeg + kSeg091))) {
+        static const Bit8u code[] = { 0xB0, 0x00, 0x88, 0x45, 0x20 };
+        for (size_t i = 0; i < sizeof(code); i++) if (mem_readb(SegPhys(cs) + reg_ip + i) != code[i]) return true;
+        for (int i = 0; i < g_reflectPendingN; i++) {
+            if (g_reflectPending[i] != reg_di) continue;
+            g_reflectPending[i] = g_reflectPending[--g_reflectPendingN];
+            if (reflect_bolt(reg_di)) reg_eip = reg_ip + sizeof(code);       // (kept: its alive byte left set)
+            break;
+        }
+        return true;
+    }
     if (ip == kHitPlace && codeSeg == (Bit16u)(g_privLoadSeg + kSeg053)) {
         const PhysPt bp = SegPhys(ss) + reg_bp;
         const Bit16u target = mem_readw(bp + 0xA), hitter = mem_readw(bp + 0xE);
@@ -2873,6 +2970,12 @@ bool priv_check_hooks(Bit32u ip) {
         const int keep = priv_copy_bolt(hitter) ? 0 : priv_crew_hit(target, source) ? 0 : priv_session_hit(target, source, bump, (Bit16s)mem_readw(bp + 0xC), damage);
         if (keep != damage) {
             mem_writew(bp - 6, (Bit16u)keep);
+        }
+        // the Bolt Reflector: a bolt (not a missile, not our own) that struck our ship's shield goes back
+        if (hitter && target == priv_r16(kPlayerShip) && source != target && (priv_r16(hitter) == kBoltVtable || priv_r16(hitter) == kBolt2Vtable) &&
+            reflector_ready(target, (Bit16s)mem_readw(bp + 0xC))) {
+            if (!priv_r8((Bit16u)(hitter + kShipAlive))) reflect_bolt(hitter);             // (its own handler ended it already)
+            else if (g_reflectPendingN < 16) g_reflectPending[g_reflectPendingN++] = hitter; // (... or will: kBoltEnds)
         }
         if (wclog_level() >= 3) {
             wclog(3, "Privateer: hit on ds:%04X (%s) by ds:%04X (vtable %04X, %s ds:%04X %s): quadrant %d, %d, kept %d", target,
@@ -2987,6 +3090,7 @@ void priv_watch_list(void (*watch)(Bit16u ip)) {
     watch_at((Bit16u)(g_privLoadSeg + kSeg014), kBrainPlayer);
     watch(kDeathSound);
     watch(kHitPlace);
+    watch(kBoltEnds); watch(kBolt2Ends);
     watch(kFireGuns);
     watch(kArchiveOpen);
     watch(kShipLoad);
@@ -2999,7 +3103,7 @@ void priv_watch_list(void (*watch)(Bit16u ip)) {
     watch(kShipsRecordLoad); watch(kShipsRecordStored); watch(kShipsHoldSet);
     watch(kShipsHoldPlain); watch(kShipsHoldMore); watch(kShipsHoldRead); watch(kShipsHoldSize); watch(kShipsHoldPlainEnd); watch(kShipsHoldMoreEnd);
     watch(kShipsSaleEntry); watch(kShipsSaleSame); watch(kShipsSalePrice); watch(kShipsSaleAccept); watch(kShipsSaleEnd);
-    watch(kShipsBayPlace); watch(kShipsBayCount); watch(kShipsBayDone);
+    watch(kShipsBayPlace); watch(kShipsBayCount); watch(kShipsBayDone); watch(kShipsBayBuy);
     const std::vector<WatchPlace> &w = watch_places();
     for (size_t i = 0; i < w.size(); i++) {
         watch(w[i].off);
@@ -3536,6 +3640,10 @@ bool priv_script_item(const std::string &item, double t) {
     if (item.compare(0, 13, "!privmisstest") == 0 && g_found) {
         g_missTestAsk = true;
         g_missTestUntil = PIC_FullIndex() + 1000.0 * (item.size() > 14 ? atoi(item.c_str() + 14) : 15);
+        return true;
+    }
+    if (item.compare(0, 12, "!privshields") == 0 && g_found) {
+        g_shieldsFill = true;           // (at the frame: the damage model is far data)
         return true;
     }
     if (item.compare(0, 10, "!privarmor") == 0 && g_found) {
@@ -5360,6 +5468,9 @@ bool priv_comm_line(Bit16u *speaker, std::string *text) {
     return !text->empty();
 }
 
+void priv_copy_bolt_forget(Bit16u bolt) {
+    g_copyBolts.erase(std::remove(g_copyBolts.begin(), g_copyBolts.end(), bolt), g_copyBolts.end());
+}
 bool priv_copy_bolt(Bit16u hitter) {
     return hitter && std::find(g_copyBolts.begin(), g_copyBolts.end(), hitter) != g_copyBolts.end();
 }
