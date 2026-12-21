@@ -2686,3 +2686,41 @@ machines (both ORIONREF.SAV from Achilles, the reflector off on the guest, two p
 shields filled every 2 s, 130 s): the host sent 49 bolts back, the guest's game saw 62 bolts strike its copy of the
 host's ship and told "pilot 1's sent a bolt back: shown here" (its log tells the first five and each fiftieth: 5
 to 49 shown); no error of either game.  No picture of one from the guest's seat yet.
+
+## 51. The Bolt Reflector: shield 4, the Galaxy, its Steltek picture, Righteous Fire (2026-12-20)
+
+The user: "can you test on righteous fire: you may need to import the savegame you have from privateer. also the
+combination sprite for the bolt deflector doesn't look right. I think we should go with the speed enhancer but the
+sides of the shield rotated a bit on front and back...and coloration should be strictly steltek meaning glowey green
+and smooth metal"; "actually make it work with shield level 4 as well so that the galaxy can eventually afford it in
+righteous fire"; "can we make it not appear unless the player already has purchased shield 4 or 5 already".  This
+replaces what sections 49 and 50 say of the same things.
+
+**The rules now.**  Its ships: the Orion, and the Galaxy where the game lets a Galaxy have shield generator 4 at all
+(LIMITS.IFF's MRCH list without item 0x30: Righteous Fire's bars 6 and 7, Privateer's 4 and 5 -- so in Privateer
+still the Orion alone).  It needs generator 4 or better (the base ship's kind 0x5D up: 4, 5, Righteous Fire's 6 and
+7); in flight the quadrant's size 400 or more (4: 400, 5: 500, 6: 575/600, 7: 650/700) and its shield above half
+of that.  It is not in the dealer's list at all until such a generator is fitted (the list is made at each entry of
+the bay: fitted in this visit, listed from the next); the notice, now "NEED SHIELD LEVEL 4", is left for a
+generator sold in the same visit.  Hard rooms, the price, the saved game's bit: as before.
+
+**The picture** (`priv_item_picture`): the Speed Enhancer is the body; the shield generator's two dishes (its
+picture's left and right 17 columns) are turned to the body's long axis (from its pixels: -32 degrees) and set 2
+pixels inside its two ends, the far one behind the body, the near one over it with its dark inside left open.  Two
+ramps of the bay's palette (OPTPALS.PAK's 18th) and nothing else: the body's saturated patches (5 of a pixel's 9
+neighbours: no specks) green 97-109 by their brightness, a green spot at each dish's hub, the rest grey 161-191 by
+its brightness evened with its four neighbours'.  Raised 5 pixels, clear of the "Cost" line.
+
+**Righteous Fire, measured** (native, `RF=1`).  Its NEW asks "Load an old Privateer ship?": Y, the Privateer save
+(ORIONSH4.SAV: ORIONACH.SAV with generator 4, byte 647 0x5D) picked and loaded -- the Orion at Jolson; saved by the
+game (C, S, a name) as a .PRS (835 bytes; record 0 as Privateer's: hull, our byte, the base -- 0x12 Jolson, set 0
+for Achilles: privsaves/RFACH.PRS).  At Achilles' dealer the list has "Bolt Reflector" between Shield Generator 6
+and 5 (26 clicks of "previous" from the Laser), the picture made from RF.TRE's own SHIPSTUF.IFF; bought: "Thank
+You", 836,300 -> 561,300; again: "NO ROOM ON SHIP".  A .PRS with the bit (RFREF.PRS) loaded: "has one fitted";
+saved by the game: 01 80.  In flight (RFACH.PRS, WCPRIVREFLECTOR=1, two pirate Talons, shields filled every 2 s,
+70 s): 33 bolts sent back, 20 hits on the pirates "shot by PLAYER" (the Orion has no guns), no error of the game's;
+frames 0.4 s apart show two red bolts come in at the nose, strike, and fly out ahead (rf8 f640-f652).
+Privateer: generator 3 (ORIONSH3.SAV): not in the list (17 clicks reach Shield Generator 5); generator 4: listed,
+bought.
+
+**Open.**  No Galaxy with generator 4 flown or taken to a dealer (the hull's rule is read from the list alone).

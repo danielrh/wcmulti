@@ -483,57 +483,143 @@ void dump_host(const std::string &leafName, const Bytes &d) {
 }   // namespace
 
 // The Bolt Reflector's picture (the user, 2026-12-20: "can you make art for it?", "Use a combination of righteous
-// fire speed enhancer and shield generator"): the shield generator's picture with Righteous Fire's Speed Enhancer laid
-// over its middle, both about their own origins -- the enhancer's body between the generator's two dishes.  The
-// enhancer's picture is a filled rectangle: its ground (the colour of its corners, what joins them) is left out.  Both
-// are the player's own files' pictures (SHIPSTUF.IFF's SHAP: a pack of one shape), in the bay's palette as they are.
-bool priv_item_picture(const std::vector<Bit8u> &shield, const std::vector<Bit8u> &enhancer, std::vector<Bit8u> *out) {
+// fire speed enhancer and shield generator"; then "the combination sprite ... doesn't look right.  I think we should go
+// with the speed enhancer but the sides of the shield rotated a bit on front and back...and coloration should be
+// strictly steltek meaning glowey green and smooth metal").  Righteous Fire's Speed Enhancer is the body (its picture a
+// filled rectangle: the ground joined to its corners left out); the shield generator's two dishes (its picture's
+// left and right ends) are turned to the body's long axis (found from its pixels) and set on its two ends, the far
+// one behind the body, the near one over it (its dark inside left open).  The colours are the bay's palette's
+// (OPTPALS.PAK's 18th) two ramps alone: the body's saturated patches the green one (97-109) by their brightness, a
+// spot at each dish's hub too; everything else the grey one (161-191) by its brightness evened with its neighbours'.
+// Both sources are the player's own files' pictures (SHIPSTUF.IFF's SHAP: a pack of one shape).
+bool priv_item_picture(PrivTreFile file, const std::vector<Bit8u> &shield, const std::vector<Bit8u> &enhancer, std::vector<Bit8u> *out) {
+    enum { kBayPalette = 18, N = 160, O = 80, kMetal0 = 161, kMetalN = 31, kGreen0 = 97, kGreenN = 13 };
     Shape a, b;
+    Bytes pals;
+    std::vector<size_t> po;
     if (!pack_shape(shield, 0, &a) || !pack_shape(enhancer, 0, &b) || a.pix.empty() || b.pix.empty()) return false;
-    int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-    for (int k = 0; k < 2; k++) {
-        const Shape &s = k ? b : a;
-        for (size_t i = 0; i < s.pix.size(); i++) {
-            x0 = std::min(x0, s.pix[i].x); x1 = std::max(x1, s.pix[i].x);
-            y0 = std::min(y0, s.pix[i].y); y1 = std::max(y1, s.pix[i].y);
-        }
+    if (!file("..\\..\\DATA\\OPTIONS\\OPTPALS.PAK", &pals) || !pack_offsets(pals, &po) || po.size() <= kBayPalette ||
+        po[kBayPalette] + 4 + 768 > pals.size()) return false;
+    const Bit8u *pal = &pals[po[kBayPalette] + 4];
+    double lumOf[256], satOf[256];
+    for (int i = 0; i < 256; i++) {
+        const int r = pal[3 * i], g = pal[3 * i + 1], bl = pal[3 * i + 2], mx = std::max(r, std::max(g, bl)), mn = std::min(r, std::min(g, bl));
+        lumOf[i] = (0.3 * r + 0.59 * g + 0.11 * bl) / 63.0;
+        satOf[i] = mx ? (double)(mx - mn) / mx : 0;
     }
-    const int w = x1 - x0 + 1, h = y1 - y0 + 1;
-    if (w > 160 || h > 120) return false;
-    std::vector<int> top(w * h, kNone), canvas(w * h, kNone);
-    for (size_t i = 0; i < b.pix.size(); i++) top[(b.pix[i].y - y0) * w + (b.pix[i].x - x0)] = b.pix[i].c;
-    // the enhancer's ground: from its four corners, through their colour
-    int bx0 = b.pix[0].x, bx1 = bx0, by0 = b.pix[0].y, by1 = by0;
+    int ax0 = a.pix[0].x, ax1 = ax0, ay0 = a.pix[0].y, ay1 = ay0, bx0 = b.pix[0].x, bx1 = bx0, by0 = b.pix[0].y, by1 = by0;
+    for (size_t i = 0; i < a.pix.size(); i++) {
+        ax0 = std::min(ax0, a.pix[i].x); ax1 = std::max(ax1, a.pix[i].x); ay0 = std::min(ay0, a.pix[i].y); ay1 = std::max(ay1, a.pix[i].y);
+    }
     for (size_t i = 0; i < b.pix.size(); i++) {
-        bx0 = std::min(bx0, b.pix[i].x); bx1 = std::max(bx1, b.pix[i].x);
-        by0 = std::min(by0, b.pix[i].y); by1 = std::max(by1, b.pix[i].y);
+        bx0 = std::min(bx0, b.pix[i].x); bx1 = std::max(bx1, b.pix[i].x); by0 = std::min(by0, b.pix[i].y); by1 = std::max(by1, b.pix[i].y);
     }
-    const int ground = top[(by0 - y0) * w + (bx0 - x0)];
-    if (ground != kNone) {
+    if (ax0 < -O + 24 || ax1 >= O - 24 || ay0 < -O + 24 || ay1 >= O - 24 || bx0 < -O + 24 || bx1 >= O - 24 || by0 < -O + 24 || by1 >= O - 24) return false;
+    // the body, its ground left out
+    std::vector<int> body(N * N, kNone), dish(N * N, kNone);
+    for (size_t i = 0; i < b.pix.size(); i++) body[(b.pix[i].y + O) * N + b.pix[i].x + O] = b.pix[i].c;
+    for (size_t i = 0; i < a.pix.size(); i++) dish[(a.pix[i].y + O) * N + a.pix[i].x + O] = a.pix[i].c;
+    const int ground = body[(by0 + O) * N + bx0 + O];
+    {
         std::vector<int> todo;
         const int corners[4][2] = { { bx0, by0 }, { bx1, by0 }, { bx0, by1 }, { bx1, by1 } };
-        for (int i = 0; i < 4; i++) todo.push_back((corners[i][1] - y0) * w + (corners[i][0] - x0));
+        for (int i = 0; i < 4; i++) todo.push_back((corners[i][1] + O) * N + corners[i][0] + O);
         while (!todo.empty()) {
             const int at = todo.back();
             todo.pop_back();
-            if (top[at] != ground) continue;
-            top[at] = kNone;
-            const int x = at % w, y = at / w;
+            if (body[at] != ground || ground == kNone) continue;
+            body[at] = kNone;
+            const int x = at % N, y = at / N;
             if (x > 0) todo.push_back(at - 1);
-            if (x + 1 < w) todo.push_back(at + 1);
-            if (y > 0) todo.push_back(at - w);
-            if (y + 1 < h) todo.push_back(at + w);
+            if (x + 1 < N) todo.push_back(at + 1);
+            if (y > 0) todo.push_back(at - N);
+            if (y + 1 < N) todo.push_back(at + N);
         }
     }
-    for (size_t i = 0; i < a.pix.size(); i++) canvas[(a.pix[i].y - y0) * w + (a.pix[i].x - x0)] = a.pix[i].c;
-    int over = 0;
-    for (int i = 0; i < w * h; i++) if (top[i] != kNone) { canvas[i] = top[i]; over++; }
-    if (over < 100) return false;                   // (no enhancer left: not the picture we know)
-    const int ext[4] = { x1, -x0, -y0, y1 };
+    // its long axis
+    double n = 0, mx = 0, my = 0;
+    for (int i = 0; i < N * N; i++) if (body[i] != kNone) { n++; mx += i % N - O; my += i / N - O; }
+    if (n < 400) return false;
+    mx /= n; my /= n;
+    double sxx = 0, syy = 0, sxy = 0;
+    for (int i = 0; i < N * N; i++) if (body[i] != kNone) {
+        const double dx = i % N - O - mx, dy = i / N - O - my;
+        sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+    }
+    const double ang = 0.5 * atan2(2 * sxy, sxx - syy), ux = cos(ang), uy = sin(ang);
+    double t0 = 0, t1 = 0;
+    for (int i = 0; i < N * N; i++) if (body[i] != kNone) {
+        const double t = (i % N - O - mx) * ux + (i / N - O - my) * uy;
+        t0 = std::min(t0, t); t1 = std::max(t1, t);
+    }
+    // the layers: 1 the far dish, 2 the body, 3 the near dish
+    std::vector<int> col(N * N, kNone), kind(N * N, 0);
+    const double kInset = 2.0;
+    double hub[2][2];
+    for (int side = 0; side < 2; side++) {
+        // (the far dish, the generator's right end, first: the body goes over it)
+        const bool nearOne = side == 1;
+        const int px0 = nearOne ? ax0 : ax1 - 17, px1 = nearOne ? ax0 + 16 : ax1;
+        int qy0 = ay1, qy1 = ay0;
+        for (size_t i = 0; i < a.pix.size(); i++) if (a.pix[i].x >= px0 && a.pix[i].x <= px1) { qy0 = std::min(qy0, a.pix[i].y); qy1 = std::max(qy1, a.pix[i].y); }
+        const double cx = (px0 + px1) / 2.0, cy = (qy0 + qy1) / 2.0, t = nearOne ? t0 + kInset : t1 - kInset;
+        const double tx = mx + ux * t, ty = my + uy * t;
+        hub[side][0] = tx; hub[side][1] = ty;
+        if (side == 1) for (int i = 0; i < N * N; i++) if (body[i] != kNone) { col[i] = body[i]; kind[i] = 2; }
+        for (int Y = (int)ty - 22; Y <= (int)ty + 22; Y++) for (int X = (int)tx - 22; X <= (int)tx + 22; X++) {
+            if (X < -O || X >= O || Y < -O || Y >= O) continue;
+            const double dx = X - tx, dy = Y - ty;
+            const int sx = (int)floor(cx + dx * ux + dy * uy + 0.5), sy = (int)floor(cy - dx * uy + dy * ux + 0.5);
+            if (sx < px0 || sx > px1 || sy < -O || sy >= O) continue;
+            const int v = dish[(sy + O) * N + sx + O], at = (Y + O) * N + X + O;
+            if (v == kNone) continue;
+            if (nearOne && kind[at] == 2 && lumOf[v] <= 0.22) continue;        // (its dark inside: the body shows)
+            col[at] = v; kind[at] = nearOne ? 3 : 1;
+        }
+    }
+    // the colours
+    std::vector<char> glow(N * N, 0), keep(N * N, 0);
+    for (int i = 0; i < N * N; i++) glow[i] = kind[i] == 2 && satOf[col[i]] > 0.45 && lumOf[col[i]] > 0.12;
+    for (int y = 1; y < N - 1; y++) for (int x = 1; x < N - 1; x++) {
+        if (!glow[y * N + x]) continue;
+        int k = 0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) k += glow[(y + j) * N + x + i];
+        keep[y * N + x] = k >= 5;               // (patches, not specks)
+    }
+    std::vector<int> canvas(N * N, kNone);
+    int x0 = N, x1 = -1, y0 = N, y1 = -1;
+    for (int y = 1; y < N - 1; y++) for (int x = 1; x < N - 1; x++) {
+        const int at = y * N + x;
+        if (!kind[at]) continue;
+        const double l = lumOf[col[at]];
+        if (keep[at]) {
+            const double t = std::min(1.0, std::max(0.0, (l - 0.1) / 0.6));
+            canvas[at] = kGreen0 + (int)((1 - t) * (kGreenN - 1) + 0.5);
+        } else {
+            bool isHub = false;
+            for (int h = 0; h < 2 && kind[at] != 2; h++) {
+                const double dx = x - O - hub[h][0], dy = y - O - hub[h][1];
+                isHub = isHub || dx * dx + dy * dy <= 5;
+            }
+            double sum = l;
+            int cnt = 1;
+            const int nb[4] = { at - 1, at + 1, at - N, at + N };
+            for (int k = 0; k < 4; k++) if (kind[nb[k]]) { sum += lumOf[col[nb[k]]]; cnt++; }
+            const double even = 0.5 * l + 0.5 * sum / cnt;
+            const double t = std::min(1.0, std::max(0.0, even * (kind[at] == 2 ? 1.25 : 1.9)));
+            canvas[at] = isHub ? kGreen0 + 3 : kMetal0 + (int)((1 - t) * (kMetalN - 1) + 0.5);
+        }
+        x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+    }
+    if (x1 < 0) return false;
+    // (set kRaise up from the pictures' origin: clear of the bay's "Cost" line)
+    enum { kRaise = 5 };
+    const int ext[4] = { x1 - O, O - x0, O + kRaise - y0, y1 - O - kRaise };
     Bytes shape;
-    shape_encode(canvas, w, h, -x0, -y0, ext, &shape);
+    shape_encode(canvas, N, N, O, O + kRaise, ext, &shape);
     out->clear();
     pack_build(shape, out);
+    dump_host("REFLECT.SHP", *out);
     return true;
 }
 

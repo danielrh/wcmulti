@@ -509,6 +509,8 @@ bool limits_without(const std::vector<Bit8u> &in, Bit8u item, std::vector<Bit8u>
     return done == 4;
 }
 
+bool g_reflectorGalaxy = false;
+bool reflector_hull(int hull) { return hull == 1 || (hull == 3 && g_reflectorGalaxy); }
 bool g_reflectorSold = false;       // the TRE read has the item (else nothing offers it)
 bool reflector_offered();
 
@@ -597,6 +599,21 @@ struct DirLess {
 
 // The TRE just opened: its directory read, the added ships' files made from the game's own, the directory the program
 // shall see built.  Anything amiss (another TRE's layout, a file missing, no room): the game reads the file as it is.
+// Whether a hull's list of LIMITS.IFF (FORM SHIP: FIGH, MRCH, CLNK, TUGS -- the items NOT sold for it) has an item.
+bool limits_bars(const std::vector<Bit8u> &in, const char *hull, int item) {
+    for (size_t at = 12; at + 8 <= in.size();) {
+        const Bit32u n = get32be(&in[at + 4]);
+        if (n > in.size() - at - 8) break;
+        if (!memcmp(&in[at], hull, 4)) {
+            for (Bit32u i = 0; i < n; i++) if (in[at + 8 + i] == item) return true;
+            return false;
+        }
+        if (!memcmp(&in[at], "FORM", 4)) break;
+        at += 8 + n + (n & 1);
+    }
+    return true;        // (no list: not ours to offer)
+}
+
 // The Bolt Reflector's picture from the player's own files: shield generator 5's and Righteous Fire's Speed Enhancer's
 // (item 0x46: in this TRE's SHIPSTUF.IFF when the game is Righteous Fire, else RF.TRE's beside it); empty: none made.
 std::vector<Bit8u> reflector_picture(const std::vector<Bit8u> &stuf);
@@ -661,11 +678,11 @@ std::vector<Bit8u> reflector_picture(const std::vector<Bit8u> &stuf) {
             return made;
         }
     }
-    if (!priv_item_picture(shield, enhancer, &made)) {
+    if (!priv_item_picture(real_file, shield, enhancer, &made)) {
         made.clear();
         wclog(1, "Privateer: bolt reflector: its picture could not be made: shown with shield generator 5's");
     } else {
-        wclog(1, "Privateer: bolt reflector: its picture made of shield generator 5's and the Speed Enhancer's (%s), %u bytes", where, (unsigned)made.size());
+        wclog(1, "Privateer: bolt reflector: its picture made of the Speed Enhancer's and shield generator 5's (%s), %u bytes", where, (unsigned)made.size());
     }
     return made;
 }
@@ -712,6 +729,7 @@ void tre_build() {
             limitsOwn = limits;
             limits = pak;
             g_reflectorSold = true;
+            g_reflectorGalaxy = !limits_bars(limitsOwn, "MRCH", 0x30);
         } else if (!(off && !strcmp(off, "0"))) {
             wclog(1, "Privateer: bolt reflector: %s's SHIPSTUF.IFF or LIMITS.IFF not as expected: not sold", t.file.c_str());
         }
@@ -895,6 +913,11 @@ const PrivAddedShip *priv_added_ship() {
     return s;
 }
 
+// The reflector's ships (the user, 2026-12-20: "make it work with shield level 4 as well so that the galaxy can
+// eventually afford it in righteous fire"): the Orion (hull 1), and the Galaxy (hull 3) where the game lets a Galaxy
+// have shield generator 4 at all -- Righteous Fire's LIMITS.IFF does (MRCH bars 6 and 7), Privateer's does not (4 and
+// 5): g_reflectorGalaxy (above), from the list as the archive is read.
+
 // The Bolt Reflector fitted: bought (the saved game's word's bit 7) and the ship still an Orion.  WCPRIVREFLECTOR=1
 // (a rig's): fitted whatever the saved game says; =0: neither sold nor working.
 bool priv_reflector_fitted() {
@@ -902,7 +925,7 @@ bool priv_reflector_fitted() {
     if (env == -2) { const char *e = getenv("WCPRIVREFLECTOR"); env = e ? atoi(e) : -1; }
     if (env == 0) return false;
     const int hull = g_hullHeld >= 0 ? g_hullHeld : priv_r8(kHullByte);
-    return hull == 1 && (g_reflector || env == 1);
+    return reflector_hull(hull) && (g_reflector || env == 1);
 }
 
 namespace {
@@ -913,19 +936,22 @@ bool code_is(const Bit8u *want, size_t n) {
     return true;
 }
 
-// The dealers offer the reflector to an Orion's owner (hull 1), and not in a hard room (the user: "For hard mode it
-// should not be purchasable").  Asked when the bay reads LIMITS.IFF, at every entry (ovr287:0D5E).
+bool base_shield4();
+// The dealers offer the reflector to the owner of one of its ships, not in a hard room (the user: "For hard mode it
+// should not be purchasable"), and only with shield generator 4 or better fitted already ("can we make it not appear
+// unless the player already has purchased shield 4 or 5 already"): fitted in this visit, it is listed from the next.
+// Asked when the bay reads LIMITS.IFF, at every entry (ovr287:0D5E).
 bool reflector_offered() {
-    return g_reflectorSold && priv_r8(kHullByte) == 1 && !priv_session_waves_hard();
+    return g_reflectorSold && reflector_hull(priv_r8(kHullByte)) && !priv_session_waves_hard() && base_shield4();
 }
 
-// The ship as the bases keep it (ds:6561, near): +0xC0 its shield generator's kind (0x5A-0x5E generators 1-5, 0xFF
-// none; ovr269:1964 fits one), +0xC3 whether one is fitted.
-bool base_shield5() {
+// The ship as the bases keep it (ds:6561, near): +0xC0 its shield generator's kind (0x5A-0x5E generators 1-5,
+// Righteous Fire's 6 and 7 0x65 and 0x66, 0xFF none; ovr269:1964 fits one), +0xC3 whether one is fitted.
+bool base_shield4() {
     const Bit16u ship = priv_r16(0x6561);
     if (!ship) return false;
     const int kind = priv_r8((Bit16u)(ship + 0xC0));
-    return priv_r8((Bit16u)(ship + 0xC3)) && kind >= 0x5E && kind != 0xFF;
+    return priv_r8((Bit16u)(ship + 0xC3)) && kind >= 0x5D && kind != 0xFF;
 }
 
 // The dealer's notice.  A purchase refused for want of room (the purchase's answer 2) shows SHIPMTXT.IFF's "NO ROOM
@@ -936,7 +962,7 @@ bool base_shield5() {
 struct Notice { PhysPt at[4]; int places, n; Bit8u was[4][32]; };
 Notice g_notice = { { 0, 0, 0, 0 }, 0, 0, { { 0 } } };
 const char kNoRoom[] = "NO ROOM ON SHIP";
-const char kNeedShield[] = "NEED SHIELD LEVEL 5";
+const char kNeedShield[] = "NEED SHIELD LEVEL 4";
 
 void notice_restore() {
     for (int k = 0; k < g_notice.places; k++) {
@@ -1066,7 +1092,7 @@ bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg) {
             // (the word's high byte: the added ship's id, and bit 7 the Bolt Reflector on an Orion)
             const int word = mem_readb(SegPhys(ds) + (Bit16u)(mem_readw(stack + 4) + 1));
             const int id = word & 0x7F;
-            const bool reflector = (word & 0x80) && mem_readb(SegPhys(ds) + mem_readw(stack + 4)) == 1;
+            const bool reflector = (word & 0x80) && reflector_hull(mem_readb(SegPhys(ds) + mem_readw(stack + 4)));
             if (reflector != g_reflector) wclog(1, "Privateer: bolt reflector: the game loaded has %s", reflector ? "one fitted" : "none");
             g_reflector = reflector;
             const PrivAddedShip *s = ship_by_id(id);
@@ -1083,7 +1109,7 @@ bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg) {
         if (!code_is(code, sizeof(code))) return false;
         for (size_t i = 0; i < sizeof(before); i++) if (mem_readb(SegPhys(cs) + reg_ip - sizeof(before) + i) != before[i]) return false;
         const PrivAddedShip *s = priv_added_ship();
-        const Bit8u word = (Bit8u)((s && g_ship == s->id ? s->id : 0) | (g_reflector && mem_readb(SegPhys(ds) + reg_si) == 1 ? 0x80 : 0));
+        const Bit8u word = (Bit8u)((s && g_ship == s->id ? s->id : 0) | (g_reflector && reflector_hull(mem_readb(SegPhys(ds) + reg_si)) ? 0x80 : 0));
         if (word) mem_writeb(SegPhys(ds) + (Bit16u)(reg_si + 1), word);
         if (word & 0x80) wclog(1, "Privateer: bolt reflector: told in the game's record (its word's high byte %02X)", word);
         return true;
@@ -1224,9 +1250,9 @@ bool priv_ships_hook(Bit16u ip, Bit16u codeSeg, Bit16u loadSeg) {
         const Bit32s price = (Bit32s)mem_readd(ds_ + (Bit16u)(rec + 0x1E)), credits = (Bit32s)priv_r32(0x655A);
         int answer = 0;
         const char *why = "bought";
-        if (!reflector_offered()) { answer = 2; why = "not this ship's, or a hard room"; }
-        else if (g_reflector) { answer = 2; why = "one is fitted"; }
-        else if (!base_shield5()) { answer = 2; why = "no shield generator 5"; }
+        if (g_reflector) { answer = 2; why = "one is fitted"; }
+        else if (!base_shield4()) { answer = 2; why = "no shield generator 4 or better"; }
+        else if (!reflector_offered()) { answer = 2; why = "not this ship's, or a hard room"; }
         else if (price > credits) { answer = 1; why = "too dear"; }
         static const Bit16u to[3] = { 0x3664, 0x31AE, 0x31CD };
         const Bit8u ret[] = { 0xB0, (Bit8u)answer, 0x5F, 0x5E, 0xC9, 0xCB };

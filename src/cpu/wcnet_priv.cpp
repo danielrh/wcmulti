@@ -2372,7 +2372,7 @@ enum {
     kSeg091 = 0x3771, kBolt2Ends = 0x02B7,      // seg091:02B7: the same, the other kind's
     kBoltAge = 0x27, kBolt2Age = 0x48,          // a bolt's age (int32, against its type's life: seg090:02EC, seg091:0C27)
     kModelShieldSize = 0x10,                    // the damage model's shield a quadrant, in points (a word each)
-    kReflectShield = 500                        // shield generator 5's (TYPES\SHIELDS.IFF's fifth: 500 a quadrant)
+    kReflectShield = 400                        // shield generator 4's (TYPES\SHIELDS.IFF: 400 a quadrant; 5's 500, Righteous Fire's 6 and 7 575 and 650)
 };
 static PhysPt ship_model(Bit16u obj);
 static Bit16u g_reflectPending[16], g_reflectPendingShip[16];
