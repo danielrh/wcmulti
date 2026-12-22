@@ -1282,7 +1282,7 @@ function renderMission() {
   // (a game the room does not fly, Privateer's: the row for its Face box alone -- and Full screen -- the room's own
   // choices hidden; the Face box was hidden with the whole row before: the user, 2026-11-09, "I also don't see an
   // option to select comm portrait"); Armada's for its High resolution and Invert mouse boxes)
-  $("missionRow").hidden = !lobbyFlies() && !isPriv() && !isTvRoom() && !isArmada();
+  $("missionRow").hidden = !lobbyFlies() && !isPriv() && !isP2() && !isTvRoom() && !isArmada();
   loadCampaignManifest(gameById(lobbyGameId()));
   wordCampaign();
   buildMissionMenu();

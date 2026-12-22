@@ -85,7 +85,7 @@ await page.fill("#seats", "1").catch(() => {});
 await page.dispatchEvent("#seats", "change").catch(() => {});
 await page.click("#join").catch(() => {});
 await page.waitForTimeout(1500);
-const box = await page.$eval("#p2ClassicLabel", (el) => ({ shown: !el.hidden, checked: document.getElementById("p2Classic").checked }));
+const box = { shown: await page.isVisible("#p2Classic"), checked: await page.isChecked("#p2Classic") };
 check(box.shown && !box.checked, `the room's Classic AI box is shown, unticked (${JSON.stringify(box)})`);
 if (process.env.CLASSIC === "1") await page.check("#p2Classic");
 await page.click("#fly");

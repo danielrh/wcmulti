@@ -957,6 +957,38 @@ void p2_program_loaded(const char *name, Bit16u psp) {
     wclog(1, "DARK.EXE started (PSP %04X): looking for Privateer 2's program", psp);
 }
 
+// The ships' looks changed (WCP2SHIPS=classic: the game's own).  The user, 2026-12-22: "the talon ship mesh and hard
+// points should be swapped with the skull mesh and hard points. That way the unknown ship is the skull and every time
+// there's a 'Skull' ship it looks like the priv_d1": the pirates' Skull (type 92, shape 72 skul_d1) flies as shape 93
+// (priv_d1, the game's own little delta-winged fighter, till now the shape of type 124 alone), and type 124 as the
+// skull.  A type's shape is the word at +2 of its record; its hardpoints a row of 19 places (228 bytes; the types
+// with rows listed at d:0xB10C8, the rows at d:0xB1150): 0-7 the guns, 8-9 the engines' flames, 10-18 the rest.  Type
+// 124 has no row, so the Skull's is made for its new shape: the guns at the tips of priv_d1's two nose prongs, the
+// flames at its tail, the rest of the Skull's own places scaled from the skull's box to priv_d1's.
+void ships_setup() {
+    const char *mode = getenv("WCP2SHIPS");
+    if (mode && !strcmp(mode, "classic")) return;
+    enum { kSkullType = 92, kPrivType = 124, kSkullShape = 72, kPrivShape = 93, kRowTypes = 0xB10C8, kRows = 0xB1150, kRowSize = 228 };
+    const Bit32u skull = Dt(kTypes) + kSkullType * kTypeSize, priv = Dt(kTypes) + kPrivType * kTypeSize;
+    if ((Bit16s)r16(skull + 2) != kSkullShape || (Bit16s)r16(priv + 2) != kPrivShape) {
+        wclog(1, "Privateer 2: the Skull's and the delta's shapes are not where they were (%d, %d): left alone", (Bit16s)r16(skull + 2), (Bit16s)r16(priv + 2));
+        return;
+    }
+    int row = -1;
+    for (int k = 0; k < 64 && row < 0 && r8(Dt(kRowTypes) + k) != 0xFF; k++) if (r8(Dt(kRowTypes) + k) == kSkullType) row = k;
+    w16(skull + 2, kPrivShape);
+    w16(priv + 2, kSkullShape);
+    if (row >= 0) {
+        const Bit32u at = Dt(kRows) + (Bit32u)row * kRowSize;
+        static const float guns[2][3] = { { -0.69f, -0.49f, -2.95f }, { 0.69f, -0.49f, -2.95f } };
+        static const float flames[2][3] = { { -0.45f, 0.30f, 3.30f }, { 0.45f, 0.30f, 3.30f } };
+        static const float box[3] = { 2.12f / 1.80f, 0.91f / 0.43f, 3.55f / 2.28f };
+        for (int g = 0; g < 2; g++) for (int k = 0; k < 3; k++) { wf(at + 12 * g + 4 * k, guns[g][k]); wf(at + 12 * (8 + g) + 4 * k, flames[g][k]); }
+        for (int n = 10; n < 19; n++) for (int k = 0; k < 3; k++) wf(at + 12 * n + 4 * k, rf(at + 12 * n + 4 * k) * box[k]);
+    }
+    wclog(1, "Privateer 2: the Skull (type %d) flies as the delta (shape %d), its hardpoints' row %d made for it; type %d as the skull", kSkullType, kPrivShape, row, kPrivType);
+}
+
 void p2_tick() {
     if (g_found) p2_session_tick();
     if (!g_armed) return;
@@ -1008,6 +1040,7 @@ void p2_tick() {
     set_watch(true);
     wclog(1, "Privateer 2: the program's code at image + %08x, its data at image + %08x%s", g_codeDelta, g_dataDelta,
           g_skipMovies ? "; the films are passed by (WCP2MOVIES=0)" : "");
+    ships_setup();
 }
 
 void p2_check_hooks(Bit32u eip) {
