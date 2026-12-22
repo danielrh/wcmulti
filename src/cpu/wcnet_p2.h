@@ -41,7 +41,25 @@ struct P2Obj {
     bool self;                  // the teller's own ship
     bool traffic;               // made by the teller's game's traffic
     float pos[3], mat[9];
+    Bit16u hull[8];             // its shields and armour (the object's words at +0xF6)
 };
+struct P2ShotEv {               // a gun fired: the ship, the bolt's type, the gun's place on the ship
+    std::string reg;
+    int type;
+    float off[3];
+};
+struct P2HitEv {                // a bolt of a real ship of ours struck a ship of seat's
+    int seat;
+    std::string target, shooter;
+    int damage, side;
+};
+// The guns our game's real ships fired, and the hits of their bolts on the others' ships, since last asked.
+void p2_take_shots(std::vector<P2ShotEv> &out);
+void p2_take_hits(std::vector<P2HitEv> &out);
+// Another machine's ship fired (a bolt made here from our copy of it: seen, hurting nothing); another machine's bolt
+// struck a real ship of ours (the damage taken by the game's own routine).
+void p2_fire(const P2ShotEv &shot);
+void p2_hit(const std::string &target, const std::string &shooter, int damage, int side);
 // Our game's real ships (ours first): what we tell.
 void p2_own_objects(std::vector<P2Obj> &out);
 // A pilot's ships in our flight, asked for again and again while they should be here (every tick): each made by the

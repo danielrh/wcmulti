@@ -263,6 +263,7 @@ void take_state(const P2State &st, int seat) {
         b.self = i == 0;
         for (int k = 0; k < 3; k++) b.pos[k] = in.pos(k);
         for (int k = 0; k < 9; k++) b.mat[k] = in.mat(k);
+        for (int k = 0; k < 8; k++) b.hull[k] = k < in.hull_size() ? (Bit16u)std::min(in.hull(k), (Bit32u)0x7FFF) : 0;
         if (!finite_all(b.pos, 3) || !finite_all(b.mat, 9)) continue;
         r.objs.push_back(b);
     }
@@ -331,6 +332,44 @@ void handle(Peer *p, NetworkMessage &msg) {
             out.mutable_p2_state()->set_player((Bit32u)seat);
             out.mutable_p2_state()->set_callsign(p->callsign);
             relay(p, [&](Peer *to) { to->conn.send_best_effort(out); });
+        }
+    } else if (msg.has_p2_fire()) {
+        if (!p->hello) return;
+        const P2Fire &f = msg.p2_fire();
+        const int seat = seat_of(p, f.has_player(), f.player());
+        if (seat >= 0 && seat < kMaxSeats && seat != g_net->self && g_net->remotes[seat].shown) {
+            for (int i = 0; i < f.shot_size() && i < 64; i++) {
+                const P2Shot &in = f.shot(i);
+                if (in.reg().size() != 12 || in.off_size() != 3) continue;
+                P2ShotEv ev;
+                ev.reg = in.reg();
+                ev.type = (int)in.type();
+                for (int k = 0; k < 3; k++) ev.off[k] = in.off(k);
+                if (finite_all(ev.off, 3)) p2_fire(ev);
+            }
+        }
+        if (g_net->host) {
+            NetworkMessage out;
+            *out.mutable_p2_fire() = f;
+            out.mutable_p2_fire()->set_player((Bit32u)seat);
+            relay(p, [&](Peer *to) { to->conn.send_best_effort(out); });
+        }
+    } else if (msg.has_p2_hit()) {
+        if (!p->hello) return;
+        const P2Hit &h = msg.p2_hit();
+        // (for the ship's own machine: a star's hub passes on what is another seat's)
+        const int to = h.has_player() ? (int)h.player() : -1;
+        if (to == g_net->self || (g_net->mesh && to < 0)) {
+            if (h.target().size() == 12 && h.shooter().size() == 12) p2_hit(h.target(), h.shooter(), (int)std::min(h.damage(), (Bit32u)20000), (int)(h.side() & 0xFF));
+        } else if (g_net->host) {
+            for (size_t i = 0; i < g_net->peers.size(); i++) {
+                Peer *q = g_net->peers[i];
+                if (q != p && q->hello && q->conn.is_open() && q->player == to) {
+                    NetworkMessage out;
+                    *out.mutable_p2_hit() = h;
+                    q->conn.send(out);
+                }
+            }
         }
     }
 }
@@ -450,10 +489,47 @@ void send_state(const P2Local &l, double now) {
             if (objs[i].traffic) o->set_traffic(true);
             for (int k = 0; k < 3; k++) o->add_pos(objs[i].pos[k]);
             for (int k = 0; k < 9; k++) o->add_mat(objs[i].mat[k]);
+            for (int k = 0; k < 8; k++) o->add_hull(objs[i].hull[k]);
         }
     }
     send_all(msg, true);
     g_stateAt = now;
+}
+
+// The guns our real ships fired (to everybody: who is not at our nav has no copy of the ship, and makes nothing), and
+// our bolts' hits on the others' ships (each to the ship's own machine: `player` its seat)
+void send_events() {
+    std::vector<P2ShotEv> shots;
+    p2_take_shots(shots);
+    if (!shots.empty()) {
+        NetworkMessage msg;
+        P2Fire *f = msg.mutable_p2_fire();
+        f->set_player((Bit32u)(g_net->self < 0 ? 0 : g_net->self));
+        for (size_t i = 0; i < shots.size() && i < 64; i++) {
+            P2Shot *o = f->add_shot();
+            o->set_reg(shots[i].reg);
+            o->set_type((Bit32u)shots[i].type);
+            for (int k = 0; k < 3; k++) o->add_off(shots[i].off[k]);
+        }
+        send_all(msg, true);
+    }
+    std::vector<P2HitEv> hits;
+    p2_take_hits(hits);
+    for (size_t i = 0; i < hits.size(); i++) {
+        NetworkMessage msg;
+        P2Hit *h = msg.mutable_p2_hit();
+        h->set_player((Bit32u)hits[i].seat);
+        h->set_target(hits[i].target);
+        h->set_shooter(hits[i].shooter);
+        h->set_damage((Bit32u)hits[i].damage);
+        h->set_side((Bit32u)hits[i].side);
+        for (size_t k = 0; k < g_net->peers.size(); k++) {
+            Peer *to = g_net->peers[k];
+            if (!to->hello || !to->conn.is_open()) continue;
+            // (the ship's machine itself, or the star's hub, which passes it on)
+            if (to->player == hits[i].seat || !direct()) to->conn.send(msg);
+        }
+    }
 }
 
 bool here(const Remote &r, const P2Local &l, double now) {
@@ -538,6 +614,7 @@ void p2_session_tick() {
     P2Local l;
     p2_local(&l);
     if (now - g_stateAt >= (l.flying ? kFlyingEveryMs : kIdleEveryMs)) send_state(l, now);
+    send_events();
     show_others(l, now);
     if (g_noticeAt > 0 && now - g_noticeAt > 6000) {
         incoming_text.clear();

@@ -956,6 +956,8 @@ message NetworkMessage {
     // Privateer 2: The Darkening's (from 160: docs/privateer2.md)
     optional P2Hello p2_hello = 160;
     optional P2State p2_state = 161;
+    optional P2Fire p2_fire = 162;
+    optional P2Hit p2_hit = 163;
 }
 
 // The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
@@ -1204,6 +1206,29 @@ message P2Obj {
     optional bool traffic = 6;          // made by the nav's traffic (its next owner takes it over)
     repeated float pos = 7 [packed=true];
     repeated float mat = 8 [packed=true];
+    repeated uint32 hull = 9 [packed=true];     // its shields and armour as its own machine has them (eight words)
+}
+
+// Guns fired by a pilot's game's real ships since its last word: each a bolt made in the others' games by the game's
+// own routine, from their copy of that ship (to be seen: it hurts nothing there).
+message P2Fire {
+    optional uint32 player = 1;
+    repeated P2Shot shot = 2;
+}
+message P2Shot {
+    optional string reg = 1;            // the ship that fired
+    optional uint32 type = 2;           // the bolt's type
+    repeated float off = 3 [packed=true];   // the gun's place on the ship, x, y, z
+}
+
+// A bolt of the sender's game's real ship struck a ship real in the receiver's game (the shooter's game decides the
+// hit, the struck ship's game takes the damage, by the game's own routine).
+message P2Hit {
+    optional uint32 player = 1;
+    optional string target = 2;         // the struck ship's registration
+    optional string shooter = 3;        // the shooter's
+    optional uint32 damage = 4;
+    optional uint32 side = 5;           // where it was struck, as the game's hit routine said
 }
 
 // The TIE Fighter demo (docs/tiedemo.md).  A pilot says hello; the host answers with its seat.

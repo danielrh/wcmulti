@@ -6,7 +6,7 @@
 #
 #   scripts/priv2net-duo.sh [seconds] [the host's extra key script] [the guest's]
 #
-#   SAVE=        the saved game (default ../p2saves/SHIP.IFF beside this tree)
+#   SAVE=        the saved game (default ../p2saves/GUN.IFF beside this tree: a Straith with two Stream Lasers at Hermes)
 #   PORT=        the TCP port (default 7491)
 #   PLAYERS=3..8 more guests (guest2..: $OUT/guest2 ...), a room of that many seats; G2X= ... their extra key scripts
 #   GUEST_LATE=  seconds the guest starts after the host (default 2)
@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT=${OUT:-/tmp/p2duo}; mkdir -p $OUT/host $OUT/guest
 DUR=${1:-120}; HX=${2:-}; GX=${3:-}
 PORT=${PORT:-7491}
-SAVE=${SAVE:-$ROOT/../p2saves/SHIP.IFF}
+SAVE=${SAVE:-$ROOT/../p2saves/GUN.IFF}
 BIN=$OUT/dosbox
 cp -f ${DOSBOX:-$ROOT/build-native/src/dosbox} $BIN
 # a left click at a spot of the 640 x 480 screen at a time: the pointer brought there from beside it (a hot spot wakes
