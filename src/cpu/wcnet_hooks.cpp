@@ -35,6 +35,7 @@
 #include "wcnet_priv.h"
 #include "wcnet_tv.h"
 #include "wcnet_rap.h"
+#include "wcnet_p2.h"
 #include "wcnet_wc3.h"
 #include "wcnet_priv_hires.h"
 #include "wcnet_wch.h"
@@ -1291,7 +1292,7 @@ static void key_script() {
         wr16(ds::missionStatus, (Bit16u)status);
     } else if (tv_script_item(item, t)) {
         // (Terminal Velocity's aids: wcnet_tv.cpp)
-    } else if ((xw_found() && xw_script_item(item, t)) || rap_script_item(item, t) || tdm_script_item(item, t) || xw_script_item(item, t)
+    } else if ((xw_found() && xw_script_item(item, t)) || rap_script_item(item, t) || p2_script_item(item, t) || tdm_script_item(item, t) || xw_script_item(item, t)
                || doom_script_item(item, t) || wolf_script_item(item, t)) {
         // (Raptor's aids: wcnet_rap.cpp; the TIE Fighter demo's: wcnet_tiedemo.cpp)
     } else if (priv_script_item(item, t)) {
@@ -3075,6 +3076,7 @@ void wc_net_check_cpu_hooks() {
         priv_tick();
         tv_tick();
         rap_tick();
+        p2_tick();      // (Privateer 2, wcnet_p2.cpp)
         tdm_tick();
         xw_tick();
         arm_tick();
@@ -3114,6 +3116,7 @@ void wc_net_check_cpu_hooks() {
             tie_check_hooks(ip);
             tv_check_hooks(ip);     // (Terminal Velocity's, wcnet_tv.cpp: each looks only at its own places)
             rap_check_hooks(ip);    // (Raptor's, wcnet_rap.cpp)
+            p2_check_hooks(ip);     // (Privateer 2's, wcnet_p2.cpp)
             if (wc3_found()) wc3_check_hooks(ip);   // (Wing Commander III's, wcnet_wc3.cpp)
         }
         return;

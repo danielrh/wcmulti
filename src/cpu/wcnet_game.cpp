@@ -16,6 +16,7 @@
 #include "wcnet_priv.h"
 #include "wcnet_tv.h"
 #include "wcnet_rap.h"
+#include "wcnet_p2.h"
 #include "wcnet_tiedemo.h"
 #include "wcnet_xw.h"
 #include "wcnet_armada.h"
@@ -365,6 +366,7 @@ void game_program_loaded(const char *path, Bit16u loadSeg, Bit16u psp) {
     priv_program_loaded(name.c_str(), loadSeg, psp);   // (Privateer: PRCD.EXE, a module of its own: wcnet_priv.cpp)
     tv_program_loaded(name.c_str(), psp);      // (Terminal Velocity: GAME.EXE, its extender bound in: wcnet_tv.cpp)
     rap_program_loaded(name.c_str(), psp);     // (Raptor: RAP.EXE, its extender bound in: wcnet_rap.cpp)
+    p2_program_loaded(name.c_str(), psp);      // (Privateer 2: DARK.EXE under DOS4GW.EXE, wcnet_p2.cpp)
     xw_program_loaded(name.c_str(), loadSeg, psp);     // (X-Wing Collector's CD: BWING.EXE, wcnet_xw.cpp)
     wolf_program_loaded(name.c_str(), loadSeg, psp);   // (Wolfenstein 3-D: WOLF3D.EXE, wcnet_wolf.cpp)
     tdm_program_loaded(name.c_str(), loadSeg, psp);    // (the TIE Fighter demo: TIEMISS.EXE, wcnet_tiedemo.cpp)

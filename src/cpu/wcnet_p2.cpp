@@ -1,0 +1,357 @@
+/*
+ *  Privateer 2: The Darkening: finding the program in memory and watching it (wcnet_p2.h, docs/privateer2.md).
+ *
+ *  DARK.EXE is an LE program (a code object, image 0x10000, and a data object, image 0xA0000) loaded by DOS4GW.EXE
+ *  into extended memory, flat (every selector's base 0, paging off): EIP and every pointer the program holds are
+ *  linear addresses, and where the two objects land is the extender's choice.  The code is looked for by the first
+ *  bytes of its space debug screen (image 0x49744), whose `mov esi, <table>` gives the data object's place.
+ */
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "wcnet_p2.h"
+#include "wcnet_log.h"
+#include "wc_net.h"
+#include "mem.h"
+#include "paging.h"
+#include "regs.h"
+#include "cpu.h"
+#include "pic.h"
+
+namespace wc {
+
+namespace {
+
+// The window: push ebx/ecx/edx/esi/edi/ebp; sub esp, 0x38; mov ebp, eax; mov ecx, 9; mov edi, esp; mov esi, 0xA7570
+const Bit8u kKey[] = { 0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xEC, 0x38, 0x89, 0xC5, 0xB9, 0x09, 0x00, 0x00, 0x00, 0x89, 0xE7, 0xBE };
+const Bit32u kKeyImage = 0x49744, kKeyOperand = 0xA7570;
+const Bit32u kCodeLo = 0x10000, kCodeHi = 0x10000 + 0x87D71, kDataLo = 0xA0000, kDataHi = 0xA0000 + 0xAC210;
+
+// Image addresses (code).
+enum {
+    kPlayMovie = 0x52344,       // play a film (eax its name, edx, ebx): opened, played (0x5279C), closed
+    kMovieEsc = 0x52F37,        // in the film's loop: `test al, al` after the Esc key is asked for (nonzero: the film ends)
+};
+
+// Image addresses (data) and the space structure's layout (S: one static structure for the flight).
+enum {
+    kS = 0xEB930,               // the space structure
+    kObjects = 0x11E8,          // S + : the objects, 0x95 of 0x3A0 bytes: 0..0x1C the system's fixtures, 0x1D.. the ships
+    kObjSize = 0x3A0, kObjCount = 0x95, kFirstShip = 0x1D,
+    kPlayerIndex = 0x2785C,     // S + : the player's object
+    // an object: +0 type (word; 0 none), +4 its registration (text), +0x28 its 3D node (heap), +0x2A the pilot, +0x30 the
+    // target's index (word, -1 none), +0x32 life, +0x34 0/1/2 (2: of this place), +0x92 here (byte), +0xF4 the clan,
+    // +0x1CA the nav it is at (word), +0x1CC the nav it is bound for
+    kObjNode = 0x28, kObjTarget = 0x30, kObjHere = 0x92, kObjClan = 0xF4, kObjNav = 0x1CA, kObjDest = 0x1CC,
+    // a 3D node: +0x2C a 3x3 matrix (floats), +0x50 x, y, z (floats), +0x5C its object
+    kNodeMatrix = 0x2C, kNodePos = 0x50, kNodeObj = 0x5C,
+};
+// Image addresses (code), the flight's.
+enum {
+    kSpaceFrame = 0x2A9AD,      // each frame of the flight (0x2A56C, its loop): the call of the first of the frame's parts
+};
+
+bool g_armed = false, g_found = false;
+double g_armedUntilMs = 0, g_nextScanMs = 0, g_nextReportMs = 0;
+Bit32u g_top = 0;
+Bit32u g_codeDelta = 0, g_dataDelta = 0;    // linear - image
+bool g_skipMovies = false;
+
+inline bool ram(Bit32u a, Bit32u n) {
+    return (a < 0xA0000u && n <= 0xA0000u - a) || (a >= 0x100000u && a < g_top && n <= g_top - a);
+}
+inline Bit32u r32(Bit32u a) { return ram(a, 4) ? host_readd(MemBase + a) : 0; }
+inline Bit16u r16(Bit32u a) { return ram(a, 2) ? host_readw(MemBase + a) : 0; }
+inline Bit8u r8(Bit32u a) { return ram(a, 1) ? MemBase[a] : 0; }
+inline void w32(Bit32u a, Bit32u v) { if (ram(a, 4)) host_writed(MemBase + a, v); }
+inline void w16(Bit32u a, Bit16u v) { if (ram(a, 2)) host_writew(MemBase + a, v); }
+inline void w8(Bit32u a, Bit8u v) { if (ram(a, 1)) MemBase[a] = v; }
+inline Bit32u C(Bit32u image) { return image + g_codeDelta; }      // a code address, linear
+inline Bit32u Dt(Bit32u image) { return image + g_dataDelta; }     // a data address, linear
+
+// An address as the log names it: the image's when it is in one of the objects.
+std::string name_of(Bit32u lin) {
+    char b[32];
+    const Bit32u c = lin - g_codeDelta, d = lin - g_dataDelta;
+    if (c >= kCodeLo && c < kCodeHi) snprintf(b, sizeof b, "c:%05x", c);
+    else if (d >= kDataLo && d < kDataHi + 0x100000 && lin >= Dt(kDataLo)) snprintf(b, sizeof b, "d:%06x", d);
+    else snprintf(b, sizeof b, "%08x", lin);
+    return b;
+}
+
+// The watched places, and the research aid's (break points: the registers logged, a few times each).
+std::map<Bit32u, int> g_breaks;     // linear -> times left
+Bit32u g_frames = 0;
+double g_lastFrameMs = -1e9;
+
+inline Bit32u S() { return Dt(kS); }
+inline Bit32u obj(int i) { return S() + kObjects + (Bit32u)i * kObjSize; }
+inline float rf(Bit32u a) { Bit32u v = r32(a); float f; memcpy(&f, &v, 4); return f; }
+
+void log_ships(double t) {
+    const int me = (int)r32(S() + kPlayerIndex);
+    wclog(1, "key script %.1fs: P2 objects (ours %d, frames %u):", t, me, g_frames);
+    for (int i = 0; i < kObjCount; i++) {
+        const Bit32u o = obj(i);
+        if (!r16(o)) continue;
+        char id[16] = "";
+        for (int k = 0; k < 12; k++) id[k] = (char)r8(o + 4 + k);
+        const Bit32u node = r32(o + kObjNode);
+        if (i < kFirstShip && r8(o + kObjHere) == 0) continue;
+        wclog(1, "  %3d type %3d '%-12s' here %d kind %d clan %d nav %d -> %d target %d life %d node %08x pos %.0f %.0f %.0f", i, r16(o), id,
+              r8(o + kObjHere), (Bit16s)r16(o + 0x34), (Bit16s)r16(o + kObjClan), (Bit16s)r16(o + kObjNav), (Bit16s)r16(o + kObjDest),
+              (Bit16s)r16(o + kObjTarget), (Bit16s)r16(o + 0x32), node, node ? rf(node + kNodePos) : 0, node ? rf(node + kNodePos + 4) : 0,
+              node ? rf(node + kNodePos + 8) : 0);
+    }
+}
+
+std::vector<Bit32u> g_places;
+// (the aid !p2watch: memory compared at every instruction of the program while it lasts, a change logged with where)
+struct MemWatch { Bit32u lin, len; std::vector<Bit8u> last; int left; };
+std::vector<MemWatch> g_memWatch;
+double g_memWatchUntil = 0;
+
+void watch(Bit32u lin, bool on) { wc_net_watch32[lin & 0xFFFF] = on; }
+
+void set_watch(bool on) {
+    if (!on || g_memWatch.empty()) memset(wc_net_watch32, 0, sizeof wc_net_watch32);
+    for (size_t i = 0; i < g_places.size(); i++) watch(g_places[i], on);
+    for (std::map<Bit32u, int>::iterator it = g_breaks.begin(); it != g_breaks.end(); ++it) watch(it->first, on);
+}
+
+void forget(const char *why) {
+    if (g_found) set_watch(false);
+    g_found = false;
+    g_places.clear();
+    g_breaks.clear();
+    wclog(1, "Privateer 2: %s", why);
+}
+
+bool scan() {
+    if (PAGING_Enabled()) return false;
+    g_top = (Bit32u)MEM_TotalPages() << 12;
+    const Bit32u n = (Bit32u)sizeof kKey;
+    for (Bit32u p = 0x100000; p + n + 4 <= g_top;) {
+        const Bit8u *hit = (const Bit8u *)memchr(MemBase + p, kKey[0], g_top - n - 4 - p + 1);
+        if (!hit) break;
+        p = (Bit32u)(hit - MemBase);
+        if (memcmp(hit, kKey, n) == 0) {
+            // (the extender's read buffer can hold the code as the file has it: there the operand is not an address)
+            const Bit32u operand = host_readd(MemBase + p + n);
+            const Bit32u data = operand - kKeyOperand;
+            if (operand >= 0x100000 && operand < g_top && (data & 0xFFF) == 0 && data + kDataHi <= g_top
+                && memcmp(MemBase + data + 0xA1418, "FOR YOUR PLEASURE", 17) == 0) {
+                g_codeDelta = p - kKeyImage;
+                g_dataDelta = data;
+                return true;
+            }
+        }
+        p++;
+    }
+    return false;
+}
+
+void dump_file(const char *name, Bit32u lin, Bit32u len) {
+    const char *dir = getenv("WCNET_DUMP_DIR");
+    if (!ram(lin, len)) {
+        wclog(1, "Privateer 2: no memory at %08x + %x", lin, len);
+        return;
+    }
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s.bin", dir ? dir : ".", name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(MemBase + lin, 1, len, f);
+    fclose(f);
+    wclog(1, "Privateer 2: %s = %08x + %x (%s)", path, lin, len, name_of(lin).c_str());
+}
+
+}  // namespace
+
+bool p2_found() { return g_found; }
+
+void p2_program_loaded(const char *name, Bit16u psp) {
+    if (strcmp(name, "DARK.EXE") != 0) return;
+    if (g_found) forget("DARK.EXE started again");
+    g_armed = true;
+    g_found = false;
+    g_nextScanMs = PIC_FullIndex() + 500;
+    g_armedUntilMs = PIC_FullIndex() + 60000;
+    const char *skip = getenv("WCP2MOVIES");
+    g_skipMovies = skip && skip[0] == '0';
+    wclog(1, "DARK.EXE started (PSP %04X): looking for Privateer 2's program", psp);
+}
+
+void p2_tick() {
+    if (!g_armed) return;
+    const double now = PIC_FullIndex();
+    if (g_found) {
+        if (now >= g_nextReportMs) {
+            g_nextReportMs = now + 1000;
+            if (!ram(C(kKeyImage), sizeof kKey) || memcmp(MemBase + C(kKeyImage), kKey, sizeof kKey) != 0) {
+                forget("the program is gone from memory: ended");
+            }
+        }
+        return;
+    }
+    if (now < g_nextScanMs) return;
+    if (now > g_armedUntilMs) {
+        g_armed = false;
+        wclog(1, "Privateer 2: no program of the build the hooks know (17.0e) appeared within a minute of DARK.EXE: not watched");
+        return;
+    }
+    g_nextScanMs = now + 500;
+    if (!scan()) return;
+    g_found = true;
+    g_nextReportMs = now + 1000;
+    g_places.clear();
+    g_places.push_back(C(kPlayMovie));
+    g_places.push_back(C(kMovieEsc));
+    g_places.push_back(C(kSpaceFrame));
+    set_watch(true);
+    wclog(1, "Privateer 2: the program's code at image + %08x, its data at image + %08x%s", g_codeDelta, g_dataDelta,
+          g_skipMovies ? "; the films are passed by (WCP2MOVIES=0)" : "");
+}
+
+void p2_check_hooks(Bit32u eip) {
+    if (!g_found) return;
+    if (!g_memWatch.empty()) {
+        static Bit32u prev = 0;
+        for (size_t i = 0; i < g_memWatch.size(); i++) {
+            MemWatch &w = g_memWatch[i];
+            if (w.left > 0 && memcmp(MemBase + w.lin, &w.last[0], w.len) != 0) {
+                std::string was, now;
+                char b[8];
+                for (Bit32u k = 0; k < w.len && k < 16; k++) {
+                    snprintf(b, sizeof b, "%02x", w.last[k]); was += b;
+                    snprintf(b, sizeof b, "%02x", MemBase[w.lin + k]); now += b;
+                }
+                wclog(1, "P2 watch %s: %s -> %s by %s (now at %s; eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x; ret %s)",
+                      name_of(w.lin).c_str(), was.c_str(), now.c_str(), name_of(prev).c_str(), name_of(eip).c_str(), reg_eax, reg_ebx,
+                      reg_ecx, reg_edx, reg_esi, reg_edi, reg_ebp, name_of(r32(reg_esp)).c_str());
+                memcpy(&w.last[0], MemBase + w.lin, w.len);
+                w.left--;
+            }
+        }
+        prev = eip;
+        if (PIC_FullIndex() > g_memWatchUntil) {
+            g_memWatch.clear();
+            set_watch(false);
+            set_watch(true);
+            wclog(1, "P2 watch: over");
+        }
+    }
+    if (!g_breaks.empty()) {
+        std::map<Bit32u, int>::iterator it = g_breaks.find(eip);
+        if (it != g_breaks.end() && it->second > 0) {
+            it->second--;
+            wclog(1, "P2 at c:%05x: eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x  stack %s %08x %08x %08x",
+                  eip - g_codeDelta, reg_eax, reg_ebx, reg_ecx, reg_edx, reg_esi, reg_edi, reg_ebp, reg_esp,
+                  name_of(r32(reg_esp)).c_str(), r32(reg_esp + 4), r32(reg_esp + 8), r32(reg_esp + 12));
+        }
+    }
+    if (eip == C(kSpaceFrame)) {
+        g_frames++;
+        g_lastFrameMs = PIC_FullIndex();
+        return;
+    }
+    if (eip == C(kPlayMovie)) {
+        char name[64] = "";
+        for (int i = 0; i < 63 && r8(reg_eax + i); i++) name[i] = (char)r8(reg_eax + i), name[i + 1] = 0;
+        wclog(2, "Privateer 2: film '%s' (%d, %d) asked from %s%s", name, (int)reg_edx, (int)reg_ebx, name_of(r32(reg_esp)).c_str(),
+              g_skipMovies ? ": passed by" : "");
+    } else if (eip == C(kMovieEsc)) {
+        // (the film ended as the player's Esc ends it: opened and closed as ever, its frames not shown)
+        if (g_skipMovies) reg_eax |= 1;
+    }
+}
+
+// Key-script aids:
+//   !p2ships                             the flight's objects logged
+//   !p2nav=<n>                           our ship bound for nav n
+//   !p2watch=<d|l>:<address>:<len>:<secs>[:<times>]   who writes that memory (every instruction checked meanwhile)
+//   !p2bp=<image address>[:<times>]      the registers logged when the code there is reached (default 8 times)
+//   !p2dump=<name>                       the data object (and the BSS after it) to WCNET_DUMP_DIR/<name>.bin
+//   !p2mem=<name>:<linear>:<length>      any memory, by linear address (hex)
+//   !p2r=<image data address>[:<dwords>] dwords logged
+//   !p2w=<image data address>:<hex>      a dword written
+bool p2_script_item(const std::string &item, double t) {
+    if (item.compare(0, 3, "!p2") != 0) return false;
+    if (!g_found) {
+        wclog(1, "key script %.1fs: %s: Privateer 2's program is not found", t, item.c_str());
+        return true;
+    }
+    if (item == "!p2ships") {
+        log_ships(t);
+        return true;
+    }
+    if (item.compare(0, 7, "!p2nav=") == 0) {
+        // !p2nav=<n>: our ship bound for nav n (the J key jumps there)
+        w16(obj((int)r32(S() + kPlayerIndex)) + kObjDest, (Bit16u)atoi(item.c_str() + 7));
+        return true;
+    }
+    if (item.compare(0, 6, "!p2bp=") == 0) {
+        unsigned a = 0;
+        int times = 8;
+        sscanf(item.c_str() + 6, "%x:%d", &a, &times);
+        g_breaks[C(a)] = times;
+        watch(C(a), true);
+        return true;
+    }
+    if (item.compare(0, 9, "!p2watch=") == 0) {
+        // !p2watch=<d|l>:<hex address>:<length>:<seconds>[:<times>]   (d: the data image's, l: linear)
+        char kind = 'd';
+        unsigned a = 0, n = 4;
+        double secs = 2;
+        int times = 12;
+        if (sscanf(item.c_str() + 9, "%c:%x:%u:%lf:%d", &kind, &a, &n, &secs, &times) >= 3) {
+            MemWatch w;
+            w.lin = kind == 'd' ? Dt(a) : a;
+            w.len = std::min(n, 64u);
+            w.left = times;
+            if (ram(w.lin, w.len)) {
+                w.last.assign(MemBase + w.lin, MemBase + w.lin + w.len);
+                g_memWatch.push_back(w);
+                g_memWatchUntil = std::max(g_memWatchUntil, PIC_FullIndex() + secs * 1000);
+                memset(wc_net_watch32, 1, sizeof wc_net_watch32);
+                wclog(1, "key script %.1fs: P2 watch on %s + %u for %.1f s", t, name_of(w.lin).c_str(), w.len, secs);
+            }
+        }
+        return true;
+    }
+    if (item.compare(0, 8, "!p2dump=") == 0) {
+        dump_file(item.c_str() + 8, Dt(kDataLo), std::min<Bit32u>(g_top - Dt(kDataLo), 0x200000));
+        return true;
+    }
+    if (item.compare(0, 7, "!p2mem=") == 0) {
+        char name[64];
+        unsigned a = 0, n = 0;
+        if (sscanf(item.c_str() + 7, "%63[^:]:%x:%x", name, &a, &n) == 3) dump_file(name, a, n);
+        return true;
+    }
+    if (item.compare(0, 5, "!p2r=") == 0) {
+        unsigned a = 0;
+        int n = 4;
+        sscanf(item.c_str() + 5, "%x:%d", &a, &n);
+        std::string s;
+        for (int i = 0; i < n && i < 32; i++) {
+            char b[16];
+            snprintf(b, sizeof b, " %08x", r32(Dt(a) + 4 * i));
+            s += b;
+        }
+        wclog(1, "key script %.1fs: P2 d:%06x =%s", t, a, s.c_str());
+        return true;
+    }
+    if (item.compare(0, 5, "!p2w=") == 0) {
+        unsigned a = 0, v = 0;
+        if (sscanf(item.c_str() + 5, "%x:%x", &a, &v) == 2) w32(Dt(a), v);
+        return true;
+    }
+    return false;
+}
+
+}  // namespace wc
