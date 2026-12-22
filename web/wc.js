@@ -1783,7 +1783,7 @@ const aloneInRoom = () => !!lobby.game && !soloRoom() && isHost() && !lobby.game
 // game is its own (Privateer too: another kind of game).  The room panel's "Join open ..." keeps to the series of the
 // game picked (the user, 2026-11-17: "restrict to...that series at least (eg can join TFD or TF, can join WC1 or WC2)
 // but not willy nilly"); the top button's takes any.
-const SERIES = { wc1: "wc", wc2: "wc", tf: "tie", tiedemo: "tie" };     // (X-Wing is a series of its own)
+const SERIES = { wc1: "wc", wc2: "wc", wca: "wc", tf: "tie", tiedemo: "tie" };     // (X-Wing is a series of its own)
 const SERIES_NAMES = { wc: "Wing Commander", tie: "TIE Fighter" };
 function seriesOf(id) {
   const g = gameById(id);
@@ -3669,7 +3669,7 @@ const isPriv = () => !!(gameInfo() && (gameInfo().partOf || gameInfo().id) === "
 const isWc1 = () => !!(gameInfo() && (gameInfo().id === "wc1" || gameInfo().id === "wc1sm2"));
 // (Wing Commander 1, The Secret Missions 2, Wing Commander II and its Special Operations 1, 2 and 3 at 640 x 400:
 //  src/cpu/wcnet_wch.cpp)
-const wcHiresGame = () => isWc1() || !!(gameInfo() && (gameInfo().id === "wc2" || gameInfo().partOf === "wc2"));
+const wcHiresGame = () => isWc1() || !!(gameInfo() && (gameInfo().id === "wc2" || gameInfo().partOf === "wc2" || gameInfo().id === "wca"));
 const isTv = () => !!(gameInfo() && gameInfo().id === "tv");
 const isRap = () => !!(gameInfo() && gameInfo().id === "rap");
 const isDoom = () => !!(gameInfo() && gameInfo().id === "doom");

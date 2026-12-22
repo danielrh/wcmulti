@@ -92,6 +92,8 @@ MANUAL = {
     ("wca", "missionShipTable"): (0x85F6, "seg020:1501 imul si,0x3C / add si,85F6 is WC2.EXE ovr116:1D09 add ax,75CE (the spawn)"),
     ("wca", "playerMissionShip"): (0xBF0A, "seg001:19B9 mov bx,[BF0A] / imul bx,0x3C is WC2.EXE seg001:1C43 mov ax,[C1B4] (the flight loop's first nav point), two below playerWing BF0C"),
     ("wca", "fieldTable"): (0x46AD, "one vote only, and two after fieldCount 46AB as WC2.EXE's 4429 after 4427"),
+    ("wca", "cockpitMarkers"): (0xB3FA, "seg005:2F59 push dword [B3FA] / push 0 ... push B482 / call far [E032] is WC2.EXE seg005:3598 push [BD66] (the gunsight; 4 and 5 beside it)"),
+    ("wca", "shieldShapes"): (0xB3FE, "seg014:01CC push dword [B3FE] ... push B422 / call far [E032] is WC2.EXE ovr110:01CF push [B3C4] / push [B3C2] (the target display's shield arcs)"),
     ("wca", "steerStepsX"): (0x00EA, "its contents are there twice (00EA, 9763); the low copy, as WC2.EXE's 00EE"),
     ("wca", "steerStepsY"): (0x00F6, "its contents are there twice (00F6, 976F); the low copy, as WC2.EXE's 00FA"),
     # Academy has no campaign: a flight is a nav point of a built mission or a wave of the Gauntlet.  The layer's

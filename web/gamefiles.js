@@ -643,6 +643,33 @@ function wc1MusicOnFm(FS, root) {
   return said.length ? `Wing Commander's music: the Roland MT-32 of ${said.join(" and ")} (no synthesizer in the browser) changed to the AdLib, the Sound Blaster's FM` : "";
 }
 
+// Wing Commander Academy as GOG installs it holds the simulator console's last state (GAMEDAT/WCATMP) without the four
+// nav point files that state stands for (AS.0 .. AS.3: GOG adds AS.1 .. AS.3 as empty files, in a folder of its own
+// the page leaves out as the installer's furniture).  The game, finding its state, makes no nav point files, and with
+// empty ones every nav point of a mission repeats the first; with none it stops with "Error in PreFlight".  Without
+// the state it makes all five itself, blank (seg040:05F6), which is what a first visit to the console should find: so
+// the state goes when there is no first nav point file beside it.  (The pilot's own, kept by this browser, are put
+// back after this: the registry's `saves`.)  MISSIONS\ is where the console's SAVE keeps its 24 slots: made here, so
+// that the kept ones have somewhere to go before the game has made it.
+function academyPrepare(FS, root) {
+  const find = (dir, name) => { try { return FS.readdir(dir).find((n) => n.toUpperCase() === name); } catch (e) { return undefined; } };
+  const said = [];
+  const dat = find(root, "GAMEDAT");
+  if (dat) {
+    const dir = `${root}/${dat}`;
+    const state = find(dir, "WCATMP"), nav = find(dir, "AS.0");
+    let whole = false;
+    try { whole = !!nav && FS.stat(`${dir}/${nav}`).size >= 360; } catch (e) { whole = false; }
+    if (state && !whole) {
+      FS.unlink(`${dir}/${state}`);
+      for (let i = 0; i < 4; i++) { const n = find(dir, `AS.${i}`); if (n) FS.unlink(`${dir}/${n}`); }
+      said.push("the console starts blank (the installer's saved console state has no nav point files: the game makes its own)");
+    }
+  }
+  if (!find(root, "MISSIONS")) { try { FS.mkdir(`${root}/MISSIONS`); } catch (e) { /* the game makes it at its first SAVE */ } }
+  return said.length ? `Wing Commander Academy: ${said.join("; ")}` : "";
+}
+
 // Terminal Velocity's shareware (3dtv12.zip, 3D Realms' BBS release) holds an installer, INSTALL.EXE, and the game in
 // pieces, TV12BBS._1, ._2, ._3: put end to end they are a zip (the installer's own header before it) of the game's
 // files, which INSTALL.EXE unpacks to C:\TV.  expandSplitZips does the same in the browser: every set of pieces
@@ -1089,6 +1116,20 @@ const REGISTRY = [
     pointer: { fromGame: true },
     dosbox: "[sblaster]\nirq=5\n",
     campaign: { series: SO3_SERIES, missionArgs: wc2Mission, hints: WC2_HINTS } },
+  // Wing Commander Academy (Origin, 1993; GOG's 1.01): Wing Commander II's engine with a mission builder (the
+  // simulator's console) and the Gauntlet in the story's place.  Flown together as Wing Commander II is, its flights
+  // the host's: src/cpu/wcnet_academy.cpp, docs/academy.md.  The machine is GOG's (8000 cycles, a Sound Blaster on
+  // IRQ 7: WCA.CFG's "c27", DOSBox's own default).  Its files: the high scores, the console's state and its four nav
+  // points, and the 24 missions saved at the console.
+  { id: "wca", tag: "WCA", title: "Wing Commander Academy", short: "Academy", detect: ["WCA.EXE"], run: "wca", multiplayer: true,
+    build: { para: 0x33B9, off: 0x024B, text: "Loading WING COMMANDER Academy" },
+    saves: ["HISCORE", "GAMEDAT/WCATMP", "GAMEDAT/AS.0", "GAMEDAT/AS.1", "GAMEDAT/AS.2", "GAMEDAT/AS.3",
+            ...Array.from({ length: 24 }, (_, i) => `MISSIONS/MISSION.${String(i + 1).padStart(3, "0")}`)],
+    cycles: 8000, joystick: true, prepare: academyPrepare,
+    pointer: { fromGame: true },
+    saveHint: "The simulator console's SAVE keeps a mission in one of its 24 slots (MISSIONS\\MISSION.001 and on); the console's own state and the high scores are files too. This browser keeps a copy of each and puts them back the next time you play here; the download is your own backup, and a mission file can be given to another pilot (Load it here: it takes that slot).",
+    help: "Wing Commander Academy flown together. Esc skips the opening; in the simulator room click the console (CREATE MISSION). The host decides what is flown: EXECUTE flies the mission built at the host's console (pick ships from the grid of types and place them on the scope, up to four nav points; PILOT SHIP and WINGMAN choose yours), and the button under MISSION NAME (GAUNTLET) flies the Gauntlet, wave after wave. A guest clicks EXECUTE or GAUNTLET at its own console, either one, and flies what the host flies, as soon as the host does; so one pilot builds a mission and the others fly it, and anybody may host the next. In flight the second pilot flies the wingman the host chose, or with no wingman a ship like the host's beside it; the host's game flies the enemy, every pilot's hits count, and the host's autopilot (A) takes everybody to the next nav point. A wave of the Gauntlet is over when the host's game finds it cleared; each pilot keeps a score of its own. A pilot shot down ends the flight for everybody, as in Wing Commander (the Gauntlet is then over, as when it is flown alone: start it again from the console). A callsign with CHEAT in it takes no damage (for tests).",
+    keys: "<b>Wing Commander Academy in flight:</b> the mouse, the arrow keys or a joystick steer; <kbd>Space</kbd> (or the left button) fires the guns, <kbd>Enter</kbd> a missile; <kbd>G</kbd> changes the gun, <kbd>W</kbd> the missile; <kbd>+</kbd> and <kbd>-</kbd> set the speed, <kbd>Backspace</kbd> stops, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks; <kbd>N</kbd> the nav map, <kbd>A</kbd> the autopilot (the host's in a room); <kbd>C</kbd> the comms; <kbd>F1</kbd> the cockpit, <kbd>F2</kbd>/<kbd>F3</kbd>/<kbd>F4</kbd> left, right, rear; <kbd>`</kbd> cycles the high-resolution picture; <kbd>Alt</kbd>+<kbd>X</kbd> quits. Flying with others, <kbd>0</kbd> talks to them." },
   // RetroVega (retrovega/ in dosbox3d): our own game in the Vega Strike
   // universe, open data, built into the page.  It wants 32 MB of XMS, VESA
   // 640x400 and the Sound Blaster's OPL3.  Its saved games are the eight

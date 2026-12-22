@@ -87,7 +87,7 @@ bool academy_write_flight(const std::string &flight) {
             wr8((Bit16u)(kFlight[i].off + k), (Bit8u)flight[at++]);
         }
     }
-    wclog(1, "Academy: flying by the host's records: %s", academy_flight_line().c_str());
+    wclog(1, "Academy: flying by the host's records: %s", academy_flight_line(theirs ? 1 : 0).c_str());
     return true;
 }
 
@@ -109,7 +109,7 @@ bool academy_last_flight_gauntlet() {
     return academy_flight_is_gauntlet(g_lastFlight);
 }
 
-std::string academy_flight_line() {
+std::string academy_flight_line(int gauntlet) {
     if (!g_traits.academy || DS == 0) {
         return "";
     }
@@ -121,7 +121,7 @@ std::string academy_flight_line() {
             ships++;
         }
     }
-    if (rd16(kGauntlet)) {
+    if (gauntlet < 0 ? rd16(kGauntlet) != 0 : gauntlet != 0) {
         snprintf(buf, sizeof(buf), "the Gauntlet, level %u wave %u, %d ship(s), pilot's ship %u", rd16(0xD5CC), rd16(0xD5CA), ships, rd16(0xCF40));
     } else {
         snprintf(buf, sizeof(buf), "a built mission, nav point %u of %u, %d ship(s), pilot's ship %u, wingman %d", rd16(0xC2B6) + 1,

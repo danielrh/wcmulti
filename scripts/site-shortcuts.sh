@@ -29,6 +29,7 @@ HTML
 done <<LIST
 wc wc1 Wing Commander
 wc2 wc2 Wing Commander II
+wca wca Wing Commander Academy
 tf tf TIE Fighter
 tfd tiedemo TIE Fighter (the 1994 demo)
 privateer priv Privateer

@@ -32,8 +32,10 @@ bool academy_rewrite_flight();
 // a wave of the Gauntlet.
 unsigned academy_flights_taken();
 bool academy_last_flight_gauntlet();
-// One line for the log: the flight's kind, nav point or wave, ships.
-std::string academy_flight_line();
+// One line for the log: the flight's kind, nav point or wave, ships.  The
+// kind is the running game's (-1), or as given (1 the Gauntlet, 0 a built
+// mission: a guest's own word for it can differ from the records it took).
+std::string academy_flight_line(int gauntlet = -1);
 
 }  // namespace wc
 

@@ -2732,7 +2732,9 @@ bool wc_net_comms_hint() {
     // The 0 key's comms line is Wing Commander's (the first and the second) and Terminal Velocity's, so the hint is
     // theirs alone: RetroVega, TIE Fighter, Privateer, Raptor and the TIE Fighter demo have none, nor a program the
     // layer does not know (Wing Commander Armada, its own NetBIOS game on the room's IPX: it showed over its menus)
-    return !wc::solo() && (wc::is_wc1() || wc::is_wc2() || wc::tv_found());
+    // (not Academy's: out of flight its pilots are at the simulator's console, where the line lay over the button
+    // that flies the Gauntlet -- the page's help says the key)
+    return !wc::solo() && !wc::g_traits.academy && (wc::is_wc1() || wc::is_wc2() || wc::tv_found());
 }
 
 // A drone riding behind the leader looks at the leader's ship through its
