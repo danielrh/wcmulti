@@ -22,6 +22,7 @@
 #include "regs.h"
 #include "cpu.h"
 #include "pic.h"
+#include "dos_inc.h"
 
 namespace wc {
 
@@ -422,6 +423,8 @@ void zap_bolt(int tag, Bit32u) {
         return;
     }
 }
+int g_holdType = 0;             // (the rig's !p2hold)
+float g_holdDist = 14, g_holdRate = 40, g_holdTilt = 25, g_holdUp = 0;
 bool g_followGo = false;
 int g_follow = 0;               // (the rig's !p2follow: 1 after another pilot, else to our mission's nav; 2 our mission's only)
 bool g_stop = false;            // (the rig's !p2stop: our ship's throttle held shut)
@@ -484,6 +487,29 @@ void aim_frame() {
             std::vector<Bit32u> pushed(3, fbits(0));
             for (int k = 0; k < g_zapBolts; k++) queue_call(C(kFire), S(), (Bit32u)me, (Bit32u)(0x39 + gun), 0, pushed, zap_bolt, best * 16 + k);
             g_zaps++;
+        }
+    }
+    if (g_holdType) {
+        // (the rig's !p2hold=<type>:<distance>[:<degrees a second>[:<tilt>]]: the real ships of that type held that far
+        // ahead of ours and turned about, to be looked at from every side; their throttle full, for the flames)
+        const int me = (int)r32(S() + kPlayerIndex);
+        const Bit32u mn = r32(obj(me) + kObjNode);
+        const float ang = (float)(PIC_FullIndex() / 1000.0 * g_holdRate * 3.14159265 / 180.0), tilt = g_holdTilt * 3.14159265f / 180.f;
+        const float cy = cosf(ang), sy = sinf(ang), cx = cosf(tilt), sx = sinf(tilt);
+        // (turned about our up, then tipped toward us: rows right, up, back in our frame)
+        const float local[9] = { cy, 0, -sy,  sy * sx, cx, cy * sx,  sy * cx, -sx, cy * cx };
+        float ours[9];
+        for (int k = 0; k < 9; k++) ours[k] = rf(mn + kNodeMatrix + 4 * k);
+        for (int i = kFirstShip; i < kObjCount; i++) {
+            const Bit32u o = obj(i), n = r32(o + kObjNode);
+            if (i == me || r16(o) != g_holdType || puppet_of_slot(i) >= 0 || !ram(n, 0x60)) continue;
+            for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) {
+                float v = 0;
+                for (int k = 0; k < 3; k++) v += local[3 * r + k] * ours[3 * k + c];
+                wf(n + kNodeMatrix + 4 * (3 * r + c), v);
+            }
+            for (int c = 0; c < 3; c++) wf(n + kNodePos + 4 * c, rf(mn + kNodePos + 4 * c) - ours[6 + c] * g_holdDist + ours[3 + c] * g_holdUp);
+            wf(o + 0xB0, 1.0f);
         }
     }
     if (g_stop) {
@@ -967,14 +993,17 @@ void p2_program_loaded(const char *name, Bit16u psp) {
 // points should be swapped with the skull mesh and hard points. That way the unknown ship is the skull and every time
 // there's a 'Skull' ship it looks like the priv_d1": the pirates' Skull (type 92, shape 72 skul_d1) flies as shape 93
 // (priv_d1, the game's own little delta-winged fighter, till now the shape of type 124 alone), and type 124 as the
-// skull.  A type's shape is the word at +2 of its record; its hardpoints a row of 19 places (228 bytes; the types
-// with rows listed at d:0xB10C8, the rows at d:0xB1150): 0-7 the guns, 8-9 the engines' flames, 10-18 the rest.  Type
-// 124 has no row, so the Skull's is made for its new shape: the guns at the tips of priv_d1's two nose prongs, the
-// flames at its tail, the rest of the Skull's own places scaled from the skull's box to priv_d1's.
+// skull.  A type's shape is the word at +2 of its record; its hardpoints a record of 19 places (228 bytes; the types
+// with records listed at d:0xB10C8, the records at d:0xB10F0): eight missile launchers, eight guns, the two engines'
+// flames, one more.  Type 124 has no record, so the Skull's is made for its new shape (write_hardpoints).
+enum { kRowTypes = 0xB10C8, kRows = 0xB10F0, kRowSize = 228 };
+void write_hardpoints(Bit32u at, const float rec[19][3]) {
+    for (int n = 0; n < 19; n++) for (int k = 0; k < 3; k++) wf(at + 12 * n + 4 * k, rec[n][k]);
+}
 void ships_setup() {
     const char *mode = getenv("WCP2SHIPS");
     if (mode && !strcmp(mode, "classic")) return;
-    enum { kSkullType = 92, kPrivType = 124, kSkullShape = 72, kPrivShape = 93, kRowTypes = 0xB10C8, kRows = 0xB1150, kRowSize = 228 };
+    enum { kSkullType = 92, kPrivType = 124, kSkullShape = 72, kPrivShape = 93 };
     const Bit32u skull = Dt(kTypes) + kSkullType * kTypeSize, priv = Dt(kTypes) + kPrivType * kTypeSize;
     if ((Bit16s)r16(skull + 2) != kSkullShape || (Bit16s)r16(priv + 2) != kPrivShape) {
         wclog(1, "Privateer 2: the Skull's and the delta's shapes are not where they were (%d, %d): left alone", (Bit16s)r16(skull + 2), (Bit16s)r16(priv + 2));
@@ -985,14 +1014,93 @@ void ships_setup() {
     w16(skull + 2, kPrivShape);
     w16(priv + 2, kSkullShape);
     if (row >= 0) {
-        const Bit32u at = Dt(kRows) + (Bit32u)row * kRowSize;
-        static const float guns[2][3] = { { -0.69f, -0.49f, -2.95f }, { 0.69f, -0.49f, -2.95f } };
-        static const float flames[2][3] = { { -0.45f, 0.30f, 3.30f }, { 0.45f, 0.30f, 3.30f } };
-        static const float box[3] = { 2.12f / 1.80f, 0.91f / 0.43f, 3.55f / 2.28f };
-        for (int g = 0; g < 2; g++) for (int k = 0; k < 3; k++) { wf(at + 12 * g + 4 * k, guns[g][k]); wf(at + 12 * (8 + g) + 4 * k, flames[g][k]); }
-        for (int n = 10; n < 19; n++) for (int k = 0; k < 3; k++) wf(at + 12 * n + 4 * k, rf(at + 12 * n + 4 * k) * box[k]);
+        // (the delta's own places: launchers under the wings and the body, guns at the nose prongs' tips, the flames
+        // at the tail's two nozzles)
+        static const float rec[19][3] = {
+            { -1.20f, 0.20f, 2.00f }, { 1.20f, 0.20f, 2.00f }, { -0.70f, -0.30f, 0.50f }, { 0.70f, -0.30f, 0.50f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+            { -0.69f, -0.49f, -2.95f }, { 0.69f, -0.49f, -2.95f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+            { -0.46f, 0.31f, 3.30f }, { 0.46f, 0.31f, 3.30f }, { 0.00f, -0.40f, 0.80f } };
+        write_hardpoints(Dt(kRows) + (Bit32u)row * kRowSize, rec);
     }
     wclog(1, "Privateer 2: the Skull (type %d) flies as the delta (shape %d), its hardpoints' row %d made for it; type %d as the skull", kSkullType, kPrivShape, row, kPrivType);
+}
+
+// The Kilrathi (the user, 2026-12-22: a heavy fighter "like a jalthi or at least krant" and a Dralthi, made of the
+// game's own ships' pieces; "ml1b_d1 ... with the wings turned backwards is an excellent krant candidate"; the Dralthi
+// "K3": ML03's lobes flattened and rounded either side of an open channel, the Krant's fuselage and canopy between).
+// The game has no room for a ship more: its types' table (136), its shapes' (132) and its hardpoints' rows are full.
+// So: two types the game never makes (125 and 128, fixtures' records of shape 3) become the Krant and the Dralthi,
+// their records copied from two of the game's fighters (91 and 93: their flying, guns, shields, bounty); two shapes
+// are freed for them (86, a decoy's second shape no type uses, and 110, the last of the twelve debris shapes: type 79
+// takes the eleventh's); their files are krant_d1.iff and dralt_d1.iff in KILGEO.IFF (SPACEGEO.IFF and the two
+// models), their colours kiltab.tab in KILTEX.IFF: the program's two archives' names are changed to those when both
+// are on drive C.  Their hardpoints (19 places: eight launchers, eight guns, the engines' two flames, one more)
+// have no row in the table: the row's finder (0x2FC37) is answered for the two types with rows kept in the
+// program's unused space debug screen (image 0x49744..0x49D79: no caller, nothing points at it), where their files'
+// names are too.  The Krant's places are ML1B's own (type 112's row), its wings' fore and aft turned about z = 1.3;
+// the Dralthi's: three guns by the canopy (left, centre, right), the launchers at the lobes' tips, raised (the
+// user's), the flames at the fuselage's tail as scaled and set back.
+enum { kKrantType = 125, kDralthiType = 128, kKrantShape = 86, kDralthiShape = 110, kShapes = 0xB75E4, kRowFinder = 0x2FC37,
+       kLoadouts = 0xB59B0, kDeadCode = 0x49800, kDeadNames = 0x49D00 };
+bool g_kilrathi = false;
+Bit32s g_kilRow[2] = { 0, 0 };
+void kilrathi_setup() {
+    const char *mode = getenv("WCP2SHIPS");
+    if (mode && !strcmp(mode, "classic")) return;
+    if (!DOS_FileExists("C:\\KILGEO.IFF") || !DOS_FileExists("C:\\KILTEX.IFF")) return;
+    const Bit32u types = Dt(kTypes);
+    if ((Bit16s)r16(types + kKrantType * kTypeSize + 2) != 3 || (Bit16s)r16(types + kDralthiType * kTypeSize + 2) != 3
+        || (Bit16s)r16(types + 79 * kTypeSize + 2) != kDralthiShape) {
+        wclog(1, "Privateer 2: the Kilrathi's types and shapes are not where they were: left alone");
+        return;
+    }
+    static const char *const names[2] = { "krant_d1.iff", "dralt_d1.iff" };
+    static const int donors[2] = { 91, 93 }, kinds[2] = { kKrantType, kDralthiType }, shapes[2] = { kKrantShape, kDralthiShape };
+    // (eight launchers, eight guns, the two flames, one more: x, y, z)
+    static const float rows[2][19][3] = {
+        // the Krant: ML1B's own places, those on the wings turned fore and aft about z = 1.3; two guns more at the
+        // nose prongs' tips and two launchers under the body (its record's donor has four guns and six launchers)
+        { { 2.37f, -0.37f, 0.48f }, { -2.37f, -0.37f, 0.48f }, { 1.50f, -0.12f, 1.11f }, { -1.50f, -0.12f, 1.11f }, { 0.40f, -0.10f, 0.50f }, { -0.40f, -0.10f, 0.50f }, { 0, 0, 0 }, { 0, 0, 0 },
+          { 2.00f, -0.12f, 1.61f }, { -2.00f, -0.12f, 1.61f }, { 0.59f, 0.16f, -3.10f }, { -0.59f, 0.16f, -3.10f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+          { 0.75f, 0.00f, 3.20f }, { -0.75f, 0.00f, 3.20f }, { 0.00f, -0.12f, 0.25f } },
+        // the Dralthi (the user: "the 3 gun hardpoints should be near the canopy in the front section... left center
+        // right. missile hardpoints should be at the tips of the wings (raised)"); the flames at the fuselage's tail
+        // (ML1B's, 80% wide, 70% long, set back 1.1)
+        { { 4.20f, 0.25f, 0.00f }, { -4.20f, 0.25f, 0.00f }, { 4.20f, 0.25f, 0.60f }, { -4.20f, 0.25f, 0.60f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+          { -0.68f, 0.15f, 0.05f }, { 0.00f, 0.00f, -0.60f }, { 0.68f, 0.15f, 0.05f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 },
+          { 0.60f, -0.12f, 3.34f }, { -0.60f, -0.12f, 3.34f }, { 0.00f, -0.20f, 1.30f } } };
+    const Bit32s rowsAt = (Bit32s)Dt(kRows), low = (Bit32s)C(kDeadCode);
+    Bit32s first = -((rowsAt - low) / 228);       // (the row number, under zero, whose place is the first at or over the dead code's)
+    while (rowsAt + first * 228 < low) first++;
+    for (int k = 0; k < 2; k++) {
+        g_kilRow[k] = first + k;
+        const Bit32u row = (Bit32u)(rowsAt + g_kilRow[k] * 228), name = C(kDeadNames) + 0x20 * k;
+        write_hardpoints(row, rows[k]);
+        for (size_t i = 0; i <= strlen(names[k]); i++) w8(name + (Bit32u)i, (Bit8u)names[k][i]);
+        // (the type: the donor's record, our shape; the donor's guns and launchers)
+        const Bit32u type = types + (Bit32u)kinds[k] * kTypeSize, donor = types + (Bit32u)donors[k] * kTypeSize;
+        const Bit16u nameId = r16(type);
+        for (int i = 0; i < kTypeSize; i++) w8(type + i, r8(donor + i));
+        w16(type + 2, (Bit16u)shapes[k]);
+        (void)nameId;
+        for (int i = 0; i < 54; i++) w8(Dt(kLoadouts) + (Bit32u)kinds[k] * 54 + i, r8(Dt(kLoadouts) + (Bit32u)donors[k] * 54 + i));
+        // (the Dralthi's guns are three: its donor's fourth left out)
+        if (kinds[k] == kDralthiType) w16(Dt(kLoadouts) + (Bit32u)kinds[k] * 54 + 2 * 13, 0xFFFF);
+        // (the shape: one file, one detail)
+        const Bit32u shape = Dt(kShapes) + 32 * (Bit32u)shapes[k];
+        w32(shape, name);
+        w32(shape + 4, 0);
+        w32(shape + 8, 0);
+        w32(shape + 24, 1);
+    }
+    w16(types + 79 * kTypeSize + 2, kDralthiShape - 1);
+    static const char geo[] = "kilgeo.iff", texn[] = "kiltex.iff";
+    for (size_t i = 0; i < sizeof geo; i++) w8(Dt(0xA0EB8) + (Bit32u)i, (Bit8u)geo[i]);
+    for (size_t i = 0; i < sizeof texn; i++) w8(Dt(0xA0EC5) + (Bit32u)i, (Bit8u)texn[i]);
+    g_places.push_back(C(kRowFinder));
+    g_kilrathi = true;
+    wclog(1, "Privateer 2: the Kilrathi: the Krant is type %d (shape %d, row %d), the Dralthi type %d (shape %d, row %d); KILGEO.IFF and KILTEX.IFF the archives",
+          kKrantType, kKrantShape, g_kilRow[0], kDralthiType, kDralthiShape, g_kilRow[1]);
 }
 
 void p2_tick() {
@@ -1038,6 +1146,7 @@ void p2_tick() {
             else wclog(0, "Privateer 2: the traffic's call %d is not where it was looked for", i);
         }
     }
+    if (getenv("WCP2_SHAPELOG")) g_places.push_back(C(0x3A309));
     if (getenv("WCP2_SPAWNLOG")) {
         g_places.push_back(C(kSpawn));
         g_places.push_back(C(kSpawn2));
@@ -1047,6 +1156,8 @@ void p2_tick() {
     wclog(1, "Privateer 2: the program's code at image + %08x, its data at image + %08x%s", g_codeDelta, g_dataDelta,
           g_skipMovies ? "; the films are passed by (WCP2MOVIES=0)" : "");
     ships_setup();
+    kilrathi_setup();
+    set_watch(true);
 }
 
 void p2_check_hooks(Bit32u eip) {
@@ -1094,6 +1205,22 @@ void p2_check_hooks(Bit32u eip) {
         near_frame();
         aim_frame();
         run_calls();
+        return;
+    }
+    if (g_kilrathi && eip == C(kRowFinder)) {
+        // (the hardpoints' row of a type: edx the type; ours answered here)
+        const int type = (int)reg_edx;
+        if (type == kKrantType || type == kDralthiType) {
+            reg_eax = (Bit32u)g_kilRow[type == kDralthiType];
+            reg_eip = r32(reg_esp);
+            reg_esp += 4;
+        }
+        return;
+    }
+    if (eip == C(0x3A309)) {
+        // (WCP2_SHAPELOG=1: every shape's file loaded: the shape, the detail, the file)
+        char name[20]; for (int k = 0; k < 19; k++) name[k] = (char)r8(reg_ebx + k); name[19] = 0;
+        wclog(1, "P2 shape %d detail %d loaded: %s", (int)r32(reg_esp + 4), (int)reg_ebp, name);
         return;
     }
     if (eip == C(kSpawn) || eip == C(kSpawn2) || eip == C(kDelete)) {
@@ -1338,6 +1465,11 @@ bool p2_script_item(const std::string &item, double t) {
         g_zapClan = 0;
         sscanf(item.c_str() + 7, "%d:%lf:%d", &g_zapClan, &g_zapMs, &g_zapBolts);
         g_zapBolts = std::max(1, std::min(g_zapBolts, 12));
+        return true;
+    }
+    if (item.compare(0, 8, "!p2hold=") == 0) {
+        g_holdType = 0;
+        sscanf(item.c_str() + 8, "%d:%f:%f:%f:%f", &g_holdType, &g_holdDist, &g_holdRate, &g_holdTilt, &g_holdUp);
         return true;
     }
     if (item.compare(0, 8, "!p2stop=") == 0) {
