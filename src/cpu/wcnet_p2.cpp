@@ -841,9 +841,11 @@ void hit_done(int slot, Bit32u eax) {
 }
 
 void p2_hit(int seat, const std::string &target, const std::string &shooter, int damage, int side) {
-    // (not taken: our game not in flight this moment -- a mail, the nav map -- or the ship gone since, or too much queued)
+    // (not taken: our game out of flight ten seconds -- a mail, the nav map -- or the ship gone since, or too much queued)
     if (!g_found || damage <= 0 || damage > 20000) return;
-    if (PIC_FullIndex() - g_lastFrameMs >= 1500) { g_hitsNoFlight++; return; }
+    // (our frames can stop a moment in a flight -- the game loading a ship's shape, a comm's picture: the hit waits in
+    // the queue for the next frame; the table does not change meanwhile, and a new flight empties the queue)
+    if (PIC_FullIndex() - g_lastFrameMs >= 10000) { g_hitsNoFlight++; return; }
     if (g_calls.size() > 48) { g_hitsQueueFull++; return; }
     int slot = -1;
     for (int k = kFirstShip; k < kObjCount && slot < 0; k++) {
