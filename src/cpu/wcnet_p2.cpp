@@ -635,7 +635,11 @@ void log_ships(double t) {
         char id[16] = "";
         for (int k = 0; k < 12; k++) id[k] = (char)r8(o + 4 + k);
         const Bit32u node = r32(o + kObjNode);
-        if (i < kFirstShip && r8(o + kObjHere) == 0) continue;
+        if (i < kFirstShip && r8(o + kObjHere) == 0) {
+            // (a fixture elsewhere: its name and nav alone)
+            wclog(1, "  %3d  fixture type %3d '%-12s' nav %d", i, r16(o), reg_of(i).c_str(), (Bit16s)r16(o + kObjNav));
+            continue;
+        }
         if ((Bit16s)r16(o + 0x1D0) != -1 && i >= kFirstShip) wclog(1, "  (the next: mission slot %d)", (Bit16s)r16(o + 0x1D0));
         wclog(1, "  %3d%s type %3d '%-12s' here %d kind %d clan %d nav %d -> %d target %d life %d node %08x pos %.0f %.0f %.0f", i, puppet_of_slot(i) >= 0 ? "*" : is_traffic_reg(reg_of(i)) ? "t" : " ", r16(o), id,
               r8(o + kObjHere), (Bit16s)r16(o + 0x34), (Bit16s)r16(o + kObjClan), (Bit16s)r16(o + kObjNav), (Bit16s)r16(o + kObjDest),
