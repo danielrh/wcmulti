@@ -1241,7 +1241,9 @@ void on_turret_fire_shot() {
 
 void on_turret_auto_next() {
     Session *s = g_session;
-    if (!s || !s->is_server() || (reg_esi & 0xffff) != (Bit32u)kPlayerSlot) {
+    // (the ship whose turrets fire: SI in WC2.EXE's routine, DI in WCA.EXE's)
+    const Bit32u ship = (g_traits.academy ? reg_edi : reg_esi) & 0xffff;
+    if (!s || !s->is_server() || ship != (Bit32u)kPlayerSlot) {
         return;
     }
     int turret = (Bit16s)mem_readw(SegPhys(ss) + ((reg_ebp - 0x1c) & 0xffff));

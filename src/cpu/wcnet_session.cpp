@@ -1662,6 +1662,14 @@ private:
             c->startView = gunner_view(c);
             return SEAT_READY;
         }
+        if (g_traits.academy && academy_gunner_chosen() && turrets > gunners_in_mission(c)) {
+            // Academy: LightSpeed chosen at the host's console in a ship with
+            // turrets (wcnet_academy.h): the guests man the host's turrets,
+            // the rear one first, before any ship of their own.
+            c->seat = SEAT_GUNNER;
+            c->startView = gunner_view(c);
+            return SEAT_READY;
+        }
         std::vector<int> seats = wing_seats();
         if (std::find(seats.begin(), seats.end(), c->net) != seats.end()) {
             return SEAT_READY;
@@ -1674,7 +1682,7 @@ private:
                 return SEAT_READY;
             }
         }
-        if (seats.empty() && turrets > gunners_in_mission(c)) {
+        if (!g_traits.academy && seats.empty() && turrets > gunners_in_mission(c)) {
             c->seat = SEAT_GUNNER;
             c->startView = gunner_view(c);
             return SEAT_READY;
@@ -1713,7 +1721,7 @@ private:
             }
         }
         if (is_wc2()) {
-            c->seat = turrets > gunners_in_mission(c) ? SEAT_GUNNER : SEAT_DRONE;
+            c->seat = turrets > gunners_in_mission(c) && (!g_traits.academy || academy_gunner_chosen()) ? SEAT_GUNNER : SEAT_DRONE;
             if (c->seat == SEAT_GUNNER) {
                 c->startView = gunner_view(c);
             }

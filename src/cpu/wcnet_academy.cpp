@@ -31,6 +31,7 @@ const char kMagic[4] = { 'W', 'C', 'A', '1' };
 enum { kGauntlet = 0x9FDE };    // word: the flight is a wave of the Gauntlet (seg047:0142)
 
 std::string g_lastFlight;      // a guest: the host's flight as it came last
+bool g_wavePending = false;    // ... and its level and wave are owed to our Gauntlet's first announcement
 unsigned g_flightsTaken = 0;
 
 size_t flight_size() {
@@ -91,6 +92,30 @@ bool academy_write_flight(const std::string &flight) {
     return true;
 }
 
+bool academy_gunner_chosen() {
+    // The console's wingman (dseg:CF42: -1 none, 0 Hobbes, 1 Angel, 2 Maniac, 3 LightSpeed) and the pilot's ship
+    // (dseg:CF40, the SELECT SHIP list's order: 0 Rapier, 1 Broadsword, 2 Epee, 3 Sabre, 4 Morningstar, 5 Ferret,
+    // 6 Crossbow, 7 Wraith, 8 Jrathek: seg021:03D3 makes the ship types 1, 2, 3, 4, 0x29, 0, 0x0F, 0x32, 0x33 of them).
+    enum { kLightSpeed = 3, kBroadsword = 1, kSabre = 3, kCrossbow = 6 };
+    if (!g_traits.academy || DS == 0 || (Bit16s)rd16(0xCF42) != kLightSpeed) {
+        return false;
+    }
+    const Bit16u ship = rd16(0xCF40);
+    return ship == kBroadsword || ship == kSabre || ship == kCrossbow;
+}
+
+bool academy_gunner_flight() {
+    if (!academy_gunner_chosen()) {
+        return false;
+    }
+    // The wingman is mission ship 10: the first nav point's eleventh ship word (seg021:029E) and the player's
+    // wing's first (seg021:009A).  Without them the game spawns no wingman and nothing flies on the wing.
+    wr16((Bit16u)(0x8568 + 0x2f + 2 * 10), 0xffff);
+    wr16(0xBF0C, 0xffff);
+    wclog(1, "Academy: LightSpeed chosen in a ship with turrets: the others man its turrets, LightSpeed's own ship stays home");
+    return true;
+}
+
 bool academy_rewrite_flight() {
     if (g_lastFlight.empty()) {
         return false;
@@ -107,6 +132,23 @@ unsigned academy_flights_taken() {
 
 bool academy_last_flight_gauntlet() {
     return academy_flight_is_gauntlet(g_lastFlight);
+}
+
+void academy_follow_gauntlet() {
+    g_wavePending = academy_flight_is_gauntlet(g_lastFlight);
+}
+
+void academy_take_host_wave() {
+    if (!g_wavePending || g_lastFlight.size() != flight_size()) {
+        return;
+    }
+    g_wavePending = false;
+    // (the wave and the level are the flight's last four bytes: kFlight's last region, dseg:D5CA)
+    const size_t at = g_lastFlight.size() - 4;
+    for (int k = 0; k < 4; k++) {
+        wr8((Bit16u)(0xD5CA + k), (Bit8u)g_lastFlight[at + k]);
+    }
+    wclog(1, "Academy: our Gauntlet begins at the host's level %u wave %u", rd16(0xD5CC), rd16(0xD5CA));
 }
 
 std::string academy_flight_line(int gauntlet) {

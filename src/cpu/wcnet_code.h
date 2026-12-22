@@ -70,7 +70,7 @@ typedef Loc RootLoc;
     /* RetroVega's own: its first call, and the death screen's choice */ \
     X(rvHello) X(restartChoice) \
     /* Wing Commander Academy: the simulator console came back with the pilot's choice */ \
-    X(academyConsole)
+    X(academyConsole) X(academyWave)
 
 #define X(name) extern Loc name;
 WC_CODE_LIST(X)

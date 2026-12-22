@@ -32,6 +32,21 @@ bool academy_rewrite_flight();
 // a wave of the Gauntlet.
 unsigned academy_flights_taken();
 bool academy_last_flight_gauntlet();
+// The gunner's seat (the user, 2026-12-22: "For the broadsword and Sabre gauntlet it would be nice for the second
+// player to be in the turret", "Any broadsword and Sabre mission should have the turret rule", "May as well also
+// include the crossbow with turret gunner as ally", "Can we hook it into the wingman.  Selection menu.  That one of
+// the wingman choices does the turret thing", "Maybe one of the academy only wingmen").  LightSpeed, the wingman
+// only Academy has, chosen at the host's console with a ship that has turrets (Broadsword, Sabre, Crossbow) is the
+// gunner: the guests man the host's turrets, and LightSpeed's own ship does not fly.
+bool academy_gunner_chosen();
+// The host, at its compiler's end, flying with others: the flight's wingman is taken out of its records when
+// LightSpeed is the gunner.  True when it did.
+bool academy_gunner_flight();
+// A guest that followed the host into the Gauntlet from its console: its game starts at level 1 wave 1 and would
+// announce that; the host's level and wave, from the flight that came at the console, are put there before the
+// first wave is read (code::academyWave), once.
+void academy_follow_gauntlet();
+void academy_take_host_wave();
 // One line for the log: the flight's kind, nav point or wave, ships.  The
 // kind is the running game's (-1), or as given (1 the Gauntlet, 0 a built
 // mission: a guest's own word for it can differ from the records it took).
