@@ -35,6 +35,7 @@ const Bit32u kCodeLo = 0x10000, kCodeHi = 0x10000 + 0x87D71, kDataLo = 0xA0000, 
 // Image addresses (code).
 enum {
     kPlayMovie = 0x52344,       // play a film (eax its name, edx, ebx): opened, played (0x5279C), closed
+    kLaunchTest = 0x1224A,      // the rooms' loop, each turn (the lift-off itself is 0x10B76, called by the way out's action at 0x1406E)
     kMovieEsc = 0x52F37,        // in the film's loop: `test al, al` after the Esc key is asked for (nonzero: the film ends)
 };
 
@@ -227,6 +228,7 @@ std::string reg_of(int slot) {
 
 // A type the others are shown: a ship (its type's strategy one of the ships': the fighters', the cargo ships', the
 // clans', the military's)
+bool g_launchWanted = false;
 bool is_ship_type(int type) {
     if (type < 19 || type > 133) return false;
     const int strategy = (Bit16s)r16(Dt(kTypes) + (Bit32u)type * kTypeSize + 4);
@@ -386,8 +388,97 @@ float g_steer[3];
 double g_steerUntil = 0;
 int g_weakType = 0;             // (the rig's !p2weak: the real ships of that type kept at one point of shields and armour)
 int g_huntType = 0;             // (the rig's !p2hunt: the real ships of that type kept after our ship)
+int g_zapClan = 0, g_zapBolts = 12;         // (the rig's !p2zap)
+double g_zapAt = 0, g_zapMs = 700;
+unsigned g_zaps = 0;
+bool g_zapPlaced[0x42];
+// A bolt of ours just made by the game (at our ship, flying as it points): put 10 from the target (a miss gone in a few frames), flying at it
+void zap_bolt(int tag, Bit32u) {
+    const int target = tag / 16, k = tag % 16, me = (int)r32(S() + kPlayerIndex);
+    const Bit32u tn = r32(obj(target) + kObjNode);
+    if (!r16(obj(target)) || !ram(tn, 0x60)) return;
+    for (int i = 0; i < 0x42; i++) {
+        const Bit32u b = S() + 0x22E08 + 0x1C * i, n = r32(b + 4);
+        if (!r16(b) || (Bit16s)r16(b + 8) != me || g_zapPlaced[i] || !ram(n, 0x60)) continue;
+        g_zapPlaced[i] = true;
+        if (r16(b + 0xA) > 8) w16(b + 0xA, 8);
+        // (the side it comes from: twelve ways round)
+        const float a = k * 0.5236f, u[3] = { cosf(a) * 0.8f, 0.6f * ((k & 1) ? 1.f : -1.f), sinf(a) * 0.8f };
+        float speed = 0;
+        for (int c = 0; c < 3; c++) speed += rf(b + 0x10 + 4 * c) * rf(b + 0x10 + 4 * c);
+        speed = sqrtf(speed);
+        // (an upright frame about u: the bolt flies along minus its third row)
+        float r[3] = { u[2], 0, -u[0] }, len = sqrtf(r[0] * r[0] + r[2] * r[2]);
+        for (int c = 0; c < 3; c++) r[c] /= len;
+        const float up[3] = { u[1] * r[2] - u[2] * r[1], u[2] * r[0] - u[0] * r[2], u[0] * r[1] - u[1] * r[0] };
+        for (int c = 0; c < 3; c++) {
+            wf(n + kNodePos + 4 * c, rf(tn + kNodePos + 4 * c) + u[c] * 10);
+            wf(b + 0x10 + 4 * c, -u[c] * speed);
+            wf(n + kNodeMatrix + 4 * c, r[c]);
+            wf(n + kNodeMatrix + 12 + 4 * c, up[c]);
+            wf(n + kNodeMatrix + 24 + 4 * c, u[c]);
+        }
+        return;
+    }
+}
+bool g_followGo = false;
+int g_follow = 0;               // (the rig's !p2follow: 1 after another pilot, else to our mission's nav; 2 our mission's only)
 bool g_stop = false;            // (the rig's !p2stop: our ship's throttle held shut)
 void aim_frame() {
+    if (g_follow) {
+        // (the rig's !p2follow: 1 bound for the nav another pilot flies at; 2 for our mission's nav; 3 for our mission's
+        // once another pilot is at our nav)
+        const Bit32u o = obj((int)r32(S() + kPlayerIndex));
+        const int ours = (Bit16s)r16(o + kObjNav), other = p2_session_follow_nav();
+        int nav = -1;
+        if (g_follow == 1) {
+            nav = other;
+        } else if (g_follow == 2 || other == ours || g_followGo) {
+            g_followGo = true;
+            for (int i = kFirstShip; i < kObjCount && nav < 0; i++) {
+                const Bit32u m = obj(i);
+                if (r16(m) && (Bit16s)r16(m + 0x1D0) != -1 && (Bit16s)r16(m + kObjNav) != ours && !r8(m + kObjHere)) nav = (Bit16s)r16(m + kObjNav);
+            }
+        }
+        if (nav >= 0 && nav != ours && (Bit16s)r16(o + kObjDest) != nav) {
+            w16(o + kObjDest, (Bit16u)nav);
+            wclog(1, "Privateer 2: the rig is bound for nav %d", nav);
+        }
+    }
+    for (int i = 0; i < 0x42; i++) {
+        if (!r16(S() + 0x22E08 + 0x1C * i)) g_zapPlaced[i] = false;
+    }
+    if (g_zapClan && PIC_FullIndex() >= g_zapAt && g_calls.size() < 4) {
+        // (the rig's !p2zap: the nearest hostile ship here shot: a dozen bolts of our ship's, of the strongest gun,
+        // made by the game's own maker and put beside the ship, flying at it -- the game's own collisions and damage
+        // do the rest, in our game or, a copy struck, in its own machine's, as with any bolt of ours)
+        g_zapAt = PIC_FullIndex() + g_zapMs;
+        const int me = (int)r32(S() + kPlayerIndex);
+        const Bit32u mn = r32(obj(me) + kObjNode);
+        int best = -1;
+        float bestD = 1e30f;
+        for (int i = kFirstShip; i < kObjCount; i++) {
+            const Bit32u o = obj(i), n = r32(o + kObjNode);
+            const int type = r16(o);
+            if (i == me || !type || !is_ship_type(type) || !ram(n, 0x60) || !r8(o + kObjHere)) continue;
+            if ((Bit16s)r16(o + kObjClan) < g_zapClan || (r16(o + kObjFlags) & 0x20)) continue;
+            const int pu = puppet_of_slot(i);
+            if (pu >= 0 && (g_puppets[pu].pilot_ship || g_puppets[pu].spent)) continue;
+            float d = 0;
+            for (int k = 0; k < 3; k++) { const float v = rf(n + kNodePos + 4 * k) - rf(mn + kNodePos + 4 * k); d += v * v; }
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best >= 0) {
+            int gun = 0, most = 0;
+            for (int k = 0; k < 9; k++) {
+                const int dmg = (Bit16s)r16(Dt(kBoltDamage) + 12 * k);
+                if (dmg > most) { most = dmg; gun = k; }
+            }
+            std::vector<Bit32u> pushed(3, fbits(0));
+            for (int k = 0; k < g_zapBolts; k++) queue_call(C(kFire), S(), (Bit32u)me, (Bit32u)(0x39 + gun), 0, pushed, zap_bolt, best * 16 + k);
+            g_zaps++;
+        }
+    }
     if (g_stop) {
         const Bit32u o = obj((int)r32(S() + kPlayerIndex));
         wf(o + 0xB0, 0);
@@ -554,6 +645,7 @@ void log_ships(double t) {
     }
     wclog(1, "  bumps (frames of contact, each ship's) %u, with our ship %u; break-offs %u (%s); a ship within 40 of ours %u frames, within 80 %u, the nearest %.0f",
           g_bumps, g_bumpsOurs, g_breakOffs, g_breakOff ? "on" : "classic", g_nearFrames40, g_nearFrames80, g_nearest);
+    wclog(1, "  the player's kills %d; the rig's volleys %u", (int)r32(Dt(kKills)), g_zaps);
     wclog(1, "  shots made here %u, hits told %u, taken %u, copies' bolts ended %u, pilots spared %u; copies' ends run %u, missile hits told %u, damage left to the ship's own game %u, kills credited %u",
           g_shotsMade, g_hitsTold, g_hitsTaken, g_replicaHits, g_spared, g_ends, g_forwarded, g_skippedDamage, g_credits);
 }
@@ -659,6 +751,8 @@ void p2_own_objects(std::vector<P2Obj> &out) {
             const int type = r16(o);
             if (!type || !ram(node, 0x60) || puppet_of_slot(i) >= 0) continue;
             if (i != me && !is_shown_type(type)) continue;
+            // (a mission's ships wait in the table, at no place, until their pilot comes to their nav: not here yet)
+            if (i != me && !r8(o + kObjHere)) continue;
             P2Obj b;
             b.reg = reg_of(i);
             // (a copy whose end runs here is its own machine's to tell)
@@ -860,6 +954,7 @@ void p2_tick() {
     g_places.clear();
     g_places.push_back(C(kPlayMovie));
     g_places.push_back(C(kMovieEsc));
+    g_places.push_back(C(kLaunchTest));
     g_places.push_back(C(kSpaceFrame));
     g_places.push_back(C(kFlight));
     g_places.push_back(C(kFire));
@@ -955,6 +1050,7 @@ void p2_check_hooks(Bit32u eip) {
         g_calls.clear();
         g_inCall = false;
         wclog(1, "Privateer 2: flight %u begins", g_flight);
+        g_launchWanted = false;
         return;
     }
     if (eip == C(kStrategyNext)) {
@@ -1063,6 +1159,23 @@ void p2_check_hooks(Bit32u eip) {
         for (int i = 0; i < 63 && r8(reg_eax + i); i++) name[i] = (char)r8(reg_eax + i), name[i + 1] = 0;
         wclog(2, "Privateer 2: film '%s' (%d, %d) asked from %s%s", name, (int)reg_edx, (int)reg_ebx, name_of(r32(reg_esp)).c_str(),
               g_skipMovies ? ": passed by" : "");
+    } else if (eip == C(kLaunchTest)) {
+        if (g_launchWanted) {       // (the rig's !p2launch: off this planet, wherever its way out is)
+            g_launchWanted = false;
+            // (as the rooms' lift-off does, 0x1404F: at a place of kind 0x23 the plot's mission is started first)
+            reg_esp -= 4;
+            w32(reg_esp, C(kLaunchTest));
+            reg_eip = C(0x10B76);
+            if (r32(Dt(0x121F2C)) == 0x23) {
+                w32(Dt(0xE5A2C), r32(Dt(0x1211A4)));
+                reg_esp -= 4;
+                w32(reg_esp, C(0x10B76));
+                reg_eip = C(0x17B98);
+            }
+            reg_eax = 0;
+            wclog(1, "Privateer 2: the rig lifts off");
+            return;
+        }
     } else if (eip == C(kMovieEsc)) {
         // (the film ended as the player's Esc ends it: opened and closed as ever, its frames not shown)
         if (g_skipMovies) reg_eax |= 1;
@@ -1089,6 +1202,23 @@ bool p2_script_item(const std::string &item, double t) {
     }
     if (item == "!p2ships") {
         log_ships(t);
+        return true;
+    }
+    if (item == "!p2launch") {
+        g_launchWanted = true;      // !p2launch: at a planet, the lift-off (as the way out's double click does)
+        return true;
+    }
+    if (item == "!p2slots") {
+        // !p2slots: the mission slots (d:0x12122C, 0x224 each: +0, +4 running, +8 its number * 4) and the plot's place
+        for (int k = 0; k < 6; k++) {
+            const Bit32u a = Dt(0x12122C) + 0x224 * k;
+            if (!r32(a + 4) && (Bit32s)r32(a + 8) == -1) continue;
+            wclog(1, "key script %.1fs: P2 slot %d: %d run %d number %d (%d) %d %d %d %d; flags %04x %04x %04x %04x", t, k,
+                  (int)r32(a), (int)r32(a + 4), (int)r32(a + 8), (int)r32(a + 8) / 4, (int)r32(a + 0xC), (int)r32(a + 0x10),
+                  (int)r32(a + 0x14), (int)r32(a + 0x18), r16(a + 0x20), r16(a + 0x22), r16(a + 0x24), r16(a + 0x26));
+        }
+        wclog(1, "key script %.1fs: P2 plot: e5a20 %d %d, e4cb0 %x, 121198 %d, 121460 %d", t, (Bit16s)r16(Dt(0xE5A20)),
+              (Bit16s)r16(Dt(0xE5A22)), r32(Dt(0xE4CB0)), (int)r32(Dt(0x121198)), (int)r32(Dt(0x121460)));
         return true;
     }
     if (item.compare(0, 8, "!p2make=") == 0) {
@@ -1128,6 +1258,18 @@ bool p2_script_item(const std::string &item, double t) {
     }
     if (item.compare(0, 8, "!p2hunt=") == 0) {
         g_huntType = atoi(item.c_str() + 8);        // !p2hunt=<type>: the real ships of that type kept after our ship (0: no more)
+        return true;
+    }
+    if (item.compare(0, 10, "!p2follow=") == 0) {
+        g_follow = atoi(item.c_str() + 10);         // !p2follow=<1|2|0>: bound for another pilot's nav (1), our mission's (2); then J
+        return true;
+    }
+    if (item.compare(0, 7, "!p2zap=") == 0) {
+        // !p2zap=<clan>[:<ms>[:<bolts>]]: the nearest ship here of that clan or above (4: the hostile ones) shot by a
+        // dozen bolts of ours made beside it, every so often (0: no more)
+        g_zapClan = 0;
+        sscanf(item.c_str() + 7, "%d:%lf:%d", &g_zapClan, &g_zapMs, &g_zapBolts);
+        g_zapBolts = std::max(1, std::min(g_zapBolts, 12));
         return true;
     }
     if (item.compare(0, 8, "!p2stop=") == 0) {

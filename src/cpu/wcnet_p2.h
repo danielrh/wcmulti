@@ -82,6 +82,7 @@ int p2_adopt(int seat);
 // The session's.
 void p2_session_tick();
 void p2_session_shutdown();
+int p2_session_follow_nav();     // (the rigs': the nav the first other pilot flies at, -1 none)
 bool p2_session_active();       // in a room with somebody
 
 }  // namespace wc

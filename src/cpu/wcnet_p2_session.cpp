@@ -572,6 +572,16 @@ void send_events() {
     }
 }
 
+}   // namespace
+int p2_session_follow_nav() {
+    if (!g_net) return -1;
+    for (int k = 0; k < kP2Seats; k++) {
+        const Remote &r = g_net->remotes[k];
+        if (r.known && r.flying && r.nav >= 0 && PIC_FullIndex() - r.at < kStaleMs) return r.nav;
+    }
+    return -1;
+}
+namespace {
 bool here(const Remote &r, const P2Local &l, double now) {
     return r.known && r.flying && l.flying && r.nav == l.nav && l.nav >= 0 && now - r.at < kStaleMs;
 }

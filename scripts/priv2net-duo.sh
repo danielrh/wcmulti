@@ -7,6 +7,7 @@
 #   scripts/priv2net-duo.sh [seconds] [the host's extra key script] [the guest's]
 #
 #   SAVE=        the saved game (default ../p2saves/GUN.IFF beside this tree: a Straith with two Stream Lasers at Hermes)
+#   HSAVE= GSAVE=  the host's and the guests' own saved games (default SAVE)
 #   PORT=        the TCP port (default 7491)
 #   PLAYERS=3..8 more guests (guest2..: $OUT/guest2 ...), a room of that many seats; G2X= ... their extra key scripts
 #   GUEST_LATE=  seconds the guest starts after the host (default 2)
@@ -26,18 +27,18 @@ click() { awk -v t=$1 -v x=$2 -v y=$3 'BEGIN{printf "%.1f:!mouse=%.4f:%.4f,%.1f:
 route="$(click 14 340 202),$(click 16 451 445),$(click 26 40 240)"
 [ "${ROUTE:-}" = none ] && route=""
 PLAYERS=${PLAYERS:-2}
-COPY=1 SAVE=$SAVE OUT=$OUT/host DOSBOX=$BIN ENV="WCP2MOVIES=0 WCPORT=$PORT WCPLAYERS=$PLAYERS WCCALLSIGN=HOST ${HOSTENV:-}" SHOW=0 \
+COPY=1 SAVE="${HSAVE:-$SAVE}" OUT=$OUT/host DOSBOX=$BIN ENV="WCP2MOVIES=0 WCPORT=$PORT WCPLAYERS=$PLAYERS WCCALLSIGN=HOST ${HOSTENV:-}" SHOW=0 \
     $ROOT/scripts/priv2run.sh $DUR "$route${HX:+${route:+,}$HX}" &
 PIDS=$!
 sleep ${GUEST_LATE:-2}
-COPY=1 SAVE=$SAVE OUT=$OUT/guest DOSBOX=$BIN ENV="WCP2MOVIES=0 WCHOST=127.0.0.1 WCPORT=$PORT WCCALLSIGN=GUEST ${GUESTENV:-}" SHOW=0 \
+COPY=1 SAVE="${GSAVE:-$SAVE}" OUT=$OUT/guest DOSBOX=$BIN ENV="WCP2MOVIES=0 WCHOST=127.0.0.1 WCPORT=$PORT WCCALLSIGN=GUEST ${GUESTENV:-}" SHOW=0 \
     $ROOT/scripts/priv2run.sh $DUR "$route${GX:+${route:+,}$GX}" &
 PIDS="$PIDS $!"
 who="host guest"
 for n in 2 3 4 5 6 7; do
   [ $PLAYERS -gt $n ] || continue
   mkdir -p $OUT/guest$n; x=G${n}X
-  COPY=1 SAVE=$SAVE OUT=$OUT/guest$n DOSBOX=$BIN ENV="WCP2MOVIES=0 WCHOST=127.0.0.1 WCPORT=$PORT WCCALLSIGN=GUEST$n ${GUESTENV:-}" SHOW=0 \
+  COPY=1 SAVE="${GSAVE:-$SAVE}" OUT=$OUT/guest$n DOSBOX=$BIN ENV="WCP2MOVIES=0 WCHOST=127.0.0.1 WCPORT=$PORT WCCALLSIGN=GUEST$n ${GUESTENV:-}" SHOW=0 \
       $ROOT/scripts/priv2run.sh $DUR "$route${!x:+${route:+,}${!x}}" &
   PIDS="$PIDS $!"; who="$who guest$n"
 done
