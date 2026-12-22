@@ -1195,6 +1195,7 @@ message P2State {
     optional uint32 flight = 8;         // its flights so far (a new number: a launch, a load)
     optional bool owner = 9;            // its game makes this nav point's traffic (of two that say so, the lower seat's does)
     repeated sint32 origin = 11 [packed=true];  // its game's origin (the game re-centres on its player: a place is 16 * origin + pos)
+    optional uint32 ram = 12;           // its page's choice: 1 the game's pilots as shipped (classic), 0 or none they break off (the room's: the lowest seat's)
     repeated P2Obj obj = 10;            // its game's real ships there: its own first, then its mission's and its traffic's
 }
 

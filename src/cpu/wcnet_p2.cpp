@@ -376,6 +376,7 @@ const float kBreakAhead = 1.1f;         // the other within this many seconds ah
 const float kBreakNear = 230.0f;        // ... or this near, whatever the speed
 const float kBreakWide = 100.0f;        // ... and this near the ship's line
 bool g_breakOff = true;
+bool g_ownClassic = false;      // (the page's own choice)
 struct Break { double until, turnUntil; float yaw, pitch; float lastDist; int lastWith; };
 Break g_break[kObjCount];
 unsigned g_breakOffs = 0;
@@ -777,6 +778,13 @@ void p2_own_objects(std::vector<P2Obj> &out) {
     }
 }
 
+bool p2_own_classic() { return g_ownClassic; }
+void p2_set_classic(bool classic) {
+    if (g_breakOff == !classic) return;
+    g_breakOff = !classic;
+    wclog(1, "Privateer 2: the game's pilots %s", classic ? "fly as shipped (classic)" : "break off before they ram");
+}
+
 void p2_take_kills(std::vector<P2KillEv> &out) {
     out.swap(g_killsOut);
     g_killsOut.clear();
@@ -929,7 +937,8 @@ void p2_program_loaded(const char *name, Bit16u psp) {
     g_nextScanMs = PIC_FullIndex() + 500;
     g_armedUntilMs = PIC_FullIndex() + 60000;
     const char *ramMode = getenv("WCP2RAM");
-    g_breakOff = !(ramMode && !strcmp(ramMode, "classic"));
+    g_ownClassic = ramMode && !strcmp(ramMode, "classic");
+    g_breakOff = !g_ownClassic;
     memset(g_break, 0, sizeof g_break);
     const char *ff = getenv("WCP2FF");
     g_friendlyFire = ff && ff[0] == '1';

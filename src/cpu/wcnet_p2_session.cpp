@@ -63,9 +63,10 @@ struct Remote {
     int nav, type;
     Bit32u flight;
     bool owner;                     // it says its game makes its nav's traffic
+    bool classic;                   // its page's choice of the game's pilots (the room's is the lowest seat's)
     std::vector<P2Obj> objs;        // its game's ships there (its own first)
     bool shown;                     // its ships are in our flight
-    Remote() : known(false), at(-1e9), flying(false), nav(-1), type(0), flight(0), owner(false), shown(false) {}
+    Remote() : known(false), at(-1e9), flying(false), nav(-1), type(0), flight(0), owner(false), classic(false), shown(false) {}
 };
 
 struct P2Net {
@@ -245,6 +246,7 @@ void take_state(const P2State &st, int seat) {
     r.type = (int)st.type();
     r.flight = st.flight();
     r.owner = st.owner();
+    r.classic = st.ram() == 1;
     int origin[3] = { 0, 0, 0 };
     if (st.origin_size() == 3) {
         // (within the game's universe: a few hundred thousand units a side)
@@ -500,6 +502,7 @@ void send_state(const P2Local &l, double now) {
     st->set_nav(l.nav);
     st->set_type((Bit32u)l.type);
     st->set_flight(l.flight);
+    st->set_ram(p2_own_classic() ? 1 : 0);
     if (l.flying) {
         st->set_owner(g_claim);
         std::vector<P2Obj> objs;
@@ -666,6 +669,13 @@ void p2_session_tick() {
     if (now - g_stateAt >= (l.flying ? kFlyingEveryMs : kIdleEveryMs)) send_state(l, now);
     send_events();
     show_others(l, now);
+    // (the game's pilots, classic or breaking off: the room's choice is its lowest seat's)
+    bool classic = p2_own_classic();
+    for (int k = 0; k < kP2Seats && k < g_net->self; k++) {
+        const Remote &r = g_net->remotes[k];
+        if (r.known && now - r.at < kStaleMs) { classic = r.classic; break; }
+    }
+    p2_set_classic(classic);
     if (g_noticeAt > 0 && now - g_noticeAt > 6000) {
         incoming_text.clear();
         g_noticeAt = -1;
@@ -674,6 +684,7 @@ void p2_session_tick() {
 
 void p2_session_shutdown() {
     p2_set_traffic(true);
+    p2_set_classic(p2_own_classic());
     if (!g_net) return;
     wclog(1, "Privateer 2: session closed");
     delete g_net;

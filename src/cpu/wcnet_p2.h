@@ -80,6 +80,10 @@ void p2_set_traffic(bool on);
 int p2_adopt(int seat);
 
 // The session's.
+// The game's pilots: as shipped (they fly through their target) or breaking off (the default).  The page's own choice
+// (WCP2RAM=classic) alone; in a room the lowest seat's, told by the session.
+bool p2_own_classic();
+void p2_set_classic(bool classic);
 void p2_session_tick();
 void p2_session_shutdown();
 int p2_session_follow_nav();     // (the rigs': the nav the first other pilot flies at, -1 none)

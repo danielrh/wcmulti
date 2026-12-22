@@ -1324,6 +1324,8 @@ function renderMission() {
   $("tvCraftLabel").hidden = $("tvCraftGuestLabel").hidden = !isTvRoom() || one;
   $("tvCraftHost").disabled = $("tvCraftGuest").disabled = !isHost() || running;
   tvCraftOffer();
+  $("p2ClassicLabel").hidden = !isP2();       // (alone too: the game's pilots ram one pilot as well)
+  $("p2Classic").disabled = running;
   $("tvHardLabel").hidden = !isTvRoom() || one;
   $("tvHard").disabled = running;
   // (Raptor: a pilot shot down, alone out or everybody's wave over: the room's lowest seat's word)
@@ -2208,7 +2210,7 @@ function roomOptions(seats) {
 // Into a room; an open room's that is full: the seat of a pilot silent OPEN_CLAIM_MS (gone without leaving: a tab that
 // crashed, a computer asleep), tried four at a time in no order (the first answer out of range says how many seats
 // there are); a room that lets nobody claim is full.
-const OPEN_ROOM_CODE = /^(PRV|PRF|RAP|TV)-/i;
+const OPEN_ROOM_CODE = /^(PRV|PRF|PV2|RAP|TV)-/i;
 async function connectRoom(opts) {
   try {
     return await P2PGame.connect(opts);
@@ -2978,6 +2980,11 @@ $("rapOut").addEventListener("change", () => rapOutSet($("rapOut").value));
 // a group; without it the game's own, as for one (the user, 2026-12-13: "can you keep them to game defaults unless a
 // player chooses a special hard option?").  The lowest seat's word; remembered in this browser.  /tv's #qHard is the
 // same choice.
+// Privateer 2's pilots: breaking off (the default) or as shipped (the user, 2026-12-22: "add the classic option as a
+// checkbox to the room"): WCP2RAM=classic; in a room the lowest seat's word is every game's (P2State.ram).
+const P2_CLASSIC_KEY = "wc:p2Classic";
+try { $("p2Classic").checked = localStorage.getItem(P2_CLASSIC_KEY) === "1"; } catch (e) { /* the default */ }
+$("p2Classic").addEventListener("change", () => { try { localStorage.setItem(P2_CLASSIC_KEY, $("p2Classic").checked ? "1" : "0"); } catch (e) { /* not kept */ } });
 const TV_HARD_KEY = "wc:tvHard";
 try { $("tvHard").checked = localStorage.getItem(TV_HARD_KEY) === "1"; } catch (e) { /* the game's own */ }
 function tvHardSet(on) {
@@ -3288,6 +3295,7 @@ async function start(fromGesture) {
     if (privCrewRoom() && together) env.WCPRIVCREW = "1";
     // (an open room's craft are its lowest seat's word: every pilot's page gives its own menus')
     if (isRap() && together) env.WCRAPOUT = $("rapOut").value;
+    if (isP2() && $("p2Classic").checked) env.WCP2RAM = "classic";
     if (isTv() && together && $("tvHard").checked) env.WCTVHARD = "1";
     if (isTv() && together && (isHost() || comeAndGo())) env.WCTVLOOKS = `${$("tvCraftHost").value},${$("tvCraftGuest").value}`;
     if (cfg.lastname && !solo) env.WCLASTNAME = cfg.lastname;
@@ -3671,6 +3679,7 @@ const isWc1 = () => !!(gameInfo() && (gameInfo().id === "wc1" || gameInfo().id =
 //  src/cpu/wcnet_wch.cpp)
 const wcHiresGame = () => isWc1() || !!(gameInfo() && (gameInfo().id === "wc2" || gameInfo().partOf === "wc2"));
 const isTv = () => !!(gameInfo() && gameInfo().id === "tv");
+const isP2 = () => !!(gameInfo() && gameInfo().id === "priv2");
 const isRap = () => !!(gameInfo() && gameInfo().id === "rap");
 const isDoom = () => !!(gameInfo() && gameInfo().id === "doom");
 const isWolf = () => !!(gameInfo() && gameInfo().id === "wolf");

@@ -515,6 +515,37 @@ function wc3Prepare(FS, root, opts = {}) {
 // Wing Commander IV (GOG's DVD edition, a Windows 95 program): run by the emulator's Win32 layer (W32.COM, src/w32), from
 // the game's folder as GOG installs it (the TRE files, vob\ with the movies kept in the browser's storage: `stream`).
 // WC4GO.BAT the one command.  The game writes WC4.CFG and its saved games (*.WSG) beside it.
+// Privateer 2: The Darkening as GOG installs it (docs/privateer2.md): one folder, DARK.EXE under DOS4GW.EXE, the films
+// in MOVIES\.  GOG keeps the ten save slots apart (__support\save, laid over C: by its launcher; the installer-junk
+// rule drops them) and the game stops without them ("Open failed on file: GAME00.IFF"): each one missing is made as
+// GOG ships it, a 26-byte IFF named EMPTY.  The music is set for a General MIDI card the page has not: MDI.INI is made
+// the Sound Blaster's FM (the game's own SBPRO2.MDI, as its SETSOUND writes it).
+const P2_EMPTY_SAVE = (() => {
+  const b = new Uint8Array(26);
+  b.set(new TextEncoder().encode("FORM"), 0); b[7] = 0x12;
+  b.set(new TextEncoder().encode("SAVENAME"), 8); b[19] = 6;
+  b.set(new TextEncoder().encode("EMPTY"), 20);
+  return b;
+})();
+function p2Prepare(FS, root) {
+  const said = [];
+  let made = 0;
+  for (let n = 0; n < 10; n++) {
+    const path = `${root}/GAME0${n}.IFF`;
+    try { FS.stat(path); } catch (e) { FS.writeFile(path, P2_EMPTY_SAVE); made++; }
+  }
+  if (made) said.push(`${made} empty save slot${made === 1 ? "" : "s"} made (GAME0n.IFF)`);
+  try {
+    FS.stat(`${root}/SBPRO2.MDI`);
+    FS.writeFile(`${root}/MDI.INI`, new TextEncoder().encode(
+      ";\r\n;Privateer: The Darkening. The page's music: the Sound Blaster's FM\r\n;\r\n\r\n" +
+      "DEVICE      Creative Labs Sound Blaster Pro (new version) or Sound Blaster 16\r\nDRIVER      SBPRO2.MDI\r\n" +
+      "IO_ADDR     220h\r\nIRQ         -1\r\nDMA_8_BIT   -1\r\nDMA_16_BIT  -1\r\n"));
+    said.push("MDI.INI: the music on the Sound Blaster's FM (SBPRO2.MDI)");
+  } catch (e) { /* no FM driver among the files: the game's own setting stays */ }
+  return said.join("; ");
+}
+
 function wc4Prepare(FS, root) {
   FS.writeFile(`${root}/WC4GO.BAT`, new TextEncoder().encode("@echo off\r\nc:\r\nw32 wc4dvd.exe\r\n"));
   return "";
@@ -1167,6 +1198,20 @@ const REGISTRY = [
     keys: "<b>Wing Commander IV:</b> in the movies, <kbd>Up</kbd>/<kbd>Down</kbd> (or the mouse) pick a line and <kbd>Enter</kbd> says it, <kbd>Esc</kbd> skips a movie. In flight the mouse, the arrow keys or a joystick steer; <kbd>Space</kbd> (or the left button) fires the guns, <kbd>Enter</kbd> a missile; <kbd>G</kbd> changes the gun, <kbd>M</kbd> the missile; <kbd>+</kbd> and <kbd>-</kbd> the speed, <kbd>Backspace</kbd> stops, <kbd>Tab</kbd> the afterburner; <kbd>T</kbd> targets, <kbd>L</kbd> locks; <kbd>A</kbd> the autopilot, <kbd>N</kbd> the nav map; <kbd>C</kbd> the comms; <kbd>Alt</kbd>+<kbd>O</kbd> the options, <kbd>Alt</kbd>+<kbd>X</kbd> quits.",
     help: "Wing Commander IV, GOG's DVD edition (the Windows 95 program, run by the emulator's own Windows layer). Load GOG's installer: choose (or drop) its three files together, the .exe and the -1.bin and -2.bin beside it (6.9 GB: your browser unpacks it once and keeps the game in its own storage, so it takes a while the first time and needs the room). Esc skips a movie; in a movie's choices Up/Down pick and Enter answers. Two pilots fly together (beta): the multiplayer is Wing Commander III's own code, driven by a table of Wing Commander IV's places. In flight each pilot sees the other as the wingman (Maniac in the first mission), the host's game flies the enemy and every other ship and the guest's copies follow it, and each pilot's guns fire on the other's screen. Not yet: hits and kills decided by one game, missiles, the autopilot, the movies' choices and the rooms led by the host. What is done and what comes next: docs/wc4.md.",
     dosbox: "[dosbox]\nmachine=svga_s3\nmemsize=63\nvmemsize=4\n[dos]\nxms=true\nems=false\numb=true\n" },
+  // Privateer 2: The Darkening (Origin, 1996; GOG's 1.7.0e: DARK.EXE, a Watcom program under DOS4GW, its films 1.5 GB
+  // of .TGV in MOVIES\).  The installer is two files (the .exe and the -1.bin) chosen or dropped together; the films go
+  // to the browser's own storage as they are unpacked (`stream`) and are read from there as the game plays them.
+  // Flown together loosely (docs/privateer2.md, src/cpu/wcnet_p2.cpp: the program found in memory): open rooms of up
+  // to 8, everybody's own game; pilots at the same nav point see each other and each other's ships.
+  { id: "priv2", tag: "PV2", title: "Privateer 2: The Darkening", short: "Privateer 2", detect: ["DARK.EXE"], run: "dark",
+    multiplayer: true, maxSeats: 8, openRooms: true,
+    stream: [/\.TGV$/i], saves: ["GAME0*.IFF"],
+    cycles: 35000, noFlight: true, noRoomOptions: true, screen: [640, 480], prepare: p2Prepare,
+    build: { text: "FOR YOUR PLEASURE" },
+    saveHint: "Saving in a CCN booth (or the game's own menu) writes that slot's file (GAME00.IFF to GAME09.IFF). This browser keeps a copy of each and puts them back the next time you play here; the download is your own backup, and can be restored in another browser.",
+    keys: "<b>Privateer 2 in flight:</b> the mouse steers; the left button fires the guns, <kbd>Enter</kbd> a missile; <kbd>T</kbd> targets, <kbd>G</kbd> the guns' panel, <kbd>N</kbd> the nav map, <kbd>J</kbd> jumps to the nav point picked there (not with a hostile ship near); <kbd>Esc</kbd> skips a film. On a planet the mouse walks: move the pointer to a way out or a person and click.",
+    help: "Privateer 2: The Darkening flown together loosely, in open rooms of up to 8 (the Players box; Private keeps a room out of the lobby): everybody plays their own game, with their own ship, money, saved games and missions, and comes and goes as they like. Load GOG's installer: choose (or drop) both of its files together, the .exe and the -1.bin beside it (1.6 GB: your browser unpacks it once and keeps the films in its own storage, so it may take a few minutes the first time). Pilots flying at the same nav point see each other, each other's hired wingmen and cargo ships, and the ships of each other's missions, and can fight them: your guns' hits count in the game the ship belongs to, and its kill and bounty are yours. One game makes a nav point's traffic (its merchants, patrols and pirates) for everybody there; when that pilot leaves, the next one's takes it over. Two pilots with the same mission each have their own copy of it. The pilots' ships do not hurt or bump each other. The game's own pilots break off before they ram (the room's Classic AI box: as the game shipped, they fly through their target). What is done and what comes next: docs/privateer2.md.",
+    dosbox: "[dosbox]\nmachine=svga_s3\nmemsize=16\n[dos]\nxms=true\nems=true\numb=true\n[sblaster]\nsbtype=sb16\nirq=7\ndma=1\nhdma=5\n" },
   // Armada uses NetBIOS over IPX. GOG includes Novell's DOS driver beside both programs.
   { ...armadaMachine, id: "armada", tag: "ARM", title: "Wing Commander: Armada", short: "Armada",
     detect: ["ARMADA.EXE"], build: { text: "Loading Wing Commander Armada...." }, run: "armada", maxSeats: 2,
