@@ -37,12 +37,17 @@ ROOT = wcmap.ROOT
 DEF = os.path.join(ROOT, "src", "cpu", "wcnet_ds.def")
 GAME_CPP = os.path.join(ROOT, "src", "cpu", "wcnet_game.cpp")
 PORTS_H = os.path.join(ROOT, "src", "cpu", "wcnet_ports.h")
-COLUMNS = ["wc1", "sm2", "wc2", "so1", "so2"]
+COLUMNS = ["wc1", "sm2", "wc2", "so1", "so2", "wca"]
 
 BUILDS = collections.OrderedDict([
     ("sm2", dict(base="wc/WC.EXE", exe="wc/SM2.EXE", base_column="wc1", base_fn="load_wc1_code", title="The Secret Missions 2")),
     ("so1", dict(base="wc2/WC2.EXE", exe="wc2/SO1.EXE", base_column="wc2", base_fn="load_wc2_code", title="Special Operations 1")),
     ("so2", dict(base="wc2/WC2.EXE", exe="wc2/SO2.EXE", base_column="wc2", base_fn="load_wc2_code", title="Special Operations 2")),
+    # Wing Commander Academy: WC2.EXE's engine linked without overlays, so
+    # every place of it is a root place (wca/ is the installed game).
+    # Its code places are written by hand (load_wca_code in wcnet_game.cpp): several of its functions changed
+    # their calling convention, and the story's places have others in their stead.  The report still lists the twins.
+    ("wca", dict(base="wc2/WC2.EXE", exe="wca/WCA.EXE", base_column="wc2", base_fn="load_wc2_code", title="Wing Commander Academy", code=False)),
 ])
 
 # Texts in the data segment that the hooks use as scratch space
@@ -75,6 +80,32 @@ MANUAL = {
     ("so2", "drawnObject"): (0x0BDF, "one vote only; SO2.EXE seg008:0199 mov [0BDF],bx; cmp ax,2 is WC2.EXE seg008:019F (the draw loop)"),
     ("so1", "joyRaw"): (0xA758, "one vote only, and right after joyRange as in WC2.EXE"),
     ("so2", "joyRaw"): (0xA9EE, "one vote only, and right after joyRange as in WC2.EXE"),
+    # WCA.EXE (Wing Commander Academy): compiled for the 386 (a dword where WC2.EXE has two words), so fewer
+    # instructions pair; 15 ship slots and 100 entity slots (WC2.EXE: 10 and 70), so the arrays lie otherwise.
+    ("wca", "setSpeed"): (0x6B7A, "WCA.EXE seg018:0DC0 sub eax,[bx+6B7A] is WC2.EXE ovr114:0E7D sub dx,[bx+5FBE] (the AI's set speed)"),
+    ("wca", "speedLo"): (0x76B0, "two 15-word arrays after shipAiState 7674, as two 10-word ones after WC2.EXE's 6752; 15 dwords and 15 bytes on, gunDamage 76FB"),
+    ("wca", "armorState"): (0x7575, "one vote only; 15 slots of two words after curShield 7539, as WC2.EXE's 66A8 is 10 after 6680"),
+    ("wca", "joyRaw"): (0xA7C2, "one vote only, and right after joyRange as in WC2.EXE"),
+    ("wca", "emsFrameSeg"): (0xA879, "two votes only, and six below the last handle A87F as in WC2.EXE (A913 / A919)"),
+    ("wca", "drawnObject"): (0x0BBB, "one vote only; the draw loop's mov [0BBB],bx; cmp ax,2"),
+    ("wca", "navPointTable"): (0x8568, "the mission compiler seg021:000F writes the nav point's record there (0x47 bytes, its position at +1, twelve ship words at +0x2F); seg020:153F imul ax,0x47 / add ax,8569"),
+    ("wca", "missionShipTable"): (0x85F6, "seg020:1501 imul si,0x3C / add si,85F6 is WC2.EXE ovr116:1D09 add ax,75CE (the spawn)"),
+    ("wca", "playerMissionShip"): (0xBF0A, "seg001:19B9 mov bx,[BF0A] / imul bx,0x3C is WC2.EXE seg001:1C43 mov ax,[C1B4] (the flight loop's first nav point), two below playerWing BF0C"),
+    ("wca", "fieldTable"): (0x46AD, "one vote only, and two after fieldCount 46AB as WC2.EXE's 4429 after 4427"),
+    ("wca", "cockpitMarkers"): (0xB3FA, "seg005:2F59 push dword [B3FA] / push 0 ... push B482 / call far [E032] is WC2.EXE seg005:3598 push [BD66] (the gunsight; 4 and 5 beside it)"),
+    ("wca", "shieldShapes"): (0xB3FE, "seg014:01CC push dword [B3FE] ... push B422 / call far [E032] is WC2.EXE ovr110:01CF push [B3C4] / push [B3C2] (the target display's shield arcs)"),
+    ("wca", "steerStepsX"): (0x00EA, "its contents are there twice (00EA, 9763); the low copy, as WC2.EXE's 00EE"),
+    ("wca", "steerStepsY"): (0x00F6, "its contents are there twice (00F6, 976F); the low copy, as WC2.EXE's 00FA"),
+    # Academy has no campaign: a flight is a nav point of a built mission or a wave of the Gauntlet.  The layer's
+    # "series" and "mission" are the Gauntlet's level and wave (words, 1.. and 1..3; docs/academy.md).
+    ("wca", "currentSeries"): (0xD5CC, "the Gauntlet's level (seg047:015D)"),
+    ("wca", "currentMission"): (0xD5CA, "the Gauntlet's wave (seg047:03C3)"),
+    ("wca", "directSeries"): (0xD5CC, "as currentSeries"),
+    ("wca", "directMission"): (0xD5CA, "as currentMission"),
+}
+# What a build has no such thing as: left 0 without a doubt.
+ABSENT = {
+    "wca": ["shownNames", "savedNames", "campaignState", "pendingScene", "pendingSceneArmed", "pendingSceneTimer", "unknown07A6"],
 }
 # The same for code places: (build, name) -> "seg:off" in that build.
 MANUAL_CODE = {
@@ -145,6 +176,8 @@ class Port(object):
 
     def data(self, name, base):
         """-> (offset, how)"""
+        if name in ABSENT.get(self.build, ()):
+            return 0, "none in this build"
         if (self.build, name) in MANUAL:
             off, how = MANUAL[(self.build, name)]
             return off, "by hand: " + how
@@ -215,6 +248,10 @@ class Port(object):
         nseg, noff, score, told, tnew, exact = t
         out = dict(e, base_addr=base_addr, addr=self.xn.fmt(nseg, noff), score=score, told=told, tnew=tnew, ok=exact and score >= 0.6)
         nidx = int(re.sub(r"\D", "", nseg))
+        if not self.xn.ovr:
+            # a program without overlays: an overlay's function is in the root too
+            out.update(kind="root", npara=self.xn.segs[nidx]["para"], nthunk=0, noff=noff)
+            return out
         if e["kind"] == "root":
             if not nseg.startswith("seg"):
                 return dict(out, ok=False, why="a root place went to an overlay")
@@ -269,8 +306,8 @@ def run(build, write):
         if name is None or vals[base_col] == 0:
             continue
         off, how = port.data(name, vals[base_col])
-        mark = "  " if off else "??"
-        if not off:
+        mark = "  " if off or how == "none in this build" else "??"
+        if mark == "??":
             doubts += 1
         print("%s %-30s %04X -> %04X  %s" % (mark, name, vals[base_col], off, how))
         vals[col] = off
@@ -284,7 +321,7 @@ def run(build, write):
     print("   %d in doubt" % doubts)
     if write:
         write_def(rows)
-    return emit_code(port, places)
+    return emit_code(port, places) if b.get("code", True) else None
 
 
 def main(argv):
@@ -307,7 +344,7 @@ def main(argv):
                     " *  change the base table (or the script's MANUAL_CODE) and run it again.\n"
                     " *  Each line names the place in its own build and, in brackets, in the base.\n */\n")
             for build in BUILDS:
-                if build in parts:
+                if parts.get(build):
                     f.write("// BEGIN %s\n%s// END %s\n" % (build, parts[build], build))
         print("wrote %s and %s" % (os.path.relpath(DEF, ROOT), os.path.relpath(PORTS_H, ROOT)))
     return 0

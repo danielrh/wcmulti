@@ -2,7 +2,7 @@
  *  Data-segment map of the Wing Commander executables: one line per variable
  *  or array the multiplayer layer reads or writes,
  *
- *      WC_DS(name, offset in WC.EXE, SM2.EXE, WC2.EXE, SO1.EXE, SO2.EXE)
+ *      WC_DS(name, offset in WC.EXE, SM2.EXE, WC2.EXE, SO1.EXE, SO2.EXE, WCA.EXE)
  *
  *  with 0 where a game has no such thing or it has not been located yet
  *  (ds::known()).  WC.EXE names follow the IDA database where it had one;
@@ -13,137 +13,139 @@
  *  is WC.EXE built again with a campaign more, and SO1.EXE and SO2.EXE are
  *  WC2.EXE's: their columns are written by scripts/wcport.py, which carries
  *  each offset over from the base build (the comments speak of the base
- *  build's addresses).
+ *  build's addresses).  WCA.EXE (Wing Commander Academy) is WC2.EXE's engine
+ *  linked without overlays, with a mission builder in the story's place: its
+ *  column is written the same way (docs/academy.md).
  */
-WC_DS(missionStatus, 0x00AE, 0x00AE, 0x00B0, 0x00B0, 0x00B0)  // 0=flying, 1=landed, 2=ejected, 3=carrier, 4=dead, 5=exit
-WC_DS(playerCanBeDamaged, 0x00BA, 0x00BA, 0x00C0, 0x00C0, 0x00C0)  // [missionStatus+C]: do_damage ignores slot 0 while zero
-WC_DS(aLoadingWingCom, 0x0187, 0x0181, 0x9FC0, 0x9E72, 0xA112)  // string buffer we reuse as scratch code/data
-WC_DS(aSorryAnErrorHasOccured, 0x0395, 0x03A0, 0x0380, 0x038A, 0x038C)  // 249 byte string buffer we reuse for shellcode
-WC_DS(skipRecRoom, 0x3004, 0x3010, 0x0000, 0x0000, 0x0000)  // word: nonzero sends runHangarMission straight to the barracks
-WC_DS(savedGameLoaded, 0x300C, 0x3018, 0x0000, 0x0000, 0x0000)  // has_loaded_game
-WC_DS(randomSeed, 0x7728, 0x7A4A, 0xA904, 0xA768, 0xA9FE)  // state of the lo..hi random generator (WC.EXE seg034:0006); the game has two more
-WC_DS(commGlobalTxt, 0x8DF8, 0x90E6, 0x0000, 0x0000, 0x0000)  // 80 bytes shown by the VDU comm display
-WC_DS(commTextTimer, 0x8D96, 0x9084, 0x0000, 0x0000, 0x0000)  // [commTextTimer] word: frames the comm line and its face stay (ovr134:0C37 sets it, ovr134:0C42 counts it down)
-WC_DS(commSpeaker, 0x0B04, 0x0A1C, 0x0000, 0x0000, 0x0000)  // [commSpeaker] word: the ship whose line the comm display shows (ovr138:0979)
-WC_DS(commVdu, 0x9F4A, 0xA230, 0x0000, 0x0000, 0x0000)  // [commVdu] the VDU the comm display draws on: its rectangle on the screen is four words at +4 (left, top, right, bottom)
-WC_DS(pilotRecords, 0x98CA, 0x9BB4, 0x0000, 0x0000, 0x0000)  // [pilotRecords] near pointers, one per named pilot (8): his record, with his name at +0xE
-WC_DS(vduText, 0x8E4A, 0x9138, 0x0000, 0x0000, 0x0000)  // [vduText] 160 bytes: what the VDU shows (ovr138:0154)
-WC_DS(pilotLastName, 0x9A42, 0x9D2C, 0x0000, 0x0000, 0x0000)  // 14 bytes
-WC_DS(pilotCallsign, 0x9A50, 0x9D3A, 0x0000, 0x0000, 0x0000)  // 14 bytes
-WC_DS(shownNames, 0x0000, 0x0000, 0x9640, 0x94F2, 0x9792)              // WC2: the names its conversations print: callsign, last name at +0x18, first name at +0x30 ("CALLSIGN", "PCNAME", "FIRSTNAME" until a pilot is entered)
-WC_DS(savedNames, 0x0000, 0x0000, 0x4629, 0x4633, 0x48CF)              // WC2: the same in the saved record: first name, last name at +0x19, callsign at +0x32
-WC_DS(gPositionVector, 0xA9C2, 0xACA8, 0x56FE, 0x5708, 0x59A4)  // 3 x int32 per slot
-WC_DS(entityCullStatus, 0xACC4, 0xAFAA, 0x4768, 0x4772, 0x4A0E)  // word per slot: screen x of the last frame's drawing (0x8001 = culled/inactive)
-WC_DS(entityScreenY, 0xAD44, 0xB02A, 0x47F4, 0x47FE, 0x4A9A)  // [entityScreenY] word per slot: its screen y
-WC_DS(gOrientationRightVector, 0xAEB6, 0xB19C, 0x4D26, 0x4D30, 0x4FCC)  // 3 x int32 per slot
-WC_DS(gOrientationUpVector, 0xB1B6, 0xB49C, 0x506E, 0x5078, 0x5314)  // named "up", but it points to the bottom of the screen
+WC_DS(missionStatus, 0x00AE, 0x00AE, 0x00B0, 0x00B0, 0x00B0, 0x00AE)  // 0=flying, 1=landed, 2=ejected, 3=carrier, 4=dead, 5=exit
+WC_DS(playerCanBeDamaged, 0x00BA, 0x00BA, 0x00C0, 0x00C0, 0x00C0, 0x00C0)  // [missionStatus+C]: do_damage ignores slot 0 while zero
+WC_DS(aLoadingWingCom, 0x0187, 0x0181, 0x9FC0, 0x9E72, 0xA112, 0x982E)  // string buffer we reuse as scratch code/data
+WC_DS(aSorryAnErrorHasOccured, 0x0395, 0x03A0, 0x0380, 0x038A, 0x038C, 0x0322)  // 249 byte string buffer we reuse for shellcode
+WC_DS(skipRecRoom, 0x3004, 0x3010, 0x0000, 0x0000, 0x0000, 0x0000)  // word: nonzero sends runHangarMission straight to the barracks
+WC_DS(savedGameLoaded, 0x300C, 0x3018, 0x0000, 0x0000, 0x0000, 0x0000)  // has_loaded_game
+WC_DS(randomSeed, 0x7728, 0x7A4A, 0xA904, 0xA768, 0xA9FE, 0xA7D2)  // state of the lo..hi random generator (WC.EXE seg034:0006); the game has two more
+WC_DS(commGlobalTxt, 0x8DF8, 0x90E6, 0x0000, 0x0000, 0x0000, 0x0000)  // 80 bytes shown by the VDU comm display
+WC_DS(commTextTimer, 0x8D96, 0x9084, 0x0000, 0x0000, 0x0000, 0x0000)  // [commTextTimer] word: frames the comm line and its face stay (ovr134:0C37 sets it, ovr134:0C42 counts it down)
+WC_DS(commSpeaker, 0x0B04, 0x0A1C, 0x0000, 0x0000, 0x0000, 0x0000)  // [commSpeaker] word: the ship whose line the comm display shows (ovr138:0979)
+WC_DS(commVdu, 0x9F4A, 0xA230, 0x0000, 0x0000, 0x0000, 0x0000)  // [commVdu] the VDU the comm display draws on: its rectangle on the screen is four words at +4 (left, top, right, bottom)
+WC_DS(pilotRecords, 0x98CA, 0x9BB4, 0x0000, 0x0000, 0x0000, 0x0000)  // [pilotRecords] near pointers, one per named pilot (8): his record, with his name at +0xE
+WC_DS(vduText, 0x8E4A, 0x9138, 0x0000, 0x0000, 0x0000, 0x0000)  // [vduText] 160 bytes: what the VDU shows (ovr138:0154)
+WC_DS(pilotLastName, 0x9A42, 0x9D2C, 0x0000, 0x0000, 0x0000, 0x0000)  // 14 bytes
+WC_DS(pilotCallsign, 0x9A50, 0x9D3A, 0x0000, 0x0000, 0x0000, 0x0000)  // 14 bytes
+WC_DS(shownNames, 0x0000, 0x0000, 0x9640, 0x94F2, 0x9792, 0x0000)              // WC2: the names its conversations print: callsign, last name at +0x18, first name at +0x30 ("CALLSIGN", "PCNAME", "FIRSTNAME" until a pilot is entered)
+WC_DS(savedNames, 0x0000, 0x0000, 0x4629, 0x4633, 0x48CF, 0x0000)              // WC2: the same in the saved record: first name, last name at +0x19, callsign at +0x32
+WC_DS(gPositionVector, 0xA9C2, 0xACA8, 0x56FE, 0x5708, 0x59A4, 0x5EFA)  // 3 x int32 per slot
+WC_DS(entityCullStatus, 0xACC4, 0xAFAA, 0x4768, 0x4772, 0x4A0E, 0x4A46)  // word per slot: screen x of the last frame's drawing (0x8001 = culled/inactive)
+WC_DS(entityScreenY, 0xAD44, 0xB02A, 0x47F4, 0x47FE, 0x4A9A, 0x4B0E)  // [entityScreenY] word per slot: its screen y
+WC_DS(gOrientationRightVector, 0xAEB6, 0xB19C, 0x4D26, 0x4D30, 0x4FCC, 0x50EA)  // 3 x int32 per slot
+WC_DS(gOrientationUpVector, 0xB1B6, 0xB49C, 0x506E, 0x5078, 0x5314, 0x559A)  // named "up", but it points to the bottom of the screen
 // (the carrier moves along it when the nose comes up)
-WC_DS(gOrientationFrontVector, 0xB4B6, 0xB79C, 0x53B6, 0x53C0, 0x565C)
-WC_DS(setSpeed, 0xB9F6, 0xBCDC, 0x5FBE, 0x5FC8, 0x6264)  // [gOrientationFrontVector+540] int32 per slot
-WC_DS(damageProperty, 0xBB8E, 0xBE74, 0x5D8E, 0x5D98, 0x6034)  // word per slot: bolt damage / AI timers
-WC_DS(gunDamage, 0xBD0E, 0xBFF4, 0x67AC, 0x67B6, 0x6A52)  // [damageProperty+180] byte per slot, 0..5
-WC_DS(maybeEntityType, 0xBD1A, 0xC000, 0x64AA, 0x64B4, 0x6750)  // word per slot, EntityType
-WC_DS(gunEnergy, 0xBE3A, 0xC120, 0x66F8, 0x6702, 0x699E)  // [maybeEntityType+120] word per slot, recharges to 100
-WC_DS(speedLo, 0xBE6C, 0xC152, 0x677A, 0x6784, 0x6A20)  // [maybeEntityType+152] int32 per slot (lo/hi words)
-WC_DS(commAnimInfo, 0xBE94, 0xC17A, 0x672A, 0x6734, 0x69D0)  // word per slot (1 = has a pilot that talks); the AI reads it as the ship's side: 0 the player's, 1 the enemy's, 2 others (WC2 ovr129:003D compares it with slot 0's)
-WC_DS(engineFlag, 0xBFD6, 0xC2BC, 0x67B6, 0x67C0, 0x6A5C)  // [commAnimInfo+142] byte per slot, 0xff = disabled
-WC_DS(gInstanceShipTypes, 0xBFF8, 0xC2DE, 0x641E, 0x6428, 0x66C4)  // word per slot, index into kShipStats (0x6f bytes each)
-WC_DS(shipStatsHull, 0x49EC, 0x4CBC, 0x0000, 0x0000, 0x0000)  // [kShipStats+10] word per ship type (GameParams.shipStatsSize apart): a capital ship is destroyed when its damagePoints reach it (ovr143:0F11), and burns for a quarter of it (ovr143:1CCF)
-WC_DS(frameCounter, 0xC0B8, 0xC39E, 0x43C3, 0x43CD, 0x4669)  // [gInstanceShipTypes+C0] incremented once per game frame
-WC_DS(damagePoints, 0xC17A, 0xC460, 0x6306, 0x6310, 0x65AC)  // [currentNavPoint+2] word per slot, accumulated hull damage
-WC_DS(currentNavPoint, 0xC178, 0xC45E, 0x441C, 0x4426, 0x46C2)  // word: the nav point the player is at (ovr145:098F sets it up)
-WC_DS(currentMission, 0xC255, 0xC53B, 0x4681, 0x468B, 0x4927)  // byte (WC2: a word, mission 0.. within the series)
-WC_DS(currentSeries, 0xC256, 0xC53C, 0x467F, 0x4689, 0x4925)  // byte (WC2: a word)
-WC_DS(directMission, 0x0000, 0x0000, 0x00D0, 0x00D0, 0x00D0)  // WC2: word, the mission "Origin l s<series> m<mission>" flies (seg001:0330)
-WC_DS(directSeries, 0x0000, 0x0000, 0x00D2, 0x00D2, 0x00D2)  // WC2: word, its series
-WC_DS(pendingCampaign, 0x9D92, 0xA078, 0x0000, 0x0000, 0x0000)  // [pendingCampaign] word: the campaign to fly next (0 Vega, 1 The Secret Missions, 2 Crusade; 0xffff none): the Z<digit> switch and a loaded game set it, runHangarMission takes it over (ovr161:0407)
-WC_DS(statusPilots, 0xC260, 0xC546, 0x0000, 0x0000, 0x0000)  // word per named pilot (8): 0 = alive, else series * 4 + mission of his death
+WC_DS(gOrientationFrontVector, 0xB4B6, 0xB79C, 0x53B6, 0x53C0, 0x565C, 0x5A4A)
+WC_DS(setSpeed, 0xB9F6, 0xBCDC, 0x5FBE, 0x5FC8, 0x6264, 0x6B7A)  // [gOrientationFrontVector+540] int32 per slot
+WC_DS(damageProperty, 0xBB8E, 0xBE74, 0x5D8E, 0x5D98, 0x6034, 0x685A)  // word per slot: bolt damage / AI timers
+WC_DS(gunDamage, 0xBD0E, 0xBFF4, 0x67AC, 0x67B6, 0x6A52, 0x76FB)  // [damageProperty+180] byte per slot, 0..5
+WC_DS(maybeEntityType, 0xBD1A, 0xC000, 0x64AA, 0x64B4, 0x6750, 0x7282)  // word per slot, EntityType
+WC_DS(gunEnergy, 0xBE3A, 0xC120, 0x66F8, 0x6702, 0x699E, 0x75ED)  // [maybeEntityType+120] word per slot, recharges to 100
+WC_DS(speedLo, 0xBE6C, 0xC152, 0x677A, 0x6784, 0x6A20, 0x76B0)  // [maybeEntityType+152] int32 per slot (lo/hi words)
+WC_DS(commAnimInfo, 0xBE94, 0xC17A, 0x672A, 0x6734, 0x69D0, 0x7638)  // word per slot (1 = has a pilot that talks); the AI reads it as the ship's side: 0 the player's, 1 the enemy's, 2 others (WC2 ovr129:003D compares it with slot 0's)
+WC_DS(engineFlag, 0xBFD6, 0xC2BC, 0x67B6, 0x67C0, 0x6A5C, 0x770A)  // [commAnimInfo+142] byte per slot, 0xff = disabled
+WC_DS(gInstanceShipTypes, 0xBFF8, 0xC2DE, 0x641E, 0x6428, 0x66C4, 0x71BA)  // word per slot, index into kShipStats (0x6f bytes each)
+WC_DS(shipStatsHull, 0x49EC, 0x4CBC, 0x0000, 0x0000, 0x0000, 0x0000)  // [kShipStats+10] word per ship type (GameParams.shipStatsSize apart): a capital ship is destroyed when its damagePoints reach it (ovr143:0F11), and burns for a quarter of it (ovr143:1CCF)
+WC_DS(frameCounter, 0xC0B8, 0xC39E, 0x43C3, 0x43CD, 0x4669, 0x4649)  // [gInstanceShipTypes+C0] incremented once per game frame
+WC_DS(damagePoints, 0xC17A, 0xC460, 0x6306, 0x6310, 0x65AC, 0x702A)  // [currentNavPoint+2] word per slot, accumulated hull damage
+WC_DS(currentNavPoint, 0xC178, 0xC45E, 0x441C, 0x4426, 0x46C2, 0x46A0)  // word: the nav point the player is at (ovr145:098F sets it up)
+WC_DS(currentMission, 0xC255, 0xC53B, 0x4681, 0x468B, 0x4927, 0xD5CA)  // byte (WC2: a word, mission 0.. within the series)
+WC_DS(currentSeries, 0xC256, 0xC53C, 0x467F, 0x4689, 0x4925, 0xD5CC)  // byte (WC2: a word)
+WC_DS(directMission, 0x0000, 0x0000, 0x00D0, 0x00D0, 0x00D0, 0xD5CA)  // WC2: word, the mission "Origin l s<series> m<mission>" flies (seg001:0330)
+WC_DS(directSeries, 0x0000, 0x0000, 0x00D2, 0x00D2, 0x00D2, 0xD5CC)  // WC2: word, its series
+WC_DS(pendingCampaign, 0x9D92, 0xA078, 0x0000, 0x0000, 0x0000, 0x0000)  // [pendingCampaign] word: the campaign to fly next (0 Vega, 1 The Secret Missions, 2 Crusade; 0xffff none): the Z<digit> switch and a loaded game set it, runHangarMission takes it over (ovr161:0407)
+WC_DS(statusPilots, 0xC260, 0xC546, 0x0000, 0x0000, 0x0000, 0x0000)  // word per named pilot (8): 0 = alive, else series * 4 + mission of his death
 // The game's joystick (WC.EXE seg019): joy_init(9, 9, 1, 1), called once at startup by ovr160:01D2, looks for a stick on
 // the game port and takes its position then as the centre; seg019:020F reads it (from the timer, seg001:087B) as steps of
 // -9..9 and drops it for good when a reading times out.  SM2.EXE's are WC.EXE's moved by 0x322 (0x2E6 for joyEdges).
 // WC2.EXE has the same library (seg082:000A joy_init(8, 8, 1, 1) from ovr190:0010 at startup, seg082:0213 the reading,
 // the flight's poll seg001:065A), its variables in the same order; it has no flag for a poll that is running.
-WC_DS(joyStick, 0x76D6, 0x79F8, 0xA8D4, 0xA738, 0xA9CE)  // [joyStick] word: the stick read (0 A, 1 B), 0xffff none
-WC_DS(joyLoops, 0x76D8, 0x79FA, 0xA8D6, 0xA73A, 0xA9D0)  // [joyLoops] word: port reads a reading counts up to
-WC_DS(joyPerStep, 0x76DA, 0x79FC, 0xA8D8, 0xA73C, 0xA9D2)  // [joyPerStep] 4 words: counts a step below the centre (x, y), then above it (x, y)
-WC_DS(joyHigh, 0x76E2, 0x7A04, 0xA8E0, 0xA744, 0xA9DA)  // [joyHigh] 4 words: the highest counts taken (x, y), then the lowest (x, y)
-WC_DS(joyCentre, 0x76EA, 0x7A0C, 0xA8E8, 0xA74C, 0xA9E2)  // [joyCentre] 2 words: the counts at rest (x, y)
-WC_DS(joyDead, 0x76EE, 0x7A10, 0xA8EC, 0xA750, 0xA9E6)  // [joyDead] 2 words: steps read as none (x, y)
-WC_DS(joyRange, 0x76F2, 0x7A14, 0xA8F0, 0xA754, 0xA9EA)  // [joyRange] 2 words: steps either side of the centre (x, y)
-WC_DS(joyEdges, 0xD3FA, 0xD6E0, 0xDF32, 0xDD8A, 0xE3B2)  // [joyEdges] 4 words: joy_init's centre - 10 (x, y) and + 10 (x, y)
-WC_DS(joyRaw, 0x76F6, 0x7A18, 0xA8F4, 0xA758, 0xA9EE)  // [joyRaw] 2 words: the last counts read (x, y)
-WC_DS(joyReading, 0x76FA, 0x7A1C, 0xA8F8, 0xA75C, 0xA9F2)  // [joyReading] 3 words a stick: x, y in steps, then its buttons (bit 0 button 1)
-WC_DS(joyPollBusy, 0x00C8, 0x00C8, 0x0000, 0x0000, 0x0000)  // byte: nonzero while the flight's joystick poll runs (seg001:087B, from the timer)
-WC_DS(joyPointerBusy, 0xD584, 0xD86A, 0x0000, 0x0000, 0x0000)  // byte: nonzero while the menus' poll runs (seg039:0184 / 0245: the stick moves the pointer)
-WC_DS(victoryPoints, 0xC280, 0xC566, 0x0000, 0x0000, 0x0000)  // word
-WC_DS(campaignTable, 0x9A88, 0x9D72, 0x0000, 0x0000, 0x0000)  // near pointer: 0x5A bytes per series (series 1 first): +2 missions, +3 points for the winning path; +0xA 0x14 bytes per mission, 16 objective point bytes at its +4
-WC_DS(missileTarget, 0xC284, 0xC56A, 0x6FF4, 0x6FFE, 0x729A)  // [currentCampaign+2] byte per slot
-WC_DS(parentShipForShip, 0xC30E, 0xC5F4, 0x6392, 0x639C, 0x6638)  // byte per slot, 0xff = none
-WC_DS(gMaybeShipRadius, 0xC3B0, 0xC696, 0x627A, 0x6284, 0x6520)  // word per slot
-WC_DS(formationOffset, 0xC1FA, 0xC4E0, 0x0000, 0x0000, 0x0000)  // [formationOffset + 6*slot] 3 words: where the ship flies on its leader (right, up, forward, km), from its record; the autopilot's arrival puts it there (ovr133:0070)
-WC_DS(curShield, 0xC430, 0xC716, 0x6680, 0x668A, 0x6926)  // curShieldMaybe: word[2] per slot (front, rear)
-WC_DS(gShipBoltList, 0xC472, 0xC758, 0x67D4, 0x67DE, 0x6A7A)  // 0x33 bytes per slot: count + 10 x 5-byte gun entries
-WC_DS(tempVector, 0xC6B2, 0xC998, 0x0000, 0x0000, 0x0000)  // scratch vector used by the game
-WC_DS(armorState, 0xC85E, 0xCB44, 0x66A8, 0x66B2, 0x694E)  // armorStateArray: word[4] per slot (front, rear, left, right)
-WC_DS(coreHp, 0xC8B8, 0xCB9E, 0x6E82, 0x6E8C, 0x7128)  // [armorStateArray+5A] byte per slot, starts at 4
-WC_DS(shieldMax, 0xC988, 0xCC6E, 0x6658, 0x6662, 0x68FE)  // shieldMaxMaybe: word[2] per slot
-WC_DS(shipAiState, 0xCA56, 0xCD3C, 0x6752, 0x675C, 0x69F8)  // [comm6to5+E] word per slot, 9 = dying, 8 = ?, 0xffff
-WC_DS(gVelocityVector, 0xCAE2, 0xCDC8, 0x5A46, 0x5A50, 0x5CEC)  // 3 x int32 per slot
-WC_DS(shipStateByte, 0xD1A2, 0xD488, 0x6E8C, 0x6E96, 0x7132)  // [vduModeMaybe+2] byte per slot: pilot set, 8 = Confed pilot
+WC_DS(joyStick, 0x76D6, 0x79F8, 0xA8D4, 0xA738, 0xA9CE, 0xA7A2)  // [joyStick] word: the stick read (0 A, 1 B), 0xffff none
+WC_DS(joyLoops, 0x76D8, 0x79FA, 0xA8D6, 0xA73A, 0xA9D0, 0xA7A4)  // [joyLoops] word: port reads a reading counts up to
+WC_DS(joyPerStep, 0x76DA, 0x79FC, 0xA8D8, 0xA73C, 0xA9D2, 0xA7A6)  // [joyPerStep] 4 words: counts a step below the centre (x, y), then above it (x, y)
+WC_DS(joyHigh, 0x76E2, 0x7A04, 0xA8E0, 0xA744, 0xA9DA, 0xA7AE)  // [joyHigh] 4 words: the highest counts taken (x, y), then the lowest (x, y)
+WC_DS(joyCentre, 0x76EA, 0x7A0C, 0xA8E8, 0xA74C, 0xA9E2, 0xA7B6)  // [joyCentre] 2 words: the counts at rest (x, y)
+WC_DS(joyDead, 0x76EE, 0x7A10, 0xA8EC, 0xA750, 0xA9E6, 0xA7BA)  // [joyDead] 2 words: steps read as none (x, y)
+WC_DS(joyRange, 0x76F2, 0x7A14, 0xA8F0, 0xA754, 0xA9EA, 0xA7BE)  // [joyRange] 2 words: steps either side of the centre (x, y)
+WC_DS(joyEdges, 0xD3FA, 0xD6E0, 0xDF32, 0xDD8A, 0xE3B2, 0xE00A)  // [joyEdges] 4 words: joy_init's centre - 10 (x, y) and + 10 (x, y)
+WC_DS(joyRaw, 0x76F6, 0x7A18, 0xA8F4, 0xA758, 0xA9EE, 0xA7C2)  // [joyRaw] 2 words: the last counts read (x, y)
+WC_DS(joyReading, 0x76FA, 0x7A1C, 0xA8F8, 0xA75C, 0xA9F2, 0xA7C6)  // [joyReading] 3 words a stick: x, y in steps, then its buttons (bit 0 button 1)
+WC_DS(joyPollBusy, 0x00C8, 0x00C8, 0x0000, 0x0000, 0x0000, 0x0000)  // byte: nonzero while the flight's joystick poll runs (seg001:087B, from the timer)
+WC_DS(joyPointerBusy, 0xD584, 0xD86A, 0x0000, 0x0000, 0x0000, 0x0000)  // byte: nonzero while the menus' poll runs (seg039:0184 / 0245: the stick moves the pointer)
+WC_DS(victoryPoints, 0xC280, 0xC566, 0x0000, 0x0000, 0x0000, 0x0000)  // word
+WC_DS(campaignTable, 0x9A88, 0x9D72, 0x0000, 0x0000, 0x0000, 0x0000)  // near pointer: 0x5A bytes per series (series 1 first): +2 missions, +3 points for the winning path; +0xA 0x14 bytes per mission, 16 objective point bytes at its +4
+WC_DS(missileTarget, 0xC284, 0xC56A, 0x6FF4, 0x6FFE, 0x729A, 0x82B3)  // [currentCampaign+2] byte per slot
+WC_DS(parentShipForShip, 0xC30E, 0xC5F4, 0x6392, 0x639C, 0x6638, 0x70F2)  // byte per slot, 0xff = none
+WC_DS(gMaybeShipRadius, 0xC3B0, 0xC696, 0x627A, 0x6284, 0x6520, 0x6F62)  // word per slot
+WC_DS(formationOffset, 0xC1FA, 0xC4E0, 0x0000, 0x0000, 0x0000, 0x0000)  // [formationOffset + 6*slot] 3 words: where the ship flies on its leader (right, up, forward, km), from its record; the autopilot's arrival puts it there (ovr133:0070)
+WC_DS(curShield, 0xC430, 0xC716, 0x6680, 0x668A, 0x6926, 0x7539)  // curShieldMaybe: word[2] per slot (front, rear)
+WC_DS(gShipBoltList, 0xC472, 0xC758, 0x67D4, 0x67DE, 0x6A7A, 0x7737)  // 0x33 bytes per slot: count + 10 x 5-byte gun entries
+WC_DS(tempVector, 0xC6B2, 0xC998, 0x0000, 0x0000, 0x0000, 0x0000)  // scratch vector used by the game
+WC_DS(armorState, 0xC85E, 0xCB44, 0x66A8, 0x66B2, 0x694E, 0x7575)  // armorStateArray: word[4] per slot (front, rear, left, right)
+WC_DS(coreHp, 0xC8B8, 0xCB9E, 0x6E82, 0x6E8C, 0x7128, 0x813C)  // [armorStateArray+5A] byte per slot, starts at 4
+WC_DS(shieldMax, 0xC988, 0xCC6E, 0x6658, 0x6662, 0x68FE, 0x74FD)  // shieldMaxMaybe: word[2] per slot
+WC_DS(shipAiState, 0xCA56, 0xCD3C, 0x6752, 0x675C, 0x69F8, 0x7674)  // [comm6to5+E] word per slot, 9 = dying, 8 = ?, 0xffff
+WC_DS(gVelocityVector, 0xCAE2, 0xCDC8, 0x5A46, 0x5A50, 0x5CEC, 0x63AA)  // 3 x int32 per slot
+WC_DS(shipStateByte, 0xD1A2, 0xD488, 0x6E8C, 0x6E96, 0x7132, 0x814B)  // [vduModeMaybe+2] byte per slot: pilot set, 8 = Confed pilot
 // (player and wingman), 0xff = none; the comms code picks
 // the face and name from it (ovr138:0980, ovr140:0020)
-WC_DS(hullCounter, 0xD22C, 0xD512, 0x67C0, 0x67CA, 0x6A66)  // [vduModeMaybe+8C] byte per slot
-WC_DS(vduStatus10WhenPlayerHitsSmth, 0xD236, 0xD51C, 0x6E96, 0x6EA0, 0x713C)
-WC_DS(systemDamage, 0xD24C, 0xD532, 0x468D, 0x4697, 0x4933)  // [systemDamage] byte per system (9): the player's damage levels, 0..4 (ovr134:0DEC)
-WC_DS(cockpitDamage, 0x8CB2, 0x8FA0, 0xB18E, 0xB08A, 0xB320)  // [cockpitDamage] word per cockpit instrument (4): 1 = broken (ovr134:325E)
-WC_DS(navPointState, 0xD25D, 0xD543, 0x44F2, 0x44FC, 0x4798)  // 8 x 19 bytes: mission tree progress (WC1: objectiveTable + 2, its first record's mission ship byte; the 152 bytes cover the first seven records)
-WC_DS(objectiveTable, 0xD25B, 0xD541, 0x0000, 0x0000, 0x0000)  // WC1: the mission's objectives, 0x19 bytes each (at most 15: the saved game's block D256 is 0x190 bytes): a type word (-1 ends them; 0, 1, 3 met with flag 1, 2 a mission ship kept, escorted or killed, 4 a mission ship's state 3), the mission ship byte at +2, flags at +3 (1 and 4 set in flight; 2 "met", set only by the evaluation ovr139:0000, which runs when the pilot asks the carrier for landing clearance, ovr139:0557), a name at +8; the debriefing (ovr147) and the score (ovr161:018F, a point byte each in campaignTable) read the 2s
-WC_DS(tmDriverSeg, 0x80CA, 0x83EC, 0xA838, 0xA7C8, 0xAA5E)       // WC1: word, the code segment GAMEDAT\TM.DRV was loaded at (its VGA entry; seg091:000F at the game's start): the graphics library, every flight drawing but the turned shapes (wcnet_wch.cpp)
-WC_DS(superTmDriverSeg, 0x7A38, 0x7D5A, 0xDEC4, 0xDDA0, 0xE3C8)  // WC1: word, SUPERTM.DRV's: the turned and scaled shapes (every ship, bolt and missile) and the span copy to the screen
-WC_DS(flightBuffer, 0xA812, 0xAAF8, 0xBD34, 0xBC30, 0xBEC6)      // WC1: the flight's 3D-view buffer, a bitmap record (segment, row table, clip x0 y0 x1 y1): made again at every view switch (ovr159:04B7)
-WC_DS(spaceColour, 0x2E25, 0x2E29, 0x8A91, 0x8977, 0x8C23)       // WC1: byte, the colour the flight's buffer is erased to (each object's box, the target box, the comm text after the span copy)
-WC_DS(cockpitMarkers, 0xA84C, 0xAB32, 0xBD66, 0xBC62, 0xBEF8)    // WC1: far pointer, the cockpit's marker shapes (0 the gunsight at the view's middle, ovr134:27B4; 1 the lock cross; 2 the radar's marker)
-WC_DS(emsFrameSeg, 0x766F, 0x7991, 0xA913, 0xA80F, 0xAAA5)       // WC1: word, the EMS page frame's segment: a shapes pointer that is an EMS handle (segment C000 and up: its logical page in the low bits) comes back from the resolver (seg015:0030; WC2 seg089:0043) as this segment and the same offset
-WC_DS(emsLastShapes, 0x7675, 0x7997, 0xA919, 0xA815, 0xAAAB)     // WC1: far pointer (offset, segment), the last EMS handle the resolver mapped in: what a driver's shapes pointer was before it became emsFrameSeg's (wcnet_wch.cpp, the cockpit's markers)
-WC_DS(leftVdu, 0x9F36, 0xA21C, 0xB458, 0xB354, 0xB5EA)           // WC1: the left VDU's bitmap record on the screen (rightVdu the right one's): its ship pictures are SHAPEs on it (wcnet_wch.cpp, wireframes)
-WC_DS(rightVdu, 0x9F4A, 0xA230, 0xB46C, 0xB368, 0xB5FE)          // WC1: the right VDU's bitmap record on the screen (commVdu's, kept apart: the comm display's code reads that one); WC2 seg005:0C1B (the VDU 1, B458 the VDU 0)
-WC_DS(shieldShapes, 0xA99E, 0xAC84, 0xB3C2, 0xB2BE, 0xB554)      // WC1: far pointer, the target display's shield arcs (ovr137:019C, WC2 ovr110:01CC): index 2n the left arc at strength n, 2n + 1 the right (wcnet_wch.cpp: drawn as lines)
-WC_DS(drawnObject, 0x3C8F, 0x3CDF, 0x0BD1, 0x0BDB, 0x0BDF)       // WC1: word, the slot (twice) the draw loop is drawing (seg006:01D6; WC2 seg008:019F): wcnet_wch.cpp's backgrounds
-WC_DS(objectType, 0xBD1A, 0xC000, 0x64AA, 0x64B4, 0x6750)        // WC1: words per slot, the object's kind for the draw loop (2 and 4 plain shapes; WC1 3 / 4 and WC2 3 / 12 the space's backgrounds, 7 ships)
-WC_DS(navPointTable, 0x687C, 0x6B9E, 0x71DC, 0x71E6, 0x7482)  // [navPoints] 0x4d bytes per nav point; its mission ships are ten words at +0x39
-WC_DS(loadedShipTypes, 0xC13A, 0xC420, 0x45BB, 0x45C5, 0x4861)        // WC1: [loadedShipTypes + 13*i] byte: the ship type loaded in record i (four; 0xff free), then far pointers to its shapes; a spawn copies its type's into the slot (ovr143:02D1), a load gives them to the slots of that type there are (ovr145:04E3); ovr145:0892 is the game's "is it loaded".  WC2: [+ 0x16*i] word (five; -1 free), ovr116:123E; a spawn of a type not loaded makes nothing
-WC_DS(playerMissionShip, 0x9560, 0x984A, 0xC1B4, 0xC0B0, 0xC346)  // [playerMissionShip] word: which mission ship the player flies
-WC_DS(cloakState, 0x0000, 0x0000, 0x70A8, 0x70B2, 0x734E)              // WC2: [cloakState + 2*slot] word: 2 no cloaking device, 1 cloaked, 0 visible
-WC_DS(gunTable, 0xC472, 0xC758, 0x67D4, 0x67DE, 0x6A7A)           // per slot: a count, then a record per gun, type word first (WC1 0x33 bytes, 5 a gun; WC2 0xA1, 10 a gun, 0x0B is a turret)
-WC_DS(cockpitView, 0x0000, 0x0000, 0x0B24, 0x0B2E, 0x0B32)             // WC2: byte, the view F1..F4 chose (0 pilot's; in a turret ship 2 left, 1 right, 3 rear)
-WC_DS(viewKeyState, 0x0000, 0x0000, 0x00DC, 0x00DC, 0x00DC)            // WC2: word the F-key handlers clear before they switch the view
-WC_DS(cameraMode, 0x0000, 0x0000, 0x9389, 0x923B, 0x94DB)              // WC2: word, 4 while the player sits in a turret
-WC_DS(viewRect, 0xA816, 0xAAFC, 0xBD38, 0xBC34, 0xBECA)           // four words, the 3D view's left, top, right, bottom on the 320x200 screen: the cockpit's window (WC1: 0,0,319,104 in a Hornet, ..111 Scimitar, ..86 Raptor, ..69 Rapier; WC2: ..135 Ferret, ..115 Broadsword)
-WC_DS(mouseShift, 0x0000, 0x0000, 0xA337, 0xA1E7, 0xA47D)              // WC2: byte, how far the mouse driver's x is shifted down to a screen x (1; WC1 has the 1 in its code)
-WC_DS(steerStepsX, 0x00D1, 0x00D1, 0x00EE, 0x00EE, 0x00EE)        // words, the pointer's distance from the view's middle at which each step of the turn begins (10, 37, 52, 57, 62; then one no pointer reaches)
-WC_DS(steerStepsY, 0x00DD, 0x00DD, 0x00FA, 0x00FA, 0x00FA)        // the same up and down (5, 18, 27, 35, 38)
-WC_DS(steerInput, 0xC3AA, 0xC690, 0x440E, 0x4418, 0x46B4)         // words, the turn asked for: pitch (down positive), yaw, then roll (WC1: +4); -9..9 from the keys, the mouse's steps are 1..5 and 8 at the view's edge
-WC_DS(steerKeyHeld, 0x89BE, 0x8CE0, 0x0000, 0x0000, 0x0000)       // WC1: word, the frame's input queue holds a "key held" event (seg001:0D73: one for every key down but Ctrl and Alt, posted by seg070:06C7) or a type 5: the game zeroes steerInput's three words only while it is 0, so a released arrow kept turning while Space or Tab was down (steer_keys_held)
-WC_DS(steerStickEvent, 0x89C4, 0x8CE6, 0x0000, 0x0000, 0x0000)    // WC1: word, the frame's queue holds a type 6 event (the stick's): the turn is not zeroed then either
-WC_DS(steerByPointer, 0x00C6, 0x00C6, 0x0000, 0x0000, 0x0000)     // WC1: word, nonzero while the mouse steers (its first move sets it, an arrow clears it): the turn is the pointer's and is not zeroed
-WC_DS(mannedTurret, 0x0000, 0x0000, 0xCD6A, 0xCC3A, 0xCED0)            // WC2: word, which turret that is
-WC_DS(turretBarrels, 0x0000, 0x0000, 0xCDA8, 0xCC78, 0xCF0E)           // WC2: word, the barrel offsets of that turret (0 rear, 1 side)
-WC_DS(turretEnergy, 0x0000, 0x0000, 0xCD5C, 0xCC2C, 0xCEC2)            // WC2: word, the turret guns' energy (100 full, 24 a shot)
-WC_DS(turretCooldown, 0x0000, 0x0000, 0x9022, 0x8ED4, 0x9174)          // WC2: word, frames until the turret fires again
-WC_DS(campaignState, 0x0000, 0x0000, 0xCF3A, 0xCE0A, 0xD432)           // WC2: far pointer to the campaign record (+4 series, +6 mission: what the briefing and the flight load)
-WC_DS(landedOn, 0x662E, 0x6950, 0x0000, 0x0000, 0x0000)                // WC1: word, the slot of the ship landed on (ovr141:1841 with missionStatus = 1; -1 none); the landing sequence draws the carrier from it
-WC_DS(playerWing, 0x0000, 0x0000, 0xC1B6, 0xC0B2, 0xC348)              // WC2: eight words, the mission ships that fly in the player's wing (0xffff: none)
-WC_DS(slotMissionShip, 0xC974, 0xCC5A, 0x6E1E, 0x6E28, 0x70C4)         // [slotMissionShip + 2*slot] word: the mission ship in a slot (WC1: ten words before shieldMax, read from Enyo 1's launch: 1 2 0 3 4; free slots hold 0)
-WC_DS(slotIntelRecord, 0x0000, 0x0000, 0x6E46, 0x6E50, 0x70EC)         // WC2: [slotIntelRecord + 2*slot] word: the slot's record in the table of intelligence records (dseg:C9EE, 81 bytes each), -1 in an empty slot (seg006:1B7A)
-WC_DS(pendingScene, 0x0000, 0x0000, 0x7D9A, 0x7DC0, 0x8058)            // WC2: byte, the in-flight scene a nav point step left pending (0xff none): seg001:0580 plays it 40 frames after it is armed, an autopilot's end at once (ovr107:01CA)
-WC_DS(pendingSceneArmed, 0x0000, 0x0000, 0x7D9F, 0x7DC5, 0x805D)       // WC2: word, nonzero while the pending scene's countdown runs
-WC_DS(pendingSceneTimer, 0x0000, 0x0000, 0x7DA3, 0x7DC9, 0x8061)       // WC2: word, that countdown (the scene plays at 0x28)
-WC_DS(missionShipTable, 0x6E80, 0x71A2, 0x75CE, 0x75D8, 0x7874)  // [missionShips] 0x2a bytes per mission ship, word 0 = ship type
-WC_DS(fieldRockTally, 0x39A4, 0x39F4, 0x8FB2, 0x8E64, 0x9104)  // [fieldRockTally] word: rocks added minus rocks dropped (not an exact count)
-WC_DS(fieldCount, 0xBFF6, 0xC2DC, 0x4427, 0x4431, 0x46CD)  // [fieldCount] word: fields of the current nav point (max 7)
-WC_DS(currentField, 0xC362, 0xC648, 0x44C9, 0x44D3, 0x476F)  // [currentField] word: offset of the field the player is in, 0 = none
-WC_DS(fieldTable, 0xCDF6, 0xD0DC, 0x4429, 0x4433, 0x46CF)  // [fieldTable] 0x14 bytes per field: type, position, radius
-WC_DS(entitiesToDespawn, 0x6610, 0x6932, 0x44CD, 0x44D7, 0x4773)  // 0x14 bytes: the slots of the current field's rocks or mines (0xff = free)
-WC_DS(entitiesToDespawnTargetA, 0x6626, 0x6948, 0x0000, 0x0000, 0x0000)
-WC_DS(playerTarget, 0x662C, 0x694E, 0x468B, 0x4695, 0x4931)  // [entitiesToDespawn+1C]
-WC_DS(unknown07A6, 0x07A6, 0x06AE, 0x441A, 0x4424, 0x46C0)
+WC_DS(hullCounter, 0xD22C, 0xD512, 0x67C0, 0x67CA, 0x6A66, 0x7719)  // [vduModeMaybe+8C] byte per slot
+WC_DS(vduStatus10WhenPlayerHitsSmth, 0xD236, 0xD51C, 0x6E96, 0x6EA0, 0x713C, 0x815A)
+WC_DS(systemDamage, 0xD24C, 0xD532, 0x468D, 0x4697, 0x4933, 0x493D)  // [systemDamage] byte per system (9): the player's damage levels, 0..4 (ovr134:0DEC)
+WC_DS(cockpitDamage, 0x8CB2, 0x8FA0, 0xB18E, 0xB08A, 0xB320, 0xB162)  // [cockpitDamage] word per cockpit instrument (4): 1 = broken (ovr134:325E)
+WC_DS(navPointState, 0xD25D, 0xD543, 0x44F2, 0x44FC, 0x4798, 0x4774)  // 8 x 19 bytes: mission tree progress (WC1: objectiveTable + 2, its first record's mission ship byte; the 152 bytes cover the first seven records)
+WC_DS(objectiveTable, 0xD25B, 0xD541, 0x0000, 0x0000, 0x0000, 0x0000)  // WC1: the mission's objectives, 0x19 bytes each (at most 15: the saved game's block D256 is 0x190 bytes): a type word (-1 ends them; 0, 1, 3 met with flag 1, 2 a mission ship kept, escorted or killed, 4 a mission ship's state 3), the mission ship byte at +2, flags at +3 (1 and 4 set in flight; 2 "met", set only by the evaluation ovr139:0000, which runs when the pilot asks the carrier for landing clearance, ovr139:0557), a name at +8; the debriefing (ovr147) and the score (ovr161:018F, a point byte each in campaignTable) read the 2s
+WC_DS(tmDriverSeg, 0x80CA, 0x83EC, 0xA838, 0xA7C8, 0xAA5E, 0xA832)       // WC1: word, the code segment GAMEDAT\TM.DRV was loaded at (its VGA entry; seg091:000F at the game's start): the graphics library, every flight drawing but the turned shapes (wcnet_wch.cpp)
+WC_DS(superTmDriverSeg, 0x7A38, 0x7D5A, 0xDEC4, 0xDDA0, 0xE3C8, 0xE020)  // WC1: word, SUPERTM.DRV's: the turned and scaled shapes (every ship, bolt and missile) and the span copy to the screen
+WC_DS(flightBuffer, 0xA812, 0xAAF8, 0xBD34, 0xBC30, 0xBEC6, 0xB482)      // WC1: the flight's 3D-view buffer, a bitmap record (segment, row table, clip x0 y0 x1 y1): made again at every view switch (ovr159:04B7)
+WC_DS(spaceColour, 0x2E25, 0x2E29, 0x8A91, 0x8977, 0x8C23, 0x929B)       // WC1: byte, the colour the flight's buffer is erased to (each object's box, the target box, the comm text after the span copy)
+WC_DS(cockpitMarkers, 0xA84C, 0xAB32, 0xBD66, 0xBC62, 0xBEF8, 0xB3FA)    // WC1: far pointer, the cockpit's marker shapes (0 the gunsight at the view's middle, ovr134:27B4; 1 the lock cross; 2 the radar's marker)
+WC_DS(emsFrameSeg, 0x766F, 0x7991, 0xA913, 0xA80F, 0xAAA5, 0xA879)       // WC1: word, the EMS page frame's segment: a shapes pointer that is an EMS handle (segment C000 and up: its logical page in the low bits) comes back from the resolver (seg015:0030; WC2 seg089:0043) as this segment and the same offset
+WC_DS(emsLastShapes, 0x7675, 0x7997, 0xA919, 0xA815, 0xAAAB, 0xA87F)     // WC1: far pointer (offset, segment), the last EMS handle the resolver mapped in: what a driver's shapes pointer was before it became emsFrameSeg's (wcnet_wch.cpp, the cockpit's markers)
+WC_DS(leftVdu, 0x9F36, 0xA21C, 0xB458, 0xB354, 0xB5EA, 0xB432)           // WC1: the left VDU's bitmap record on the screen (rightVdu the right one's): its ship pictures are SHAPEs on it (wcnet_wch.cpp, wireframes)
+WC_DS(rightVdu, 0x9F4A, 0xA230, 0xB46C, 0xB368, 0xB5FE, 0xB422)          // WC1: the right VDU's bitmap record on the screen (commVdu's, kept apart: the comm display's code reads that one); WC2 seg005:0C1B (the VDU 1, B458 the VDU 0)
+WC_DS(shieldShapes, 0xA99E, 0xAC84, 0xB3C2, 0xB2BE, 0xB554, 0xB3FE)      // WC1: far pointer, the target display's shield arcs (ovr137:019C, WC2 ovr110:01CC): index 2n the left arc at strength n, 2n + 1 the right (wcnet_wch.cpp: drawn as lines)
+WC_DS(drawnObject, 0x3C8F, 0x3CDF, 0x0BD1, 0x0BDB, 0x0BDF, 0x0BBB)       // WC1: word, the slot (twice) the draw loop is drawing (seg006:01D6; WC2 seg008:019F): wcnet_wch.cpp's backgrounds
+WC_DS(objectType, 0xBD1A, 0xC000, 0x64AA, 0x64B4, 0x6750, 0x7282)        // WC1: words per slot, the object's kind for the draw loop (2 and 4 plain shapes; WC1 3 / 4 and WC2 3 / 12 the space's backgrounds, 7 ships)
+WC_DS(navPointTable, 0x687C, 0x6B9E, 0x71DC, 0x71E6, 0x7482, 0x8568)  // [navPoints] 0x4d bytes per nav point; its mission ships are ten words at +0x39
+WC_DS(loadedShipTypes, 0xC13A, 0xC420, 0x45BB, 0x45C5, 0x4861, 0x483D)        // WC1: [loadedShipTypes + 13*i] byte: the ship type loaded in record i (four; 0xff free), then far pointers to its shapes; a spawn copies its type's into the slot (ovr143:02D1), a load gives them to the slots of that type there are (ovr145:04E3); ovr145:0892 is the game's "is it loaded".  WC2: [+ 0x16*i] word (five; -1 free), ovr116:123E; a spawn of a type not loaded makes nothing
+WC_DS(playerMissionShip, 0x9560, 0x984A, 0xC1B4, 0xC0B0, 0xC346, 0xBF0A)  // [playerMissionShip] word: which mission ship the player flies
+WC_DS(cloakState, 0x0000, 0x0000, 0x70A8, 0x70B2, 0x734E, 0x83C1)              // WC2: [cloakState + 2*slot] word: 2 no cloaking device, 1 cloaked, 0 visible
+WC_DS(gunTable, 0xC472, 0xC758, 0x67D4, 0x67DE, 0x6A7A, 0x7737)           // per slot: a count, then a record per gun, type word first (WC1 0x33 bytes, 5 a gun; WC2 0xA1, 10 a gun, 0x0B is a turret)
+WC_DS(cockpitView, 0x0000, 0x0000, 0x0B24, 0x0B2E, 0x0B32, 0x0AD2)             // WC2: byte, the view F1..F4 chose (0 pilot's; in a turret ship 2 left, 1 right, 3 rear)
+WC_DS(viewKeyState, 0x0000, 0x0000, 0x00DC, 0x00DC, 0x00DC, 0x00D8)            // WC2: word the F-key handlers clear before they switch the view
+WC_DS(cameraMode, 0x0000, 0x0000, 0x9389, 0x923B, 0x94DB, 0x9813)              // WC2: word, 4 while the player sits in a turret
+WC_DS(viewRect, 0xA816, 0xAAFC, 0xBD38, 0xBC34, 0xBECA, 0xB486)           // four words, the 3D view's left, top, right, bottom on the 320x200 screen: the cockpit's window (WC1: 0,0,319,104 in a Hornet, ..111 Scimitar, ..86 Raptor, ..69 Rapier; WC2: ..135 Ferret, ..115 Broadsword)
+WC_DS(mouseShift, 0x0000, 0x0000, 0xA337, 0xA1E7, 0xA47D, 0xA2F7)              // WC2: byte, how far the mouse driver's x is shifted down to a screen x (1; WC1 has the 1 in its code)
+WC_DS(steerStepsX, 0x00D1, 0x00D1, 0x00EE, 0x00EE, 0x00EE, 0x00EA)        // words, the pointer's distance from the view's middle at which each step of the turn begins (10, 37, 52, 57, 62; then one no pointer reaches)
+WC_DS(steerStepsY, 0x00DD, 0x00DD, 0x00FA, 0x00FA, 0x00FA, 0x00F6)        // the same up and down (5, 18, 27, 35, 38)
+WC_DS(steerInput, 0xC3AA, 0xC690, 0x440E, 0x4418, 0x46B4, 0x4694)         // words, the turn asked for: pitch (down positive), yaw, then roll (WC1: +4); -9..9 from the keys, the mouse's steps are 1..5 and 8 at the view's edge
+WC_DS(steerKeyHeld, 0x89BE, 0x8CE0, 0x0000, 0x0000, 0x0000, 0x0000)       // WC1: word, the frame's input queue holds a "key held" event (seg001:0D73: one for every key down but Ctrl and Alt, posted by seg070:06C7) or a type 5: the game zeroes steerInput's three words only while it is 0, so a released arrow kept turning while Space or Tab was down (steer_keys_held)
+WC_DS(steerStickEvent, 0x89C4, 0x8CE6, 0x0000, 0x0000, 0x0000, 0x0000)    // WC1: word, the frame's queue holds a type 6 event (the stick's): the turn is not zeroed then either
+WC_DS(steerByPointer, 0x00C6, 0x00C6, 0x0000, 0x0000, 0x0000, 0x0000)     // WC1: word, nonzero while the mouse steers (its first move sets it, an arrow clears it): the turn is the pointer's and is not zeroed
+WC_DS(mannedTurret, 0x0000, 0x0000, 0xCD6A, 0xCC3A, 0xCED0, 0xC6B0)            // WC2: word, which turret that is
+WC_DS(turretBarrels, 0x0000, 0x0000, 0xCDA8, 0xCC78, 0xCF0E, 0xC6AE)           // WC2: word, the barrel offsets of that turret (0 rear, 1 side)
+WC_DS(turretEnergy, 0x0000, 0x0000, 0xCD5C, 0xCC2C, 0xCEC2, 0xC6A8)            // WC2: word, the turret guns' energy (100 full, 24 a shot)
+WC_DS(turretCooldown, 0x0000, 0x0000, 0x9022, 0x8ED4, 0x9174, 0x96B0)          // WC2: word, frames until the turret fires again
+WC_DS(campaignState, 0x0000, 0x0000, 0xCF3A, 0xCE0A, 0xD432, 0x0000)           // WC2: far pointer to the campaign record (+4 series, +6 mission: what the briefing and the flight load)
+WC_DS(landedOn, 0x662E, 0x6950, 0x0000, 0x0000, 0x0000, 0x0000)                // WC1: word, the slot of the ship landed on (ovr141:1841 with missionStatus = 1; -1 none); the landing sequence draws the carrier from it
+WC_DS(playerWing, 0x0000, 0x0000, 0xC1B6, 0xC0B2, 0xC348, 0xBF0C)              // WC2: eight words, the mission ships that fly in the player's wing (0xffff: none)
+WC_DS(slotMissionShip, 0xC974, 0xCC5A, 0x6E1E, 0x6E28, 0x70C4, 0x80A6)         // [slotMissionShip + 2*slot] word: the mission ship in a slot (WC1: ten words before shieldMax, read from Enyo 1's launch: 1 2 0 3 4; free slots hold 0)
+WC_DS(slotIntelRecord, 0x0000, 0x0000, 0x6E46, 0x6E50, 0x70EC, 0x80E2)         // WC2: [slotIntelRecord + 2*slot] word: the slot's record in the table of intelligence records (dseg:C9EE, 81 bytes each), -1 in an empty slot (seg006:1B7A)
+WC_DS(pendingScene, 0x0000, 0x0000, 0x7D9A, 0x7DC0, 0x8058, 0x0000)            // WC2: byte, the in-flight scene a nav point step left pending (0xff none): seg001:0580 plays it 40 frames after it is armed, an autopilot's end at once (ovr107:01CA)
+WC_DS(pendingSceneArmed, 0x0000, 0x0000, 0x7D9F, 0x7DC5, 0x805D, 0x0000)       // WC2: word, nonzero while the pending scene's countdown runs
+WC_DS(pendingSceneTimer, 0x0000, 0x0000, 0x7DA3, 0x7DC9, 0x8061, 0x0000)       // WC2: word, that countdown (the scene plays at 0x28)
+WC_DS(missionShipTable, 0x6E80, 0x71A2, 0x75CE, 0x75D8, 0x7874, 0x85F6)  // [missionShips] 0x2a bytes per mission ship, word 0 = ship type
+WC_DS(fieldRockTally, 0x39A4, 0x39F4, 0x8FB2, 0x8E64, 0x9104, 0x96AC)  // [fieldRockTally] word: rocks added minus rocks dropped (not an exact count)
+WC_DS(fieldCount, 0xBFF6, 0xC2DC, 0x4427, 0x4431, 0x46CD, 0x46AB)  // [fieldCount] word: fields of the current nav point (max 7)
+WC_DS(currentField, 0xC362, 0xC648, 0x44C9, 0x44D3, 0x476F, 0x474D)  // [currentField] word: offset of the field the player is in, 0 = none
+WC_DS(fieldTable, 0xCDF6, 0xD0DC, 0x4429, 0x4433, 0x46CF, 0x46AD)  // [fieldTable] 0x14 bytes per field: type, position, radius
+WC_DS(entitiesToDespawn, 0x6610, 0x6932, 0x44CD, 0x44D7, 0x4773, 0x474F)  // 0x14 bytes: the slots of the current field's rocks or mines (0xff = free)
+WC_DS(entitiesToDespawnTargetA, 0x6626, 0x6948, 0x0000, 0x0000, 0x0000, 0x0000)
+WC_DS(playerTarget, 0x662C, 0x694E, 0x468B, 0x4695, 0x4931, 0x493B)  // [entitiesToDespawn+1C]
+WC_DS(unknown07A6, 0x07A6, 0x06AE, 0x441A, 0x4424, 0x46C0, 0x0000)

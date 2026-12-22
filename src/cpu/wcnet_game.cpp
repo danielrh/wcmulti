@@ -32,7 +32,7 @@ GameTraits g_traits = {};
 
 // What each game has (wcnet_game.h).  Wing Commander is paced at 30 frames a
 // second natively (the page's FPS box says 20); Wing Commander II paces itself.
-static GameTraits traits_of(GameId game) {
+static GameTraits traits_of(GameId game, BuildId build) {
     GameTraits t = {};
     switch (game) {
     case GAME_WC1:
@@ -42,6 +42,14 @@ static GameTraits traits_of(GameId game) {
     case GAME_WC2:
         t.seatFromPlayerRecord = true;
         t.turrets = true;
+        if (build == BUILD_WCA) {
+            // Academy is flown side by side: the second pilot takes the
+            // wingman the host chose, or a ship made of the host's own record
+            // (no gunner's or drone's seat), in a room of two as well.
+            t.turrets = false;
+            t.seatsInRoomOfTwo = true;
+            t.academy = true;
+        }
         break;
     case GAME_RV:
         t.wingSeatsByRecords = true;
@@ -70,12 +78,15 @@ static const GameParams kSm2Params = { 0x40, 0x2a, 0, 2, 0x16, 0x17, 0x4d, 0x39,
 // WC2: 70 slots; a mission ship is 0x3c bytes with its class word at +0x15
 // (5 and 6 are fields: ovr116:1D72); nav points are 0x65 bytes
 static const GameParams kWc2Params = { 0x46, 0x3c, 0x15, 2, 5, 6, 0x65, 0x51, 0x35, 0xa1, 10, -1, 0xf3, 9 };
+// Academy: 100 slots, fifteen of them ships; a nav point is 0x47 bytes (no
+// name; its position at +1, twelve ship words at +0x2F: seg021:0261)
+static const GameParams kWcaParams = { 100, 0x3c, 0x15, 2, 5, 6, 0x47, 0x2f, 0x35, 0xa1, 10, -1, 0xf3, 14 };
 Bit16u DS = 0;
 PhysPt DS_OFF = 0;
 static Bit16u g_gamePsp = 0;
 
 namespace ds {
-#define WC_DS(name, wc1, sm2, wc2, so1, so2) Bit16u name = 0;
+#define WC_DS(name, wc1, sm2, wc2, so1, so2, wca) Bit16u name = 0;
 #include "wcnet_ds.def"
 #undef WC_DS
 }  // namespace ds
@@ -90,7 +101,7 @@ WC_CODE_LIST(X)
 // Tables
 
 static void load_ds(BuildId build) {
-#define WC_DS(name, wc1, sm2, wc2, so1, so2) { static const Bit16u at[] = { 0, wc1, sm2, wc2, so1, so2, 0 }; ds::name = at[build]; }
+#define WC_DS(name, wc1, sm2, wc2, so1, so2, wca) { static const Bit16u at[] = { 0, wc1, sm2, wc2, so1, so2, wca, 0 }; ds::name = at[build]; }
 #include "wcnet_ds.def"
 #undef WC_DS
     if (build == BUILD_RV && rv_compatible()) {
@@ -247,6 +258,56 @@ static void load_wc2_code() {
 // The other builds: SM2.EXE, SO1.EXE, SO2.EXE (load_sm2_code, ...).
 #include "wcnet_ports.h"
 
+// WCA.EXE, Wing Commander Academy: WC2.EXE's engine compiled for the 386 and
+// linked without overlays, so every place is in the root image (paragraphs:
+// scripts/wcexe.py -e wca/WCA.EXE segs).  Written by hand from
+// scripts/wcport.py wca's report of the twins, each read against WC2.EXE's
+// (docs/academy.md): the spawning code and despawn became pascal, the story's
+// places (barracks, campaign loop, scenes, the replay key) are not there, and
+// a flight is one nav point of a built mission or one wave of the Gauntlet --
+// the mission compiler (seg021:000F) makes its tables, the flight loop
+// (seg001:193D) flies it and returns.
+static void load_wca_code() {
+    using namespace code;
+    enum { SEG001 = 0x03AC, SEG005 = 0x06EA, SEG006 = 0x0B07, SEG011 = 0x0E3D, SEG018 = 0x1047, SEG020 = 0x1492, SEG021 = 0x163A,
+           SEG029 = 0x1AEA, SEG032 = 0x1F37, SEG033 = 0x2056, SEG036 = 0x22A4, SEG040 = 0x258A, SEG149 = 0x3374 };
+    // ships, damage, weapons (WC2.EXE's overlay 114)
+    root(do_damage, SEG018, 0x1031, 4, true);                // do_damage(src, dst, quantity, vec*)
+    root(delayedDespawn, SEG018, 0x27D4, 2, true);           // destroy(src, ship): wrapper of seg018:2836
+    root(fireGunFromShip, SEG018, 0x354E, 2, true);          // fireGunFromShip(ship, gun)
+    root(aiSetSpeed, SEG018, 0x0D9F, 3, true);               // AI set speed (ship, speed: a dword)
+    // mission spawning (WC2.EXE's overlay 116): pascal here
+    root(outerSpawnShipEntity, SEG020, 0x14EA, 2, true);     // outerSpawnShipEntity(missionShip, navPoint)
+    root(enterNavPoint, SEG020, 0x0DDC, 1, true);            // set up a nav point: loads its ship types, despawns, spawns
+    root(loadNavTypes, SEG020, 0x0CF4, 1, true);             // loadNavTypes(nav point record*)
+    root(despawn, SEG006, 0x1769, 1, true);                  // despawn(ship)
+    // the per-entity AI dispatcher (fighters go on to seg029:1268, ...)
+    root(aiShipThink, SEG036, 0x274D, 1);                    // entity_ai(slot)
+    root(farShipTest1, SEG029, 0x0049);                      // the fighter AI's `cmp ax,3E80h`: a friendly more than 16000 km from the player is removed
+    root(farShipTest2, SEG029, 0x02FC);                      // the same test on a ship with no target
+    // autopilot: it flies to the next nav point and ENDS the flight (missionStatus 1); the next nav point is
+    // another flight (seg028:0063)
+    root(autoAnimation, SEG011, 0x0008, 3);                  // autoAnimation(camShipType, camMode, duration)
+    root(autoAnimationBody, SEG011, 0x000B);                 // after its push bp / mov bp,sp
+    root(autopilotFinished, SEG011, 0x04CE);                 // seg011:015C (the autopilot): the fly-by is over, missionStatus = 1 is next
+    root(cloak, SEG032, 0x0022, 1);                          // cloak(ship)
+    root(uncloak, SEG032, 0x006A, 1);                        // uncloak(ship)
+    root(setView, SEG036, 0x08D5, 2);                        // setView(view, 0)
+    root(clearFields, SEG033, 0x0181);                       // remove the current field's rocks or mines
+    // the flight loop (seg001:193D)
+    root(mainLoopTop, SEG001, 0x1A0E);                       // top of the in-flight frame loop
+    root(statusCheckAfterFrame, SEG001, 0x1A37);             // cmp missionStatus after the frame
+    root(statusCheckAfterKeys, SEG001, 0x1A8F);              // the loop's own test of missionStatus
+    root(autopilotKey, SEG001, 0x0D61);                      // handle_key: the autopilot key's far call
+    root(freeMainMemory, SEG149, 0x0005);                    // the free bytes of the game's own heap
+    root(cockpitPointer, SEG005, 0x2FB3);                    // the frame's last touches: call far [E032] draws the mouse pointer
+    // a flight's beginning and end
+    root(missionStartingDirect, SEG021, 0x0A62);             // the mission compiler's end: the nav point's (or the wave's) tables are made, nothing loaded or spawned yet
+    root(missionEndedDirect, SEG001, 0x1B50);                // the flight loop's return (AX = missionStatus)
+    // the simulator's console (seg040:1C80 runs it, seg040:1D29 is the console itself)
+    root(academyConsole, SEG040, 0x1C93);                    // the console came back, AX = what was chosen: 2 fly the mission built, 0x50 the Gauntlet (0 go on, 1 leave)
+}
+
 // RV.EXE, the new game (retrovega/): its RVHOOK thunks and sites, at the
 // offsets generated from its interface (wcnet_rv.h), all in the root image's
 // first paragraph; bound only when the interface check passed (an RV.EXE of
@@ -314,6 +375,8 @@ static const KnownGame kGames[] = {
     // SO3.EXE is SO2.EXE with its data-file number set to 3 (so3/build.py):
     // the same code, the same tables, the Culloden campaign's files.
     { GAME_WC2, BUILD_SO2, "SO3.EXE", 0x1924, 0x025A, "Loading WC2 - SPECIAL OPERATIONS 2", "Wing Commander II: Special Operations 3 (Culloden)", load_so2_code },
+    // Wing Commander Academy: Wing Commander II's engine with a mission builder and the Gauntlet for a story.
+    { GAME_WC2, BUILD_WCA, "WCA.EXE", 0x33B9, 0x024B, "Loading WING COMMANDER Academy", "Wing Commander Academy", load_wca_code },
     // RV.EXE: DGROUP's paragraph moves with its code size, so dgroupPara is
     // read from the image (RVHOOK's relocated word; game_program_loaded).
     { GAME_RV, BUILD_RV, "RV.EXE", 0, 0x0400, "Loading RETROVEGA", "RetroVega", load_rv_code },
@@ -341,9 +404,9 @@ static void set_game(const KnownGame *game, Bit16u loadSeg, Bit16u psp, Bit16u d
     DS = game ? (Bit16u)(loadSeg + dgroupPara) : 0;
     DS_OFF = (PhysPt)DS * 0x10;
     load_ds(g_build);
-    g_params = g_game == GAME_WC2 ? kWc2Params : g_build == BUILD_SM2 ? kSm2Params
+    g_params = g_build == BUILD_WCA ? kWcaParams : g_game == GAME_WC2 ? kWc2Params : g_build == BUILD_SM2 ? kSm2Params
                : g_build == BUILD_RV ? rv_params() : kWc1Params;
-    g_traits = traits_of(g_game);
+    g_traits = traits_of(g_game, g_build);
     clear_code();
     if (game) {
         game->loadCode();

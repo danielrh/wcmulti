@@ -152,7 +152,7 @@ void read_env() {
 
 bool usable() {
     return ((is_wc1() && (g_build == BUILD_WC1 || g_build == BUILD_SM2)) ||
-            (is_wc2() && (g_build == BUILD_WC2 || g_build == BUILD_SO1 || g_build == BUILD_SO2))) && DS &&
+            (is_wc2() && (g_build == BUILD_WC2 || g_build == BUILD_SO1 || g_build == BUILD_SO2 || g_build == BUILD_WCA))) && DS &&
            ds::known(ds::tmDriverSeg) && ds::known(ds::superTmDriverSeg) && ds::known(ds::flightBuffer);
 }
 

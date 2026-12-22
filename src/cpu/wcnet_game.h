@@ -38,6 +38,7 @@ enum BuildId {
     BUILD_WC2,  // WC2.EXE
     BUILD_SO1,  // SO1.EXE: Special Operations 1
     BUILD_SO2,  // SO2.EXE: Special Operations 2
+    BUILD_WCA,  // WCA.EXE: Wing Commander Academy (WC2's engine without overlays, a mission builder for a story)
     BUILD_RV,   // RV.EXE: its DS from RVHOOK, its data map and places generated from its interface (wcnet_rv.h)
 };
 
@@ -72,7 +73,7 @@ struct GameTraits {
     bool seatsInRoomOfTwo;      // a room of two seats its guest as a room of three does (a real wingman, else a ship
                                 // made for it), not by plan_seat_of_two's slot 1: RV
     bool seatFromPlayerRecord;  // with no wingman record to copy, a made seat copies the player's own: WC2, RV
-    bool turrets;               // gunner and drone seats: WC2
+    bool turrets;               // gunner and drone seats: WC2 (not Academy)
     bool puppets;               // ships flown elsewhere are marked in the game (rvController, rvFlags): RV
     bool missionTables;         // the host's compiled mission records go with the briefing: RV
     bool carrierLostEnd;        // missionStatus 6, the carrier lost, is a shared ending: RV
@@ -84,6 +85,8 @@ struct GameTraits {
     bool chatInBlock;           // a chat line goes into the game's fixed block (commGlobalTxt, commSpeaker, a count in
                                 // commTextTimer) for the game to show where it is, rooms or flight: no call, no
                                 // overlay: RV
+    bool academy;               // Wing Commander Academy: no campaign, a flight is a nav point of a built mission or
+                                // a wave of the Gauntlet, and its tables go with the briefing (wcnet_academy.cpp)
     int defaultFps;             // frames a second the hooks pace a flight at (WCFPS overrides; 0: the game's own)
 };
 extern GameTraits g_traits;
