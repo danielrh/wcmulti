@@ -3,7 +3,7 @@
 import os, sys, struct, colorsys, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import br3d
-WORK = os.environ.get('P2SHIPS', os.path.expanduser('~/dev/p2ships/work'))    # geo/, tex/ (big.py's output), flight.pal
+WORK = os.environ.get('P2SHIPS', os.path.expanduser('~/dev/p2ships/work'))
 T = WORK + '/tex/'
 PAL = np.frombuffer(open(WORK + '/flight.pal', 'rb').read(), np.uint8).reshape(256, 3).astype(float)
 _pm = {}
@@ -16,7 +16,7 @@ def pixmap(name):
     return _pm[name]
 def nearest(rgb):
     return int(((PAL - np.array(rgb)) ** 2).sum(1).argmin())
-def kilrathi_tab(base='game', brown=(0.80, 0.56, 0.32), red=(0.95, 0.10, 0.06), sat_min=0.42):
+def kilrathi_tab(base='game', brown=(1.00, 0.74, 0.46), red=(1.0, 0.12, 0.07), sat_min=0.42, gain=1.7):
     # each texel colour of the base table at each shade: its brightness on an earthy brown ramp; a strongly coloured
     # one (the donor's painted stripes and marks) on a red ramp
     b = pixmap(base); out = np.zeros_like(b); rows = b.shape[0]
@@ -27,7 +27,7 @@ def kilrathi_tab(base='game', brown=(0.80, 0.56, 0.32), red=(0.95, 0.10, 0.06), 
     for r in range(rows):
         col = PAL[b[r]] / 255.0; lum = col @ np.array([0.30, 0.59, 0.11])
         for i in range(256):
-            k = min(1.0, lum[i] * 1.25)
+            k = min(1.0, lum[i] * gain)
             c = np.array(red if accent[i] else brown) * k * 255
             out[r, i] = nearest(c)
     return out

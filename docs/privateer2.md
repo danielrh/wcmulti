@@ -146,24 +146,60 @@ the host's box: PRIV2 DUO OK).
 
 ## 6a. The ships' looks (WCP2SHIPS=classic: the game's own)
 
-The pirates' Skull (type 92, shape 72 `skul_d1`) flies as shape 93 (`priv_d1`, the delta), and type 124 (till now the
-only user of that shape) as the skull: the words at +2 of the two types' records swapped at the program's finding.
-The Skull's hardpoints' row (d:0xB1150, 228 bytes a row, 19 places: 0-7 guns, 8-9 the engines' flames; the types with
-rows at d:0xB10C8) is made for the new shape.  The shapes' table: d:0xB75E4, 132 of 32 bytes (three files' names, the
-details' distances).  New ships from the game's own models (a Krant, a Dralthi): scripts/p2ships, not in the game yet.
+**The hardpoints.**  A ship type's places are a record of 19 points (228 bytes) from d:0xB10F0: eight missile
+launchers, eight guns, the two engines' flames, one more; the types with records are listed at d:0xB10C8 (38: the
+table is full), the record's number found by 0x2FC37 (S, type).  A type's loadout is 27 words from d:0xB59B0 + 54 a
+type: the launchers' missiles from word 1, the guns from word 10.  A type's shape is the word at +2 of its record
+(d:0xB32C8, 0x48 each); the shapes' table d:0xB75E4, 132 of 32 bytes (three files' names, the details' distances,
+the details' count).  A model is loaded by 0x3A309 (WCP2_SHAPELOG=1 names each).
 
-## 6b. Not yet
+**The Skull and the delta** (the user: "every time there's a 'Skull' ship it looks like the priv_d1"): type 92 (shape 72
+`skul_d1`) flies as shape 93 (`priv_d1`), type 124 as the skull; the Skull's record is made for the delta: launchers
+under its wings and body, guns at its nose prongs' tips, flames at its tail's nozzles.
 
+**The Kilrathi** (the user's choices from pictures: the Krant = ML1B "with the wings turned backwards", brown with red
+paint; the Dralthi "K3" = ML03's two lobes flattened and rounded to half discs either side of an open channel, the
+Krant's fuselage and canopy between; "the 3 gun hardpoints should be near the canopy in the front section... left
+center right. missile hardpoints should be at the tips of the wings (raised)").
+
+* The files are made on each machine from its own game (src/cpu/wcnet_p2_ships.cpp, at the program's finding):
+  KILGEO.IFF = SPACEGEO.IFF and `krant_d1.iff`, `dralt_d1.iff`; KILTEX.IFF = SPACETEX.IFF and `kiltab.iff`, a shade
+  table (brown by brightness, the donors' red, orange and yellow paint red).  The program's two archives' names are
+  changed to those.  Every face is the tools' (scripts/p2ships: 234 and 452, compared).
+* No room in the game's tables, so: types 125 and 128 (space labs' records no mission makes) take two fighters'
+  records and loadouts (91 the Krant: four guns, six launchers; 93 the Dralthi: its fourth gun left out); shapes 86
+  (a decoy's second shape, used by no type) and 110 (the twelfth debris shape: type 79 shows the eleventh's) are
+  theirs; their files' names and their two hardpoint records are kept in the program's unused space debug screen
+  (image 0x49744..0x49D79: no caller), the record's finder answered for the two types.
+* Their pilot is the game's faceless one (0x70): no comm picture, no voice.
+* **Kilrathi space**: nav points 196, 197, 198 and 221 to 224 (no mission's script names them; the far side of the
+  map; the first is the game's emptiest lane).  Come to one, the game that makes the nav's traffic makes by chance
+  (35 to 70 in 100) one to three Dralthi, a Krant with them 35 in 100, hostile, as traffic.
+* Rig aids: `!p2kil=<dralthi>:<krant>` (a patrol now), `WCP2KILALL=1` (every nav a lane), `!p2hold=<type>:<distance>`
+  (ships of a type held before the cockpit and turned).
+
+## 6b. The missions' scripts and texts
+
+A mission file (MISSIONM.IFF the plot's, MISSIONR.IFF the random encounters', MISSION0..9.IFF the booths' hundred
+jobs) has for each mission four scripts (chunks nnnA..D) of dword commands, 41 kinds (the handlers' table d:0xA7B6C):
+1 = at nav n, 3 = make a ship (type, strategy, ... nine arguments), 4 four arguments, 2 the end; and a TEXT chunk:
+the tree's offset, the strings' count, each string's byte offset and used bits, a Huffman tree (a dword, the nodes'
+top + 1, the root; a node's child for a 1 bit, then for a 0 bit; under 256 a character, 255 the end), the bits from
+each byte's top (0x51332).  scripts/p2ships/missnav.py and p2text.py read them.  The scripts name about 104 of the
+226 nav points for certain.
+
+## 6c. Not yet
+
+* A Kilrathi job on a booth's board near their lanes (the user's wish): one of the hundred jobs made over (its text
+  coded again with the file's tree, its script's nav and ships changed) in a file made beside the game's.
 * The 27 saved games whose missions start with a talk on a planet.  A pilot's own ship destroyed: the others see it
-  vanish, not explode.  The others' ships move at the tellings' rate (20 a second), not smoothed.  Cargo pods, escape
-  pods and tractoring are each game's own.  Missiles between machines: in the code, not measured.
-* The Krant and the Dralthi in the game; Kilrathi sectors (the nav points' table, d:0xB90E0, is 226 of 20 bytes with
-  other data straight after it: a new nav point means moving the table and every reference to it, or giving outlying
-  nav points of the game's own a Kilrathi traffic through the traffic's hook).
+  vanish, not explode.  A destroyed ship's wreck is each game's own (a copy's end makes one more, told for a
+  moment).  The others' ships move at the tellings' rate, not smoothed.  Pods and tractoring each game's own.
+  Missiles between machines: not measured.
 
 ## 7. The rigs' aids
 
-`WCP2MOVIES=0` (films ended at once), `WCP2_SPAWNLOG=1`, `WCP2FF=1`, `WCP2RAM=classic`, `WCP2SHIPS=classic`.  Key-script items: `!p2ships`
+`WCP2MOVIES=0` (films ended at once), `WCP2_SPAWNLOG=1`, `WCP2FF=1`, `WCP2RAM=classic`, `WCP2SHIPS=classic`, `WCP2_SHAPELOG=1`, `WCP2KILALL=1`.  Key-script items: `!p2ships`
 (the objects, the counters), `!p2spawn=<type>:<clan>:<dx>:<dy>:<dz>`, `!p2make=<type>:<dx>:<dy>:<dz>` (a copy),
 `!p2aim=<type>:<s>`, `!p2hunt=<type>`, `!p2weak=<type>`, `!p2god=1`, `!p2stop=1`, `!p2steer=<type>:<c0>:<c4>:<c8>:<s>`,
 `!p2nav=<n>` (then J), `!p2mission=<n>`, `!p2launch`, `!p2follow=<1|2|3>`, `!p2zap=<clan>`, `!p2slots`, `!p2bp=<address>`, `!p2watch=<d|l>:<address>:<len>:<s>`, `!p2dump=`,
