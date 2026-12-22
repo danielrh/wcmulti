@@ -1110,6 +1110,9 @@ void kilrathi_setup() {
 // edge).  Come to one of them, the game whose traffic the nav is may make a Kilrathi patrol: Dralthi, now and then
 // a Krant with them, hostile, some way off; the deeper in, the likelier.  They are traffic: told to the others,
 // taken over, removed by the game when left behind.
+// (their pilot is the game's own faceless one, 0x70: its comm has no picture -- 0x46FCD -- "staticky without any real
+// audio", the user's wish for Kilrathi who speak no tongue of the Tri-System)
+enum { kKilPilot = 0x70 };
 int g_kilNav = -2;
 unsigned g_kilFlight = 0, g_kilPatrols = 0;
 double g_kilAt = 0;
@@ -1136,7 +1139,7 @@ void kil_patrol(int dralthi, int krant) {
         std::vector<Bit32u> pushed;
         for (int c = 2; c >= 0; c--) pushed.push_back(fbits(at[c]));
         pushed.push_back(0xFFFFFFFFu);
-        queue_call(C(kSpawn), S(), (Bit32u)(k < dralthi ? kDralthiType : kKrantType), 0xFFFFFFFFu, 4, pushed, kil_made, 0);
+        queue_call(C(kSpawn), S(), (Bit32u)(k < dralthi ? kDralthiType : kKrantType), kKilPilot, 4, pushed, kil_made, 0);
     }
     g_kilPatrols++;
     wclog(1, "Privateer 2: a Kilrathi patrol at nav %d: %d Dralthi, %d Krant", g_kilNav, dralthi, krant);
