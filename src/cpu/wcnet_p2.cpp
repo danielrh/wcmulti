@@ -65,6 +65,9 @@ enum {
     kSpawn2 = 0x37CC6,          // another maker (eax S, edx, ebx ...)
     kDelete = 0x38273,          // take an object out: eax S, edx its index
     kStrategyNext = 0x3EDEF,    // the strategies' loop (0x3EC40, the objects from 0x94 down, edi): an object about to be looked at
+    kMove = 0x3EDDD,            // ... an object's strategy done for the frame, its movement next (0x42B1E; edi its index):
+                                // the strategy's orders are in the object: +0xB0 the throttle wanted (0..1), +0xC0, +0xC4,
+                                // +0xC8 the turns wanted
     kStrategySkip = 0x3EDE6,    // ... its `dec edi`: on to the next
     kFire = 0x3D6A2,            // a gun fired: eax S, edx the ship's index, ebx the bolt's type; pushed: the gun's place z, y, x
                                 // (the callee pops): a bolt made in the bolts' table (S + 0x22E08, 200 of 0x1C)
@@ -72,12 +75,18 @@ enum {
                                 // [esp+0x94], the side byte [esp+0xA8]): the bolt ended, the damage taken (0x3E400)
     kBoltHitNext = 0x388D0,     // ... on to the next object
     kDamage = 0x3E400,          // damage taken: eax S, edx the object's index, ebx the damage, ecx the side
+    kBumpRetA = 0x392F2, kBumpRetB = 0x3933F,   // (in 0x38717) back from the damage of a bump, each ship's (15 a frame of contact)
+    kGod = 0x121D50,            // (data, a byte) 1: the player's ship takes no damage (the options' invulnerability)
+    kObjVel = 0xD0,             // an object's velocity, x, y, z (floats)
     kMissileHitRet = 0x39089,   // (in 0x38717) back from the damage of a missile (edi its object) on an object
     kDie = 0x4323B,             // an object's strategy changed: eax S, edx its index, ebx the strategy (0x90: destroyed), ecx 0
     kBounty = 0x37928,          // the player paid: eax S, edx the credits (a type's bounty: the types' dword at +0x10)
     kKills = 0x121F34,          // (data) the player's kills (to 10,000)
     kObjFlags = 0x106,          // an object's word: 0x20 destroyed (its end running: nothing strikes it)
     kBoltDamage = 0xB5908,      // (data) a bolt type's damage: word [(type - 0x39) * 12]
+    kMissionStart = 0x4F455,    // a mission begun: eax its number * 4, edx the mission slot, ebx 0 (slot 0, 1: MISSIONM.IFF's,
+                                // the board's; else numbers under 72 MISSIONR.IFF's, the rest MISSION0..9.IFF's by forties);
+                                // the slots at d:0x12122C, 0x224 each; an object's mission words at +0x1D0 (the slot first)
     kFlight = 0x290C7,          // the flight (eax S): entered at a launch, left at a landing or the flight's end
     kSpaceFrame = 0x2A9AD,      // each frame of the flight (0x2A56C, its loop): the call of the first of the frame's parts
 };
@@ -200,6 +209,7 @@ std::vector<P2KillEv> g_killsOut;
 // (the copies whose end we ran: their names, not shown again while their machine still tells them)
 struct Ended { std::string reg; int seat; double at; };
 std::vector<Ended> g_ended;
+unsigned g_bumps = 0, g_bumpsOurs = 0;
 unsigned g_ends = 0, g_forwarded = 0, g_skippedDamage = 0, g_credits = 0;
 std::vector<P2ShotEv> g_shotsOut;
 std::vector<P2HitEv> g_hitsOut;
@@ -352,7 +362,42 @@ void puppets_frame() {
 int g_aimType = 0;
 double g_aimUntil = 0;
 bool g_aimRows = true;
+// The break-off (the user, 2026-12-22: "a new mode (default instead of classic) where the ai rams you less.  This will
+// have to use tactics like those from privateer 1 or wing commander to ensure the enemies don't crash.  The game felt
+// too much like bumper cars when I played").  The game's pilots fly their attack runs straight through their target.
+// Here, between a ship's strategy and its movement: a ship with another ship close ahead and near its line, closing,
+// breaks off as Wing Commander's pilots do -- its turn orders replaced by a hard turn away from the other (yaw and
+// pitch, each away from the side the other is on) for kBreakTurnMs, then straight on at its own throttle until
+// kBreakMs is up, when its strategy has it again (and comes round for another pass).  WCP2RAM=classic: the game's own.
+enum { kBreakTurnMs = 450, kBreakMs = 1100 };
+const float kBreakAhead = 1.1f;         // the other within this many seconds ahead at the closing speed ...
+const float kBreakNear = 230.0f;        // ... or this near, whatever the speed
+const float kBreakWide = 100.0f;        // ... and this near the ship's line
+bool g_breakOff = true;
+struct Break { double until, turnUntil; float yaw, pitch; float lastDist; int lastWith; };
+Break g_break[kObjCount];
+unsigned g_breakOffs = 0;
+// (measured for the rigs: our ship's nearest real ship each frame)
+unsigned g_nearFrames40 = 0, g_nearFrames80 = 0;
+float g_nearest = 1e9f;
+
+int g_steerType = 0;            // (the rig's !p2steer: the real ships of that type given these turns for a while)
+float g_steer[3];
+double g_steerUntil = 0;
+int g_huntType = 0;             // (the rig's !p2hunt: the real ships of that type kept after our ship)
+bool g_stop = false;            // (the rig's !p2stop: our ship's throttle held shut)
 void aim_frame() {
+    if (g_stop) {
+        const Bit32u o = obj((int)r32(S() + kPlayerIndex));
+        wf(o + 0xB0, 0);
+        wf(o + 0xCC, 0);
+    }
+    if (g_huntType) {
+        const int me = (int)r32(S() + kPlayerIndex);
+        for (int i = kFirstShip; i < kObjCount; i++) {
+            if (i != me && r16(obj(i)) == g_huntType && puppet_of_slot(i) < 0) w16(obj(i) + kObjTarget, (Bit16u)me);
+        }
+    }
     if (!g_aimType || PIC_FullIndex() > g_aimUntil) return;
     const int me = (int)r32(S() + kPlayerIndex);
     const Bit32u mine = r32(obj(me) + kObjNode);
@@ -383,6 +428,97 @@ void aim_frame() {
     }
 }
 
+void break_off(int i) {
+    const Bit32u o = obj(i);
+    const int type = r16(o), me = (int)r32(S() + kPlayerIndex);
+    if (i == me || !is_ship_type(type) || puppet_of_slot(i) >= 0 || (r16(o + kObjFlags) & 0x20) || (Bit16s)r16(o + 0x48) == 0x90) return;
+    const Bit32u node = r32(o + kObjNode);
+    if (!ram(node, 0x60)) return;
+    const double now = PIC_FullIndex();
+    Break &b = g_break[i];
+    if (now < b.until) {
+        // (breaking off: the turn, then straight on)
+        const bool turning = now < b.turnUntil;
+        wf(o + 0xC0, turning ? b.pitch : 0);
+        wf(o + 0xC4, 0);
+        wf(o + 0xC8, turning ? b.yaw : 0);
+        return;
+    }
+    float pos[3], x[3], y[3], f[3];
+    for (int k = 0; k < 3; k++) {
+        pos[k] = rf(node + kNodePos + 4 * k);
+        x[k] = rf(node + kNodeMatrix + 4 * k);
+        y[k] = rf(node + kNodeMatrix + 12 + 4 * k);
+        f[k] = -rf(node + kNodeMatrix + 24 + 4 * k);
+    }
+    // the nearest ship ahead (our own, the other pilots', any other)
+    int with = -1;
+    float best = 1e9f, bx = 0, by = 0;
+    for (int k = kFirstShip; k < kObjCount; k++) {
+        if (k == i) continue;
+        const Bit32u ok = obj(k);
+        const int tk = r16(ok);
+        if (!tk || (k != me && !is_ship_type(tk))) continue;
+        const Bit32u nk = r32(ok + kObjNode);
+        if (!ram(nk, 0x60)) continue;
+        float r[3], d2 = 0, ahead = 0, rx = 0, ry = 0;
+        for (int a = 0; a < 3; a++) {
+            r[a] = rf(nk + kNodePos + 4 * a) - pos[a];
+            d2 += r[a] * r[a];
+            ahead += r[a] * f[a];
+            rx += r[a] * x[a];
+            ry += r[a] * y[a];
+        }
+        const float d = sqrtf(d2);
+        if (ahead <= 0 || d >= best) continue;
+        if (rx * rx + ry * ry > kBreakWide * kBreakWide) continue;
+        best = d;
+        with = k;
+        bx = rx;
+        by = ry;
+    }
+    if (with < 0) {
+        b.lastWith = -1;
+        return;
+    }
+    // (how fast it closes: by the last frame's distance to the same ship, 1/40 s ago or so)
+    float closing = 0;
+    if (b.lastWith == with && b.lastDist > best) closing = (b.lastDist - best) * 40.0f;
+    b.lastWith = with;
+    b.lastDist = best;
+    if (best > kBreakNear && best > closing * kBreakAhead) return;
+    if (closing <= 0 && best > kBreakNear * 0.5f) return;
+    b.until = now + kBreakMs;
+    b.turnUntil = now + kBreakTurnMs;
+    b.yaw = bx >= 0 ? 1.0f : -1.0f;         // (the other to the right: left; +0xC8 positive turns left)
+    b.pitch = by >= 0 ? -1.0f : 1.0f;       // (the other above: down; +0xC0 positive pitches up)
+    g_breakOffs++;
+    wf(o + 0xC0, b.pitch);
+    wf(o + 0xC4, 0);
+    wf(o + 0xC8, b.yaw);
+}
+
+void near_frame() {
+    const int me = (int)r32(S() + kPlayerIndex);
+    const Bit32u mine = r32(obj(me) + kObjNode);
+    if (me < kFirstShip || !ram(mine, 0x60)) return;
+    float best = 1e9f;
+    for (int k = kFirstShip; k < kObjCount; k++) {
+        if (k == me || !is_ship_type(r16(obj(k)))) continue;
+        const Bit32u nk = r32(obj(k) + kObjNode);
+        if (!ram(nk, 0x60)) continue;
+        float d2 = 0;
+        for (int a = 0; a < 3; a++) {
+            const float r = rf(nk + kNodePos + 4 * a) - rf(mine + kNodePos + 4 * a);
+            d2 += r * r;
+        }
+        best = std::min(best, sqrtf(d2));
+    }
+    if (best < 40) g_nearFrames40++;
+    if (best < 80) g_nearFrames80++;
+    g_nearest = std::min(g_nearest, best);
+}
+
 void log_ships(double t) {
     const int me = (int)r32(S() + kPlayerIndex);
     wclog(1, "key script %.1fs: P2 objects (ours %d, frames %u, puppets %d, traffic %s, %d of ours, %u skipped):", t, me, g_frames,
@@ -395,15 +531,23 @@ void log_ships(double t) {
         for (int k = 0; k < 12; k++) id[k] = (char)r8(o + 4 + k);
         const Bit32u node = r32(o + kObjNode);
         if (i < kFirstShip && r8(o + kObjHere) == 0) continue;
+        if ((Bit16s)r16(o + 0x1D0) != -1 && i >= kFirstShip) wclog(1, "  (the next: mission slot %d)", (Bit16s)r16(o + 0x1D0));
         wclog(1, "  %3d%s type %3d '%-12s' here %d kind %d clan %d nav %d -> %d target %d life %d node %08x pos %.0f %.0f %.0f", i, puppet_of_slot(i) >= 0 ? "*" : is_traffic_reg(reg_of(i)) ? "t" : " ", r16(o), id,
               r8(o + kObjHere), (Bit16s)r16(o + 0x34), (Bit16s)r16(o + kObjClan), (Bit16s)r16(o + kObjNav), (Bit16s)r16(o + kObjDest),
               (Bit16s)r16(o + kObjTarget), (Bit16s)r16(o + 0x32), node, node ? rf(node + kNodePos) : 0, node ? rf(node + kNodePos + 4) : 0,
               node ? rf(node + kNodePos + 8) : 0);
         if (i >= kFirstShip && (is_ship_type(r16(o)) || i == me)) {
+            wclog(1, "       vel %.2f %.2f %.2f  b0 %.2f c0 %.2f %.2f %.2f cc %.2f e0 %.2f %.2f %.2f", rf(o + kObjVel), rf(o + kObjVel + 4), rf(o + kObjVel + 8),
+                  rf(o + 0xB0), rf(o + 0xC0), rf(o + 0xC4), rf(o + 0xC8), rf(o + 0xCC), rf(o + 0xE0), rf(o + 0xE4), rf(o + 0xE8));
+            if (node) wclog(1, "       matrix %.2f %.2f %.2f | %.2f %.2f %.2f | %.2f %.2f %.2f", rf(node + kNodeMatrix), rf(node + kNodeMatrix + 4), rf(node + kNodeMatrix + 8),
+                            rf(node + kNodeMatrix + 12), rf(node + kNodeMatrix + 16), rf(node + kNodeMatrix + 20), rf(node + kNodeMatrix + 24),
+                            rf(node + kNodeMatrix + 28), rf(node + kNodeMatrix + 32));
             wclog(1, "       flags %04x strategy %d stage %d shields %d %d %d %d armour %d %d %d %d", r16(o + kObjFlags), (Bit16s)r16(o + 0x48), (Bit16s)r16(o + 0x4A), r16(o + kObjHull), r16(o + kObjHull + 2), r16(o + kObjHull + 4), r16(o + kObjHull + 6),
                   r16(o + kObjHull + 8), r16(o + kObjHull + 10), r16(o + kObjHull + 12), r16(o + kObjHull + 14));
         }
     }
+    wclog(1, "  bumps (frames of contact, each ship's) %u, with our ship %u; break-offs %u (%s); a ship within 40 of ours %u frames, within 80 %u, the nearest %.0f",
+          g_bumps, g_bumpsOurs, g_breakOffs, g_breakOff ? "on" : "classic", g_nearFrames40, g_nearFrames80, g_nearest);
     wclog(1, "  shots made here %u, hits told %u, taken %u, copies' bolts ended %u, pilots spared %u; copies' ends run %u, missile hits told %u, damage left to the ship's own game %u, kills credited %u",
           g_shotsMade, g_hitsTold, g_hitsTaken, g_replicaHits, g_spared, g_ends, g_forwarded, g_skippedDamage, g_credits);
 }
@@ -674,6 +818,9 @@ void p2_program_loaded(const char *name, Bit16u psp) {
     g_found = false;
     g_nextScanMs = PIC_FullIndex() + 500;
     g_armedUntilMs = PIC_FullIndex() + 60000;
+    const char *ramMode = getenv("WCP2RAM");
+    g_breakOff = !(ramMode && !strcmp(ramMode, "classic"));
+    memset(g_break, 0, sizeof g_break);
     const char *ff = getenv("WCP2FF");
     g_friendlyFire = ff && ff[0] == '1';
     const char *skip = getenv("WCP2MOVIES");
@@ -713,6 +860,7 @@ void p2_tick() {
     g_places.push_back(C(kBoltHit));
     g_places.push_back(C(kDamage));
     g_places.push_back(C(kStrategyNext));
+    g_places.push_back(C(kMove));
     g_places.push_back(C(kTraffic));
     {
         const Bit32u rets[] = { kTrafficRet0, kTrafficRet1, kTrafficRet2, kTrafficRet3, kTrafficRet4, kTrafficRet5, kTrafficRet6, kTrafficRet7 };
@@ -774,6 +922,7 @@ void p2_check_hooks(Bit32u eip) {
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
         puppets_frame();
+        near_frame();
         aim_frame();
         run_calls();
         return;
@@ -796,6 +945,7 @@ void p2_check_hooks(Bit32u eip) {
         g_makingReg.clear();
         g_trafficRegs.clear();
         g_ended.clear();
+        memset(g_break, 0, sizeof g_break);
         g_calls.clear();
         g_inCall = false;
         wclog(1, "Privateer 2: flight %u begins", g_flight);
@@ -803,6 +953,14 @@ void p2_check_hooks(Bit32u eip) {
     }
     if (eip == C(kStrategyNext)) {
         if (puppet_of_slot((int)reg_edi) >= 0) reg_eip = C(kStrategySkip);
+        return;
+    }
+    if (eip == C(kMove)) {
+        const int i = (int)reg_edi;
+        if (g_breakOff && i >= kFirstShip && i < kObjCount) break_off(i);
+        if (i >= kFirstShip && i < kObjCount && g_steerType && r16(obj(i)) == g_steerType && PIC_FullIndex() < g_steerUntil) {
+            for (int k = 0; k < 3; k++) wf(obj(i) + 0xC0 + 4 * k, g_steer[k]);
+        }
         return;
     }
     if (eip == C(kFire)) {
@@ -823,6 +981,13 @@ void p2_check_hooks(Bit32u eip) {
         // is ours to tell, as a bolt is; and a copy of a missile strikes nothing.
         if (g_inCall && g_call.fn == C(kDamage)) return;        // (a hit told to us, taken now)
         const int target = (int)reg_edx;
+        // (the bumps counted: the two calls of the ships' collisions, 0x392ED and 0x3933A; ours: with our own ship)
+        if (r32(reg_esp) == C(kBumpRetA) || r32(reg_esp) == C(kBumpRetB)) {
+            g_bumps++;
+            const int me = (int)r32(S() + kPlayerIndex);
+            const int a = (int)r32(reg_esp + 4 + 0x8C + 4), b = (int)r32(reg_esp + 4 + 0x94 + 4);
+            if (a == me || b == me) g_bumpsOurs++;
+        }
         const bool missile = r32(reg_esp) == C(kMissileHitRet);
         const int by = missile ? (int)((reg_edi - (S() + kObjects)) / kObjSize) : -1;
         const int targetPuppet = puppet_of_slot(target), byPuppet = by >= 0 ? puppet_of_slot(by) : -1;
@@ -942,6 +1107,35 @@ bool p2_script_item(const std::string &item, double t) {
         Puppet *p = puppet_by_reg(v[0].reg, 7, false);
         if (p) p->wantedAt = PIC_FullIndex() + secs * 1000;
         wclog(1, "key script %.1fs: P2 puppet: type %d at %.0f %.0f %.0f", t, type, v[0].pos[0], v[0].pos[1], v[0].pos[2]);
+        return true;
+    }
+    if (item.compare(0, 9, "!p2steer=") == 0) {
+        // !p2steer=<type>:<c0>:<c4>:<c8>:<seconds>: the real ships of that type given these turn orders (their strategy's overridden)
+        float secs = 3;
+        sscanf(item.c_str() + 9, "%d:%f:%f:%f:%f", &g_steerType, &g_steer[0], &g_steer[1], &g_steer[2], &secs);
+        g_steerUntil = PIC_FullIndex() + secs * 1000;
+        return true;
+    }
+    if (item.compare(0, 8, "!p2hunt=") == 0) {
+        g_huntType = atoi(item.c_str() + 8);        // !p2hunt=<type>: the real ships of that type kept after our ship (0: no more)
+        return true;
+    }
+    if (item.compare(0, 8, "!p2stop=") == 0) {
+        g_stop = atoi(item.c_str() + 8) != 0;       // !p2stop=<1|0>: our ship's throttle held shut
+        return true;
+    }
+    if (item.compare(0, 7, "!p2god=") == 0) {
+        // !p2god=<1|0>: our ship takes no damage (the game's own invulnerability option)
+        w8(Dt(kGod), (Bit8u)(atoi(item.c_str() + 7) ? 1 : 0));
+        return true;
+    }
+    if (item.compare(0, 11, "!p2mission=") == 0) {
+        // !p2mission=<n>[:<slot>]: the game's own mission starter called (0x4F455: a mission of the board's file,
+        // MISSIONM.IFF, in mission slot 1 as the booth's Accept starts it; a slot from 2: MISSIONR.IFF's)
+        int n = 0, slot = 1;
+        sscanf(item.c_str() + 11, "%d:%d", &n, &slot);
+        queue_call(C(kMissionStart), (Bit32u)(n * 4), (Bit32u)slot, 0, 0, std::vector<Bit32u>(), NULL, 0);
+        wclog(1, "key script %.1fs: P2 mission %d asked in slot %d", t, n, slot);
         return true;
     }
     if (item.compare(0, 7, "!p2aim=") == 0) {
