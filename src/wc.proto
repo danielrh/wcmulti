@@ -958,6 +958,7 @@ message NetworkMessage {
     optional P2State p2_state = 161;
     optional P2Fire p2_fire = 162;
     optional P2Hit p2_hit = 163;
+    optional P2Kill p2_kill = 164;
 }
 
 // The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
@@ -1208,6 +1209,15 @@ message P2Obj {
     repeated float pos = 7 [packed=true];
     repeated float mat = 8 [packed=true];
     repeated uint32 hull = 9 [packed=true];     // its shields and armour as its own machine has them (eight words)
+    optional bool dying = 10;           // destroyed: its end (the game's own) runs in every game
+}
+
+// A hit of the receiver's (P2Hit) destroyed the ship: the kill is its pilot's (the bounty the game pays for the type,
+// its count of kills), as the game gives its own player's.
+message P2Kill {
+    optional uint32 player = 1;         // the seat of the pilot whose kill it is
+    optional uint32 type = 2;           // the destroyed ship's type
+    optional uint32 from = 3;           // (a hub's relay) the destroyed ship's machine's seat
 }
 
 // Guns fired by a pilot's game's real ships since its last word: each a bolt made in the others' games by the game's

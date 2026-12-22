@@ -10,6 +10,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,6 +72,11 @@ enum {
                                 // [esp+0x94], the side byte [esp+0xA8]): the bolt ended, the damage taken (0x3E400)
     kBoltHitNext = 0x388D0,     // ... on to the next object
     kDamage = 0x3E400,          // damage taken: eax S, edx the object's index, ebx the damage, ecx the side
+    kMissileHitRet = 0x39089,   // (in 0x38717) back from the damage of a missile (edi its object) on an object
+    kDie = 0x4323B,             // an object's strategy changed: eax S, edx its index, ebx the strategy (0x90: destroyed), ecx 0
+    kBounty = 0x37928,          // the player paid: eax S, edx the credits (a type's bounty: the types' dword at +0x10)
+    kKills = 0x121F34,          // (data) the player's kills (to 10,000)
+    kObjFlags = 0x106,          // an object's word: 0x20 destroyed (its end running: nothing strikes it)
     kBoltDamage = 0xB5908,      // (data) a bolt type's damage: word [(type - 0x39) * 12]
     kFlight = 0x290C7,          // the flight (eax S): entered at a launch, left at a landing or the flight's end
     kSpaceFrame = 0x2A9AD,      // each frame of the flight (0x2A56C, its loop): the call of the first of the frame's parts
@@ -179,7 +185,8 @@ struct Puppet {
     Bit16u hull[8];
     bool hasHull;
     bool pilot_ship;            // its pilot's own ship (the first it tells)
-    Puppet() : hasHull(false), pilot_ship(false), seat(-1), type(0), pilot(-1), clan(0), kind(1), traffic(false), slot(-1), making(false), wantedAt(0) {}
+    bool spent;
+    Puppet() : hasHull(false), pilot_ship(false), spent(false), seat(-1), type(0), pilot(-1), clan(0), kind(1), traffic(false), slot(-1), making(false), wantedAt(0) {}
 };
 std::vector<Puppet> g_puppets;
 std::string g_makingReg;        // the puppet whose maker is under way
@@ -189,6 +196,11 @@ bool g_trafficOn = true;        // the game's own traffic at our nav (off: anoth
 std::vector<std::string> g_trafficRegs;     // the ships our game's traffic made (their registrations)
 unsigned g_trafficSkipped = 0;
 
+std::vector<P2KillEv> g_killsOut;
+// (the copies whose end we ran: their names, not shown again while their machine still tells them)
+struct Ended { std::string reg; int seat; double at; };
+std::vector<Ended> g_ended;
+unsigned g_ends = 0, g_forwarded = 0, g_skippedDamage = 0, g_credits = 0;
 std::vector<P2ShotEv> g_shotsOut;
 std::vector<P2HitEv> g_hitsOut;
 unsigned g_shotsMade = 0, g_hitsTold = 0, g_hitsTaken = 0, g_replicaHits = 0, g_spared = 0;
@@ -209,6 +221,19 @@ bool is_ship_type(int type) {
     if (type < 19 || type > 133) return false;
     const int strategy = (Bit16s)r16(Dt(kTypes) + (Bit32u)type * kTypeSize + 4);
     return strategy >= 46 && strategy <= 58;
+}
+// ... or a missile or torpedo (objects too: flown by their own machine, seen in the others')
+bool is_missile_type(int type) {
+    if (type < 19 || type > 133) return false;
+    const int strategy = (Bit16s)r16(Dt(kTypes) + (Bit32u)type * kTypeSize + 4);
+    return strategy >= 76 && strategy <= 80;
+}
+bool is_shown_type(int type) { return is_ship_type(type) || is_missile_type(type); }
+bool ended_lately(const std::string &reg, int seat) {
+    for (size_t i = 0; i < g_ended.size(); i++) {
+        if (g_ended[i].reg == reg && g_ended[i].seat == seat) return true;
+    }
+    return false;
 }
 
 // A puppet by its name: a pilot's own ships (its wingmen and cargo ships carry their pilots' names: the same hired by
@@ -261,9 +286,12 @@ void puppets_frame() {
     const int me = (int)r32(S() + kPlayerIndex);
     for (size_t i = 0; i < g_puppets.size();) {
         Puppet &p = g_puppets[i];
-        if (p.slot >= 0 && !puppet_stands(p)) p.slot = -1;      // (gone: the game took it out, or a new flight)
-        // (a nav's traffic waits longer for its next owner's word)
-        if (now - p.wantedAt > (p.traffic ? 3 * kPuppetGraceMs : kPuppetGraceMs)) {
+        if (p.slot >= 0 && !puppet_stands(p)) {     // (gone: the game took it out, or a new flight)
+            p.slot = -1;
+            if (is_missile_type(p.type)) p.spent = true;        // (a missile's copy that struck here: not made again)
+        }
+        // (a nav's traffic waits longer for its next owner's word; a missile gone is gone at once)
+        if (now - p.wantedAt > (p.traffic ? 3 * kPuppetGraceMs : is_missile_type(p.type) ? 250 : kPuppetGraceMs)) {
             if (p.making) {     // (its maker's answer takes it out)
                 i++;
                 continue;
@@ -275,7 +303,7 @@ void puppets_frame() {
         }
         if (p.slot < 0) {
             // (one maker at a time: its answer is the puppet's whose name is kept)
-            if (!p.making && g_makingReg.empty() && me >= kFirstShip) {
+            if (!p.making && !p.spent && g_makingReg.empty() && me >= kFirstShip) {
                 std::vector<Bit32u> pushed;
                 for (int k = 2; k >= 0; k--) pushed.push_back(fbits(p.pos[k] + 16.0f * (float)(p.origin[k] - (int)r32(S() + kOrigin + 4 * k))));
                 pushed.push_back(0xFFFFFFFFu);
@@ -293,9 +321,16 @@ void puppets_frame() {
             // (its place by our origin)
             for (int k = 0; k < 3; k++) wf(node + kNodePos + 4 * k, p.pos[k] + 16.0f * (float)(p.origin[k] - (int)r32(S() + kOrigin + 4 * k)));
         }
+        // (no bumps with a copy -- the bumps' loop at 0x390B2 takes only objects with this bit: a copy cannot be pushed,
+        // and what rams it would stay in it; each ship's own machine has its bumps with its own game's ships)
+        w8(obj(p.slot) + 2, (Bit8u)(r8(obj(p.slot) + 2) & ~4));
         // (its shields and armour its own machine's: what our target display shows)
         if (p.hasHull) for (int k = 0; k < 8; k++) w16(obj(p.slot) + kObjHull + 2 * k, p.hull[k]);
         i++;
+    }
+    for (size_t i = 0; i < g_ended.size();) {
+        if (now - g_ended[i].at > 30000) g_ended.erase(g_ended.begin() + i);
+        else i++;
     }
     // our traffic's ships: those still standing; with the traffic another machine's, ours taken out
     for (size_t i = 0; i < g_trafficRegs.size();) {
@@ -310,6 +345,41 @@ void puppets_frame() {
         }
         if (slot < 0) g_trafficRegs.erase(g_trafficRegs.begin() + i);
         else i++;
+    }
+}
+
+// (the rig's aim, !p2aim: our ship turned at the nearest object of a type each frame, for a while)
+int g_aimType = 0;
+double g_aimUntil = 0;
+bool g_aimRows = true;
+void aim_frame() {
+    if (!g_aimType || PIC_FullIndex() > g_aimUntil) return;
+    const int me = (int)r32(S() + kPlayerIndex);
+    const Bit32u mine = r32(obj(me) + kObjNode);
+    int best = -1;
+    float bestD = 1e30f, dir[3] = { 0, 0, -1 };
+    for (int i = kFirstShip; i < kObjCount; i++) {
+        if (i == me || r16(obj(i)) != g_aimType) continue;
+        const Bit32u node = r32(obj(i) + kObjNode);
+        float d[3], len = 0;
+        for (int k = 0; k < 3; k++) d[k] = rf(node + kNodePos + 4 * k) - rf(mine + kNodePos + 4 * k), len += d[k] * d[k];
+        if (len < bestD && len > 1) {
+            bestD = len;
+            best = i;
+            for (int k = 0; k < 3; k++) dir[k] = d[k] / sqrtf(len);
+        }
+    }
+    if (best < 0) return;
+    // the ship's axes: back (it flies along -z), right, up
+    float z[3] = { -dir[0], -dir[1], -dir[2] }, up[3] = { 0, 1, 0 }, x[3], y[3];
+    if (fabsf(z[1]) > 0.95f) up[0] = 1, up[1] = 0;
+    x[0] = up[1] * z[2] - up[2] * z[1]; x[1] = up[2] * z[0] - up[0] * z[2]; x[2] = up[0] * z[1] - up[1] * z[0];
+    const float xl = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    for (int k = 0; k < 3; k++) x[k] /= xl;
+    y[0] = z[1] * x[2] - z[2] * x[1]; y[1] = z[2] * x[0] - z[0] * x[2]; y[2] = z[0] * x[1] - z[1] * x[0];
+    const float *axes[3] = { x, y, z };
+    for (int a = 0; a < 3; a++) {
+        for (int k = 0; k < 3; k++) wf(mine + kNodeMatrix + 4 * (g_aimRows ? a * 3 + k : k * 3 + a), axes[a][k]);
     }
 }
 
@@ -330,11 +400,12 @@ void log_ships(double t) {
               (Bit16s)r16(o + kObjTarget), (Bit16s)r16(o + 0x32), node, node ? rf(node + kNodePos) : 0, node ? rf(node + kNodePos + 4) : 0,
               node ? rf(node + kNodePos + 8) : 0);
         if (i >= kFirstShip && (is_ship_type(r16(o)) || i == me)) {
-            wclog(1, "       shields %d %d %d %d armour %d %d %d %d", r16(o + kObjHull), r16(o + kObjHull + 2), r16(o + kObjHull + 4), r16(o + kObjHull + 6),
+            wclog(1, "       flags %04x strategy %d stage %d shields %d %d %d %d armour %d %d %d %d", r16(o + kObjFlags), (Bit16s)r16(o + 0x48), (Bit16s)r16(o + 0x4A), r16(o + kObjHull), r16(o + kObjHull + 2), r16(o + kObjHull + 4), r16(o + kObjHull + 6),
                   r16(o + kObjHull + 8), r16(o + kObjHull + 10), r16(o + kObjHull + 12), r16(o + kObjHull + 14));
         }
     }
-    wclog(1, "  shots made here %u, hits told %u, taken %u, copies' bolts ended %u, pilots spared %u", g_shotsMade, g_hitsTold, g_hitsTaken, g_replicaHits, g_spared);
+    wclog(1, "  shots made here %u, hits told %u, taken %u, copies' bolts ended %u, pilots spared %u; copies' ends run %u, missile hits told %u, damage left to the ship's own game %u, kills credited %u",
+          g_shotsMade, g_hitsTold, g_hitsTaken, g_replicaHits, g_spared, g_ends, g_forwarded, g_skippedDamage, g_credits);
 }
 
 std::vector<Bit32u> g_places;
@@ -437,9 +508,14 @@ void p2_own_objects(std::vector<P2Obj> &out) {
             const Bit32u o = obj(i), node = r32(o + kObjNode);
             const int type = r16(o);
             if (!type || !ram(node, 0x60) || puppet_of_slot(i) >= 0) continue;
-            if (i != me && !is_ship_type(type)) continue;
+            if (i != me && !is_shown_type(type)) continue;
             P2Obj b;
             b.reg = reg_of(i);
+            // (a copy whose end runs here is its own machine's to tell)
+            bool notOurs = false;
+            for (size_t k = 0; k < g_ended.size() && !notOurs; k++) notOurs = g_ended[k].reg == b.reg;
+            if (notOurs) continue;
+            b.dying = (r16(o + kObjFlags) & 0x20) != 0;
             if (!g_makingReg.empty() && b.reg == g_makingReg && puppet_of_slot(i) < 0 && g_inCall) continue;
             b.type = type;
             b.pilot = (Bit16s)r16(o + kObjPilot);
@@ -454,6 +530,21 @@ void p2_own_objects(std::vector<P2Obj> &out) {
             if (out.size() < 48) out.push_back(b);
         }
     }
+}
+
+void p2_take_kills(std::vector<P2KillEv> &out) {
+    out.swap(g_killsOut);
+    g_killsOut.clear();
+}
+
+void p2_kill_credit(int type) {
+    if (!g_found || PIC_FullIndex() - g_lastFrameMs >= 1500 || g_calls.size() > 48 || !is_ship_type(type)) return;
+    const Bit32u bounty = r32(Dt(kTypes) + (Bit32u)type * kTypeSize + 0x10);
+    if (bounty > 0 && bounty < 1000000) queue_call(C(kBounty), S(), bounty, 0, 0, std::vector<Bit32u>(), NULL, 0);
+    const Bit32u kills = r32(Dt(kKills));
+    if (kills < 10000) w32(Dt(kKills), kills + 1);
+    g_credits++;
+    wclog(1, "Privateer 2: a kill of ours on another pilot's machine: a ship of type %d, %u credits", type, bounty);
 }
 
 void p2_take_shots(std::vector<P2ShotEv> &out) {
@@ -480,6 +571,15 @@ void p2_fire(int seat, const P2ShotEv &shot) {
     g_shotsMade++;
 }
 
+int g_hitSeat[kObjCount], g_hitType[kObjCount];
+void hit_done(int slot, Bit32u eax) {
+    if (!eax || slot < 0 || slot >= kObjCount || g_killsOut.size() >= 64) return;
+    P2KillEv ev;
+    ev.seat = g_hitSeat[slot];
+    ev.type = g_hitType[slot];
+    g_killsOut.push_back(ev);
+}
+
 void p2_hit(int seat, const std::string &target, const std::string &shooter, int damage, int side) {
     if (!g_found || PIC_FullIndex() - g_lastFrameMs >= 1500 || g_calls.size() > 48 || damage <= 0 || damage > 20000) return;
     int slot = -1;
@@ -491,7 +591,10 @@ void p2_hit(int seat, const std::string &target, const std::string &shooter, int
     const Puppet *by = puppet_by_reg(shooter, seat, true);
     if (by && by->slot >= 0) w16(obj(slot) + 0x3A, (Bit16u)by->slot);
     w16(obj(slot) + 0x3C, (Bit16u)(r16(obj(slot) + 0x3C) + damage));
-    queue_call(C(kDamage), S(), (Bit32u)slot, (Bit32u)damage, (Bit32u)(side & 0xFF), std::vector<Bit32u>(), NULL, 0);
+    // (its end by this hit: the kill is that pilot's)
+    g_hitSeat[slot] = seat;
+    g_hitType[slot] = r16(obj(slot));
+    queue_call(C(kDamage), S(), (Bit32u)slot, (Bit32u)damage, (Bit32u)(side == 0xFF ? 0xFFFFFFFFu : (Bit32u)(side & 0xFF)), std::vector<Bit32u>(), hit_done, slot);
     g_hitsTaken++;
 }
 
@@ -500,8 +603,24 @@ void p2_show(int seat, const std::vector<P2Obj> &objs) {
     for (size_t i = 0; i < objs.size(); i++) {
         const P2Obj &b = objs[i];
         if (b.reg.size() != 12 || b.type < 19 || b.type > 133) continue;
+        if (ended_lately(b.reg, seat)) continue;
         Puppet *p = puppet_by_reg(b.reg, seat, b.traffic);
         if (p && p->type != b.type) continue;       // (another ship of that name: the old one out first)
+        if (b.dying) {
+            // (destroyed on its own machine: our copy let go, its end run by the game here as there)
+            if (p && p->slot >= 0 && !p->making && puppet_stands(*p)) {
+                const int slot = p->slot;
+                w16(obj(slot) + kObjFlags, (Bit16u)(r16(obj(slot) + kObjFlags) | 0x20));
+                queue_call(C(kDie), S(), (Bit32u)slot, 0x90, 0, std::vector<Bit32u>(), NULL, 0);
+                Ended e;
+                e.reg = b.reg; e.seat = seat; e.at = now;
+                g_ended.push_back(e);
+                g_ends++;
+                wclog(2, "Privateer 2: pilot %d's ship '%s' destroyed: its end runs here", seat + 1, b.reg.c_str());
+                g_puppets.erase(g_puppets.begin() + (p - &g_puppets[0]));
+            }
+            continue;
+        }
         if (!p) {
             // (a traffic's ship of that name real here: ours, taken over from its pilot, not theirs)
             bool real = false;
@@ -592,6 +711,7 @@ void p2_tick() {
     g_places.push_back(C(kFlight));
     g_places.push_back(C(kFire));
     g_places.push_back(C(kBoltHit));
+    g_places.push_back(C(kDamage));
     g_places.push_back(C(kStrategyNext));
     g_places.push_back(C(kTraffic));
     {
@@ -654,6 +774,7 @@ void p2_check_hooks(Bit32u eip) {
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
         puppets_frame();
+        aim_frame();
         run_calls();
         return;
     }
@@ -674,6 +795,7 @@ void p2_check_hooks(Bit32u eip) {
         for (size_t i = 0; i < g_puppets.size(); i++) g_puppets[i].slot = -1, g_puppets[i].making = false;
         g_makingReg.clear();
         g_trafficRegs.clear();
+        g_ended.clear();
         g_calls.clear();
         g_inCall = false;
         wclog(1, "Privateer 2: flight %u begins", g_flight);
@@ -693,6 +815,34 @@ void p2_check_hooks(Bit32u eip) {
             for (int k = 0; k < 3; k++) ev.off[k] = rf(reg_esp + 4 + 4 * k);
             g_shotsOut.push_back(ev);
         }
+        return;
+    }
+    if (eip == C(kDamage)) {
+        // Damage about to be taken by an object.  A copy takes none here: its own machine's game decides what its
+        // ship takes (a bump: both games see it, each takes its own ship's) -- but a real missile of ours on a copy
+        // is ours to tell, as a bolt is; and a copy of a missile strikes nothing.
+        if (g_inCall && g_call.fn == C(kDamage)) return;        // (a hit told to us, taken now)
+        const int target = (int)reg_edx;
+        const bool missile = r32(reg_esp) == C(kMissileHitRet);
+        const int by = missile ? (int)((reg_edi - (S() + kObjects)) / kObjSize) : -1;
+        const int targetPuppet = puppet_of_slot(target), byPuppet = by >= 0 ? puppet_of_slot(by) : -1;
+        if (targetPuppet < 0 && byPuppet < 0) return;
+        if (missile && byPuppet < 0 && targetPuppet >= 0 && g_hitsOut.size() < 256) {
+            P2HitEv ev;
+            ev.seat = g_puppets[targetPuppet].seat;
+            ev.target = g_puppets[targetPuppet].reg;
+            const int from = (Bit16s)r16(obj(by) + 0x2E);
+            ev.shooter = from >= kFirstShip && from < kObjCount ? reg_of(from) : reg_of(by);
+            ev.damage = (int)(Bit16s)reg_ebx;
+            ev.side = (int)(reg_ecx & 0xFF);
+            g_hitsOut.push_back(ev);
+            g_forwarded++;
+        } else {
+            g_skippedDamage++;
+        }
+        reg_eax = 0;
+        reg_eip = r32(reg_esp);
+        reg_esp += 4;
         return;
     }
     if (eip == C(kBoltHit)) {
@@ -751,6 +901,8 @@ void p2_check_hooks(Bit32u eip) {
 // Key-script aids:
 //   !p2ships                             the flight's objects logged
 //   !p2make=<type>:<dx>:<dy>:<dz>[:<s>]  a puppet of that type made that far from our own ship, kept that long
+//   !p2aim=<type>:<seconds>              our ship kept turned at the nearest object of that type (a rig's gunnery)
+//   !p2spawn=<type>:<clan>:<dx>:<dy>:<dz> a real ship of our game made that far from our own
 //   !p2nav=<n>                           our ship bound for nav n
 //   !p2watch=<d|l>:<address>:<len>:<secs>[:<times>]   who writes that memory (every instruction checked meanwhile)
 //   !p2bp=<image address>[:<times>]      the registers logged when the code there is reached (default 8 times)
@@ -780,7 +932,7 @@ bool p2_script_item(const std::string &item, double t) {
         v[0].pilot = -1;
         v[0].clan = 0;
         v[0].kind = 1;
-        v[0].self = v[0].traffic = false;
+        v[0].self = v[0].traffic = v[0].dying = false;
         memset(v[0].hull, 0, sizeof v[0].hull);
         for (int k = 0; k < 8; k++) v[0].hull[k] = 300;
         for (int k = 0; k < 9; k++) v[0].mat[k] = rf(node + kNodeMatrix + 4 * k);
@@ -790,6 +942,28 @@ bool p2_script_item(const std::string &item, double t) {
         Puppet *p = puppet_by_reg(v[0].reg, 7, false);
         if (p) p->wantedAt = PIC_FullIndex() + secs * 1000;
         wclog(1, "key script %.1fs: P2 puppet: type %d at %.0f %.0f %.0f", t, type, v[0].pos[0], v[0].pos[1], v[0].pos[2]);
+        return true;
+    }
+    if (item.compare(0, 7, "!p2aim=") == 0) {
+        // !p2aim=<type>:<seconds>[:c]: our ship kept turned at the nearest object of that type (c: the matrix by columns)
+        float secs = 5;
+        char how = 'r';
+        sscanf(item.c_str() + 7, "%d:%f:%c", &g_aimType, &secs, &how);
+        g_aimUntil = PIC_FullIndex() + secs * 1000;
+        g_aimRows = how != 'c';
+        return true;
+    }
+    if (item.compare(0, 9, "!p2spawn=") == 0) {
+        // !p2spawn=<type>:<clan>:<dx>:<dy>:<dz>[:<pilot>]: a real ship of our game made that far from our own (the game's own maker)
+        int type = 0, clan = 0, pilot = -1;
+        float d[3] = { 0, 0, 0 };
+        sscanf(item.c_str() + 9, "%d:%d:%f:%f:%f:%d", &type, &clan, &d[0], &d[1], &d[2], &pilot);
+        const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
+        std::vector<Bit32u> pushed;
+        for (int k = 2; k >= 0; k--) pushed.push_back(fbits(rf(node + kNodePos + 4 * k) + d[k]));
+        pushed.push_back(0xFFFFFFFFu);
+        queue_call(C(kSpawn), S(), (Bit32u)type, (Bit32u)pilot, (Bit32u)clan, pushed, NULL, 0);
+        wclog(1, "key script %.1fs: P2 spawn asked: type %d clan %d", t, type, clan);
         return true;
     }
     if (item.compare(0, 7, "!p2nav=") == 0) {

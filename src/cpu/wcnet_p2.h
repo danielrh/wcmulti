@@ -43,7 +43,14 @@ struct P2Obj {
     float pos[3], mat[9];       // its 3D node's: the place counted from its machine's origin
     int origin[3];              // ... that origin (the game re-centres on its player: a place is 16 * origin + pos)
     Bit16u hull[8];             // its shields and armour (the object's words at +0xF6)
+    bool dying;                 // destroyed: its end running
 };
+struct P2KillEv {               // a ship of ours destroyed by seat's hit
+    int seat, type;
+};
+void p2_take_kills(std::vector<P2KillEv> &out);
+// A hit of ours destroyed a ship on its own machine: the kill ours (the type's bounty, our count of kills).
+void p2_kill_credit(int type);
 struct P2ShotEv {               // a gun fired: the ship, the bolt's type, the gun's place on the ship
     std::string reg;
     int type;

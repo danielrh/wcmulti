@@ -265,6 +265,7 @@ void take_state(const P2State &st, int seat) {
         b.clan = std::max(-1, std::min(in.clan(), 0x7FFF));
         b.kind = std::max(0, std::min(in.kind(), 2));
         b.traffic = in.traffic();
+        b.dying = in.dying();
         b.self = i == 0;
         for (int k = 0; k < 3; k++) b.pos[k] = in.pos(k);
         for (int k = 0; k < 3; k++) b.origin[k] = origin[k];
@@ -359,6 +360,23 @@ void handle(Peer *p, NetworkMessage &msg) {
             *out.mutable_p2_fire() = f;
             out.mutable_p2_fire()->set_player((Bit32u)seat);
             relay(p, [&](Peer *to) { to->conn.send_best_effort(out); });
+        }
+    } else if (msg.has_p2_kill()) {
+        if (!p->hello) return;
+        const P2Kill &k = msg.p2_kill();
+        const int to = k.has_player() ? (int)k.player() : -1;
+        if (to == g_net->self || (g_net->mesh && to < 0)) {
+            p2_kill_credit((int)std::min(k.type(), (Bit32u)0x200));
+        } else if (g_net->host) {
+            for (size_t i = 0; i < g_net->peers.size(); i++) {
+                Peer *q = g_net->peers[i];
+                if (q != p && q->hello && q->conn.is_open() && q->player == to) {
+                    NetworkMessage out;
+                    *out.mutable_p2_kill() = k;
+                    out.mutable_p2_kill()->set_from((Bit32u)p->player);
+                    q->conn.send(out);
+                }
+            }
         }
     } else if (msg.has_p2_hit()) {
         if (!p->hello) return;
@@ -495,6 +513,7 @@ void send_state(const P2Local &l, double now) {
             o->set_clan(objs[i].clan);
             o->set_kind(objs[i].kind);
             if (objs[i].traffic) o->set_traffic(true);
+            if (objs[i].dying) o->set_dying(true);
             for (int k = 0; k < 3; k++) o->add_pos(objs[i].pos[k]);
             for (int k = 0; k < 9; k++) o->add_mat(objs[i].mat[k]);
             for (int k = 0; k < 8; k++) o->add_hull(objs[i].hull[k]);
@@ -520,6 +539,19 @@ void send_events() {
             for (int k = 0; k < 3; k++) o->add_off(shots[i].off[k]);
         }
         send_all(msg, true);
+    }
+    std::vector<P2KillEv> kills;
+    p2_take_kills(kills);
+    for (size_t i = 0; i < kills.size(); i++) {
+        NetworkMessage msg;
+        P2Kill *k = msg.mutable_p2_kill();
+        k->set_player((Bit32u)kills[i].seat);
+        k->set_type((Bit32u)kills[i].type);
+        for (size_t n = 0; n < g_net->peers.size(); n++) {
+            Peer *to = g_net->peers[n];
+            if (!to->hello || !to->conn.is_open()) continue;
+            if (to->player == kills[i].seat || !direct()) to->conn.send(msg);
+        }
     }
     std::vector<P2HitEv> hits;
     p2_take_hits(hits);
