@@ -33,4 +33,5 @@ wca wca Wing Commander Academy
 tf tf TIE Fighter
 tfd tiedemo TIE Fighter (the 1994 demo)
 privateer priv Privateer
+privateer2 priv2 Privateer 2: The Darkening
 LIST

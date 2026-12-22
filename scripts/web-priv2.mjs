@@ -86,7 +86,8 @@ await page.dispatchEvent("#seats", "change").catch(() => {});
 await page.click("#join").catch(() => {});
 await page.waitForTimeout(1500);
 const box = { shown: await page.isVisible("#p2Classic"), checked: await page.isChecked("#p2Classic") };
-check(box.shown && !box.checked, `the room's Classic AI box is shown, unticked (${JSON.stringify(box)})`);
+// (unticked in a fresh browser; a kept profile remembers the last choice)
+check(box.shown && (process.env.KEEP === "1" || !box.checked), `the room's Classic AI box is shown${process.env.KEEP === "1" ? "" : ", unticked"} (${JSON.stringify(box)})`);
 if (process.env.CLASSIC === "1") await page.check("#p2Classic");
 await page.click("#fly");
 const seconds = Number(secondsArg);

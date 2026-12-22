@@ -88,7 +88,39 @@ its save, its ship, its money, its missions.
   kill as the game gives its own player's.
 * **Missions.**  A mission's ships are real ships of the game of the pilot who holds it, tagged with its mission slot:
   the others see them, fight them, and their hits are taken in that game, whose damage routine tells the mission of a
-  ship's end whoever struck it.  (Read from the code; not yet flown with a mission from the board: section 6.)
+  ship's end whoever struck it.  A mission's ships wait in the objects' table at no place (+0x92 zero) until their
+  pilot comes to their nav: only ships that are here are told.  Each pilot's missions are its own: two pilots with
+  the same mission each have its ships.  Flown with wcnews's saved games (section 4a).
+* **The scene.**  The game takes out what is over 2,048 units from its origin on an axis (0x349D4: a nav's traffic
+  removed, the others hidden).  A ship of another pilot's further than 1,880 from ours (1,980 once it has a copy) is
+  not in our flight; its copy is let go and comes back when it is within.  (Two pilots 4,700 apart at one nav: the
+  copies were removed by the game and made again each frame, 15,810 in five minutes, before this.)
+* **Who makes a nav's traffic is settled before it is told** each tick: back in flight after a mail or the nav map,
+  at a nav another pilot's game has taken meanwhile, ours gives way quietly.
+* **A hit told while our frames stand a moment** (the game loading a shape, a comm's picture) waits in the queue for
+  the next frame, up to ten seconds; `!p2ships` counts the hits not taken by why.
+* **The game's pilots, classic or breaking off,** are the room's: each pilot tells its page's choice (`P2State.ram`)
+  and every game takes the lowest seat's.
+
+## 4a. The saved games' battery (2026-12-22)
+
+wcnews's PRIVATEER_2_SAVES.zip: 35 saved games (the plot's missions A to T, the films' missions of two chains).  Eight
+load with a mission running: A-J/08 (I: in space at Kappa Labs, nav 139, David Hassan and his pursuers waiting at nav
+140), K-T/02 (M), K-T/08 (S), Nelson Ramirez/02, Tamessa Ames/00, 01, 08, 09.  The rigs' aids for them: `!p2launch`
+(off any planet), `!p2follow=1|2|3` (bound for another pilot's nav; for our mission's; for our mission's once another
+pilot is with us: then J), `!p2zap=4` (the nearest hostile ship shot: a dozen bolts of our ship's strongest gun made by
+the game's own maker 10 units from it, flying at it -- the game's collisions and damage do the rest, the user's idea;
+the game refuses a jump with a hostile near), `!p2slots`, `!p2stop=1`; `priv2net-duo.sh HSAVE= GSAVE=`.
+
+* **I (the holder) with M (the helper, its own mission running):** the helper flown from Bex to Kappa Labs, both to
+  nav 140, the helper's bolts on the holder's eight mission ships: 220 hits told and 220 taken, 9 kills the helper's
+  (its kills and the bounties), every end run in both games, the holder's mission gone on to Hassan's mail, the
+  helper's own mission untouched, no hit lost.
+* **Both pilots holding I:** each game has its Hassan and its pursuers; both missions go on to the mail.
+* **Seven pairs, six minutes each, both pilots shooting** (M+I, S+M, Shondi+S, Ames+I, Banks+Ames, McCloud+Banks,
+  Phillips+McCloud): no error of the layer's calls, no game stopped, 5 to 27 copies made a game; the holders'
+  missions went on in five (M and S are escorts across several navs and were not finished in the time).
+* Not done: the 27 saved games that need a talk on a planet before their mission starts.
 
 ## 5. The break-off (the default; `WCP2RAM=classic` the game's own)
 
@@ -100,22 +132,40 @@ Measured natively (a minute's joust, two pirates kept after our ship, ours aimed
 contact among the ships, a ship within 40 units of ours for 564 frames, the nearest 8; with the break-off no contact,
 58 frames, the nearest 34, the pirates still at fighting distance and firing.
 
-## 6. Not yet
+## 6. On the page (web/gamefiles.js `priv2`, tag PV2)
 
-* A mission from the bulletin board flown with a helper (the Hermes board offers none at the game's start; the rig
-  aid `!p2mission` starts one by the game's own starter, but its ships come at its own nav).
-* The helper's bounty (`P2Kill`) seen paid: the rig's gunnery has not made a kill of its own yet.
-* A pilot's own ship destroyed: the others see it vanish, not explode.  The others' ships move at the tellings' rate
-  (20 a second), not smoothed.  Cargo pods, escape pods and tractoring are each game's own.
-* The page: the game's registry entry (GOG's installer's two files dropped together, the films to the browser's own
-  storage as Wing Commander III's image is, the ten empty save slots made, the music on the Sound Blaster's FM), the
-  browser build, the rooms.  The emulator's part is on branch `priv2` only.
+GOG's installer's two files dropped together; the films (122 .TGV, 1,459 MB) go to the browser's own storage as they
+are unpacked and are read from there as the game plays them -- a DOS file of drive C kept that way is read through
+the page (src/dos/drive_local.cpp: `Module.wcLazyOpen`/`wcLazyReadNow`/`wcLazyRead`, as a CD image's and the Win32
+layer's are).  `prepare`: the ten save slots GOG keeps apart (26 bytes each, EMPTY) made if missing; MDI.INI made the
+Sound Blaster's FM (SBPRO2.MDI).  `keep: VESA480.DLL` (the installer rule drops DLLs; without it "Missing or invalid
+386FX driver").  Open rooms of up to 8.  The room's **Classic AI (rams)** box: unticked the pilots break off
+(section 5); ticked `WCP2RAM=classic`; the lowest seat's word is every game's.  Tests: `scripts/web-priv2.mjs` (one
+page from the installer: PRIV2 PAGE OK), `scripts/web-priv2duo.mjs` (two pages in an open room of a lobby, `CLASSIC=1`
+the host's box: PRIV2 DUO OK).
+
+## 6a. The ships' looks (WCP2SHIPS=classic: the game's own)
+
+The pirates' Skull (type 92, shape 72 `skul_d1`) flies as shape 93 (`priv_d1`, the delta), and type 124 (till now the
+only user of that shape) as the skull: the words at +2 of the two types' records swapped at the program's finding.
+The Skull's hardpoints' row (d:0xB1150, 228 bytes a row, 19 places: 0-7 guns, 8-9 the engines' flames; the types with
+rows at d:0xB10C8) is made for the new shape.  The shapes' table: d:0xB75E4, 132 of 32 bytes (three files' names, the
+details' distances).  New ships from the game's own models (a Krant, a Dralthi): scripts/p2ships, not in the game yet.
+
+## 6b. Not yet
+
+* The 27 saved games whose missions start with a talk on a planet.  A pilot's own ship destroyed: the others see it
+  vanish, not explode.  The others' ships move at the tellings' rate (20 a second), not smoothed.  Cargo pods, escape
+  pods and tractoring are each game's own.  Missiles between machines: in the code, not measured.
+* The Krant and the Dralthi in the game; Kilrathi sectors (the nav points' table, d:0xB90E0, is 226 of 20 bytes with
+  other data straight after it: a new nav point means moving the table and every reference to it, or giving outlying
+  nav points of the game's own a Kilrathi traffic through the traffic's hook).
 
 ## 7. The rigs' aids
 
-`WCP2MOVIES=0` (films ended at once), `WCP2_SPAWNLOG=1`, `WCP2FF=1`, `WCP2RAM=classic`.  Key-script items: `!p2ships`
+`WCP2MOVIES=0` (films ended at once), `WCP2_SPAWNLOG=1`, `WCP2FF=1`, `WCP2RAM=classic`, `WCP2SHIPS=classic`.  Key-script items: `!p2ships`
 (the objects, the counters), `!p2spawn=<type>:<clan>:<dx>:<dy>:<dz>`, `!p2make=<type>:<dx>:<dy>:<dz>` (a copy),
 `!p2aim=<type>:<s>`, `!p2hunt=<type>`, `!p2weak=<type>`, `!p2god=1`, `!p2stop=1`, `!p2steer=<type>:<c0>:<c4>:<c8>:<s>`,
-`!p2nav=<n>` (then J), `!p2mission=<n>`, `!p2bp=<address>`, `!p2watch=<d|l>:<address>:<len>:<s>`, `!p2dump=`,
+`!p2nav=<n>` (then J), `!p2mission=<n>`, `!p2launch`, `!p2follow=<1|2|3>`, `!p2zap=<clan>`, `!p2slots`, `!p2bp=<address>`, `!p2watch=<d|l>:<address>:<len>:<s>`, `!p2dump=`,
 `!p2mem=`, `!p2r=`, `!p2w=`.  Clicks: `!mouse=<fx>:<fy>` is absolute (fractions of 640 x 480), `!button=0:1` the left
 button; a hot spot wakes only on the pointer's motion.
