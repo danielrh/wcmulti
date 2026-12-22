@@ -460,7 +460,8 @@ void aim_frame() {
         for (int i = kFirstShip; i < kObjCount; i++) {
             const Bit32u o = obj(i), n = r32(o + kObjNode);
             const int type = r16(o);
-            if (i == me || !type || !is_ship_type(type) || !ram(n, 0x60) || !r8(o + kObjHere)) continue;
+            const bool copy = puppet_of_slot(i) >= 0;
+            if (i == me || !type || !is_ship_type(type) || !ram(n, 0x60) || (!copy && !r8(o + kObjHere))) continue;
             if ((Bit16s)r16(o + kObjClan) < g_zapClan || (r16(o + kObjFlags) & 0x20)) continue;
             const int pu = puppet_of_slot(i);
             if (pu >= 0 && (g_puppets[pu].pilot_ship || g_puppets[pu].spent)) continue;
@@ -850,6 +851,15 @@ void p2_show(int seat, const std::vector<P2Obj> &objs) {
         if (ended_lately(b.reg, seat)) continue;
         Puppet *p = puppet_by_reg(b.reg, seat, b.traffic);
         if (p && p->type != b.type) continue;       // (another ship of that name: the old one out first)
+        // (the game's scene is 2,048 units about its origin on each axis: an object further is taken out, 0x349D4 --
+        // a nav's traffic removed, the others hidden.  A ship of another pilot's out there is not in ours: its copy
+        // is let go, and comes back when it is within)
+        bool far = false;
+        for (int k = 0; k < 3 && !far; k++) {
+            const float at = 16.f * (float)(b.origin[k] - (int)r32(S() + kOrigin + 4 * k)) + b.pos[k];
+            far = fabsf(at) > (p ? 1980.f : 1880.f);
+        }
+        if (far && !(b.dying && p)) continue;
         if (b.dying) {
             // (destroyed on its own machine: our copy let go, its end run by the game here as there)
             if (p && p->slot >= 0 && !p->making && puppet_stands(*p)) {
