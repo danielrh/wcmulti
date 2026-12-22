@@ -1205,7 +1205,7 @@ const REGISTRY = [
   // to 8, everybody's own game; pilots at the same nav point see each other and each other's ships.
   { id: "priv2", tag: "PV2", title: "Privateer 2: The Darkening", short: "Privateer 2", detect: ["DARK.EXE"], run: "dark",
     multiplayer: true, maxSeats: 8, openRooms: true,
-    stream: [/\.TGV$/i], saves: ["GAME0*.IFF"],
+    stream: [/\.TGV$/i], saves: ["GAME0*.IFF"], keep: ["VESA480.DLL"],     // (its SVGA driver: "Missing or invalid 386FX driver" without)
     cycles: 35000, noFlight: true, noRoomOptions: true, screen: [640, 480], prepare: p2Prepare,
     build: { text: "FOR YOUR PLEASURE" },
     saveHint: "Saving in a CCN booth (or the game's own menu) writes that slot's file (GAME00.IFF to GAME09.IFF). This browser keeps a copy of each and puts them back the next time you play here; the download is your own backup, and can be restored in another browser.",

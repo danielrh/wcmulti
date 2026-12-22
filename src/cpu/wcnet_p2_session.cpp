@@ -666,9 +666,12 @@ void p2_session_tick() {
     }
     P2Local l;
     p2_local(&l);
+    // (who makes our nav's traffic is settled before we say so: back in flight after a mail or the nav map, at a nav
+    // where another pilot's game has taken it meanwhile, ours said "mine" once more first and both gave it up -- the
+    // other's ships taken out, ours left with the copies it had: measured, two of five lost)
+    show_others(l, now);
     if (now - g_stateAt >= (l.flying ? kFlyingEveryMs : kIdleEveryMs)) send_state(l, now);
     send_events();
-    show_others(l, now);
     // (the game's pilots, classic or breaking off: the room's choice is its lowest seat's)
     bool classic = p2_own_classic();
     for (int k = 0; k < kP2Seats && k < g_net->self; k++) {

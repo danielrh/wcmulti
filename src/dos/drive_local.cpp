@@ -30,6 +30,32 @@
 #include "cross.h"
 #include "inout.h"
 
+#ifdef __EMSCRIPTEN__
+// The browser: a file of the game's too big to hold in memory (Privateer 2's films, 1.5 GB of .TGV on drive C) is kept
+// by the page in the browser's own file storage and read as the game asks (web/lazyfile.js: Module.wcLazyOpen knows
+// the files it keeps that way; the memory file system has only their names and sizes).  A read already in the
+// page's cache comes at once, else it is awaited (Asyncify: a DOS read runs from the main loop, never inside the CPU
+// core).  As the CD images' (cdrom_image.cpp) and the Win32 layer's (w32_kernel.cpp).
+#include <emscripten.h>
+EM_JS(int, local_lazy_open, (const char *path), {
+	return Module.wcLazyOpen ? Module.wcLazyOpen(UTF8ToString(path)) : -1;
+});
+EM_JS(int, local_lazy_size, (int id), {
+	return Module.wcLazySize(id);
+});
+EM_JS(int, local_lazy_read_now, (int id, Bit8u *buffer, int at, int count), {
+	const bytes = Module.wcLazyReadNow ? Module.wcLazyReadNow(id, at, count) : null;
+	if (!bytes) return -1;
+	HEAPU8.set(bytes, buffer);
+	return bytes.length;
+});
+EM_ASYNC_JS(int, local_lazy_read, (int id, Bit8u *buffer, int at, int count), {
+	const bytes = await Module.wcLazyRead(id, at, count);
+	HEAPU8.set(bytes, buffer);
+	return bytes.length;
+});
+#endif
+
 class localFile : public DOS_File {
 public:
 	localFile(const char* name, FILE * handle);
@@ -41,6 +67,8 @@ public:
 	bool UpdateDateTimeFromHost(void);   
 	void FlagReadOnlyMedium(void);
 	void Flush(void);
+	int lazy;                   // (the browser: the page's id of a file kept in its storage, -1 an ordinary file)
+	Bit32u lazyPos, lazySize;
 private:
 	FILE * fhandle;
 	bool read_only_medium;
@@ -127,6 +155,13 @@ bool localDrive::FileOpen(DOS_File * * file,char * name,Bit32u flags) {
 
 	*file=new localFile(name,hand);
 	(*file)->flags=flags;  //for the inheritance flag and maybe check for others.
+#ifdef __EMSCRIPTEN__
+	if ((flags&0xf) != OPEN_WRITE) {
+		localFile *lf = static_cast<localFile*>(*file);
+		lf->lazy = local_lazy_open(newname);
+		if (lf->lazy >= 0) lf->lazySize = (Bit32u)local_lazy_size(lf->lazy);
+	}
+#endif
 //	(*file)->SetFileName(newname);
 	return true;
 }
@@ -457,6 +492,22 @@ bool localFile::Read(Bit8u * data,Bit16u * size) {
 	}
 	if (last_action==WRITE) fseek(fhandle,ftell(fhandle),SEEK_SET);
 	last_action=READ;
+#ifdef __EMSCRIPTEN__
+	if (lazy >= 0) {
+		int want = (int)*size;
+		if (lazyPos >= lazySize) want = 0;
+		else if ((Bit32u)want > lazySize - lazyPos) want = (int)(lazySize - lazyPos);
+		int got = 0;
+		if (want > 0) {
+			got = local_lazy_read_now(lazy, data, (int)lazyPos, want);
+			if (got < 0) got = local_lazy_read(lazy, data, (int)lazyPos, want);
+			if (got < 0) got = 0;
+		}
+		lazyPos += (Bit32u)got;
+		*size = (Bit16u)got;
+		return true;
+	}
+#endif
 	*size=(Bit16u)fread(data,1,*size,fhandle);
 	/* Fake harddrive motion. Inspector Gadget with soundblaster compatible */
 	/* Same for Igor */
@@ -493,6 +544,17 @@ bool localFile::Seek(Bit32u * pos,Bit32u type) {
 	//TODO Give some doserrorcode;
 		return false;//ERROR
 	}
+#ifdef __EMSCRIPTEN__
+	if (lazy >= 0) {
+		const Bit32s off = *reinterpret_cast<Bit32s*>(pos);
+		Bit64s at = type == DOS_SEEK_SET ? (Bit64s)(Bit32u)off : type == DOS_SEEK_CUR ? (Bit64s)lazyPos + off : (Bit64s)lazySize + off;
+		if (at < 0 || at > (Bit64s)lazySize) at = lazySize;     // (out of the file: its end, as below)
+		lazyPos = (Bit32u)at;
+		*pos = lazyPos;
+		last_action=NONE;
+		return true;
+	}
+#endif
 	int ret=fseek(fhandle,*reinterpret_cast<Bit32s*>(pos),seektype);
 	if (ret!=0) {
 		// Out of file range, pretend everythings ok 
@@ -527,6 +589,8 @@ Bit16u localFile::GetInformation(void) {
 
 localFile::localFile(const char* _name, FILE * handle) {
 	fhandle=handle;
+	lazy=-1;
+	lazyPos=lazySize=0;
 	open=true;
 	UpdateDateTimeFromHost();
 

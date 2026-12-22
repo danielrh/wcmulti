@@ -436,9 +436,14 @@ void aim_frame() {
             nav = other;
         } else if (g_follow == 2 || other == ours || g_followGo) {
             g_followGo = true;
-            for (int i = kFirstShip; i < kObjCount && nav < 0; i++) {
-                const Bit32u m = obj(i);
-                if (r16(m) && (Bit16s)r16(m + 0x1D0) != -1 && (Bit16s)r16(m + kObjNav) != ours && !r8(m + kObjHere)) nav = (Bit16s)r16(m + kObjNav);
+            // (the mission's hostile ships' nav first: an escorted ship waits where the mission began)
+            for (int pass = 0; pass < 2 && nav < 0; pass++) {
+                for (int i = kFirstShip; i < kObjCount && nav < 0; i++) {
+                    const Bit32u m = obj(i);
+                    if (!r16(m) || (Bit16s)r16(m + 0x1D0) == -1 || (Bit16s)r16(m + kObjNav) == ours || r8(m + kObjHere)) continue;
+                    if (pass == 0 && (Bit16s)r16(m + kObjClan) < 4) continue;
+                    nav = (Bit16s)r16(m + kObjNav);
+                }
             }
         }
         if (nav >= 0 && nav != ours && (Bit16s)r16(o + kObjDest) != nav) {
@@ -618,6 +623,7 @@ void near_frame() {
     g_nearest = std::min(g_nearest, best);
 }
 
+unsigned g_hitsNoFlight = 0, g_hitsNoShip = 0, g_hitsQueueFull = 0;      // hits told to us and not taken, by why
 void log_ships(double t) {
     const int me = (int)r32(S() + kPlayerIndex);
     wclog(1, "key script %.1fs: P2 objects (ours %d, frames %u, puppets %d, traffic %s, %d of ours, %u skipped):", t, me, g_frames,
@@ -648,6 +654,7 @@ void log_ships(double t) {
     wclog(1, "  bumps (frames of contact, each ship's) %u, with our ship %u; break-offs %u (%s); a ship within 40 of ours %u frames, within 80 %u, the nearest %.0f",
           g_bumps, g_bumpsOurs, g_breakOffs, g_breakOff ? "on" : "classic", g_nearFrames40, g_nearFrames80, g_nearest);
     wclog(1, "  the player's kills %d; the rig's volleys %u", (int)r32(Dt(kKills)), g_zaps);
+    wclog(1, "  hits told to us and not taken: %u out of flight, %u the ship gone, %u the queue full", g_hitsNoFlight, g_hitsNoShip, g_hitsQueueFull);
     wclog(1, "  shots made here %u, hits told %u, taken %u, copies' bolts ended %u, pilots spared %u; copies' ends run %u, missile hits told %u, damage left to the ship's own game %u, kills credited %u",
           g_shotsMade, g_hitsTold, g_hitsTaken, g_replicaHits, g_spared, g_ends, g_forwarded, g_skippedDamage, g_credits);
 }
@@ -834,12 +841,15 @@ void hit_done(int slot, Bit32u eax) {
 }
 
 void p2_hit(int seat, const std::string &target, const std::string &shooter, int damage, int side) {
-    if (!g_found || PIC_FullIndex() - g_lastFrameMs >= 1500 || g_calls.size() > 48 || damage <= 0 || damage > 20000) return;
+    // (not taken: our game not in flight this moment -- a mail, the nav map -- or the ship gone since, or too much queued)
+    if (!g_found || damage <= 0 || damage > 20000) return;
+    if (PIC_FullIndex() - g_lastFrameMs >= 1500) { g_hitsNoFlight++; return; }
+    if (g_calls.size() > 48) { g_hitsQueueFull++; return; }
     int slot = -1;
     for (int k = kFirstShip; k < kObjCount && slot < 0; k++) {
         if (r16(obj(k)) && reg_of(k) == target && puppet_of_slot(k) < 0) slot = k;
     }
-    if (slot < 0) return;
+    if (slot < 0) { g_hitsNoShip++; return; }
     // (as the bolts' collisions leave it: who struck it last -- our copy of the shooter, if it is here -- and the damage counted)
     const Puppet *by = puppet_by_reg(shooter, seat, true);
     if (by && by->slot >= 0) w16(obj(slot) + 0x3A, (Bit16u)by->slot);
