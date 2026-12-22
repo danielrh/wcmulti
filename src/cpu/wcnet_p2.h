@@ -82,6 +82,9 @@ int p2_adopt(int seat);
 // The session's.
 // The game's pilots: as shipped (they fly through their target) or breaking off (the default).  The page's own choice
 // (WCP2RAM=classic) alone; in a room the lowest seat's, told by the session.
+// The Kilrathi ships' archives on drive C (KILGEO.IFF, KILTEX.IFF), made from the game's own if they are not there
+// (wcnet_p2_ships.cpp).  True: both are there.
+bool p2_ships_files();
 bool p2_own_classic();
 void p2_set_classic(bool classic);
 void p2_session_tick();

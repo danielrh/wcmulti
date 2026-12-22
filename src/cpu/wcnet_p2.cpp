@@ -1042,12 +1042,12 @@ void ships_setup() {
 // user's), the flames at the fuselage's tail as scaled and set back.
 enum { kKrantType = 125, kDralthiType = 128, kKrantShape = 86, kDralthiShape = 110, kShapes = 0xB75E4, kRowFinder = 0x2FC37,
        kLoadouts = 0xB59B0, kDeadCode = 0x49800, kDeadNames = 0x49D00 };
-bool g_kilrathi = false;
+bool g_kilrathi = false, g_kilEverywhere = false;
 Bit32s g_kilRow[2] = { 0, 0 };
 void kilrathi_setup() {
     const char *mode = getenv("WCP2SHIPS");
     if (mode && !strcmp(mode, "classic")) return;
-    if (!DOS_FileExists("C:\\KILGEO.IFF") || !DOS_FileExists("C:\\KILTEX.IFF")) return;
+    if (!p2_ships_files()) return;
     const Bit32u types = Dt(kTypes);
     if ((Bit16s)r16(types + kKrantType * kTypeSize + 2) != 3 || (Bit16s)r16(types + kDralthiType * kTypeSize + 2) != 3
         || (Bit16s)r16(types + 79 * kTypeSize + 2) != kDralthiShape) {
@@ -1099,8 +1099,64 @@ void kilrathi_setup() {
     for (size_t i = 0; i < sizeof texn; i++) w8(Dt(0xA0EC5) + (Bit32u)i, (Bit8u)texn[i]);
     g_places.push_back(C(kRowFinder));
     g_kilrathi = true;
+    g_kilEverywhere = getenv("WCP2KILALL") != NULL;     // (the rigs': every nav a Kilrathi lane)
     wclog(1, "Privateer 2: the Kilrathi: the Krant is type %d (shape %d, row %d), the Dralthi type %d (shape %d, row %d); KILGEO.IFF and KILTEX.IFF the archives",
           kKrantType, kKrantShape, g_kilRow[0], kDralthiType, kDralthiShape, g_kilRow[1]);
+}
+
+// Kilrathi space (the user, 2026-12-22: "a few routes that are generally out of the way", nothing that touches the
+// campaign, a "frontier" feel; "lets go with your recommendations"): two lanes no mission's script names, at the far
+// side of the map -- nav points 196, 197, 198 (the game's emptiest lane: its own traffic 5 in 100) and 221 to 224 (the
+// edge).  Come to one of them, the game whose traffic the nav is may make a Kilrathi patrol: Dralthi, now and then
+// a Krant with them, hostile, some way off; the deeper in, the likelier.  They are traffic: told to the others,
+// taken over, removed by the game when left behind.
+int g_kilNav = -2;
+unsigned g_kilFlight = 0, g_kilPatrols = 0;
+double g_kilAt = 0;
+bool g_kilDone = true;
+int kil_chance(int nav) {
+    switch (nav) {
+    case 196: return 40; case 197: return 60; case 198: return 60;
+    case 221: return 35; case 222: return 50; case 223: return 60; case 224: return 70;
+    }
+    return g_kilEverywhere ? 100 : 0;
+}
+void kil_made(int, Bit32u eax) {
+    const int slot = (int)eax;
+    if (slot < kFirstShip || slot >= kObjCount) return;
+    w16(obj(slot) + kObjKind, 2);       // (traffic's kind: the game takes it out when it is left 2,048 behind)
+    if (g_trafficRegs.size() < 128) g_trafficRegs.push_back(reg_of(slot));
+}
+void kil_patrol(int dralthi, int krant) {
+    const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
+    const float a = (float)(rand() % 628) / 100.f, dist = 550.f + (float)(rand() % 300), up = (float)(rand() % 300) - 150.f;
+    for (int k = 0; k < dralthi + krant && g_calls.size() < 40; k++) {
+        const float at[3] = { rf(node + kNodePos) + cosf(a) * dist + 70.f * k, rf(node + kNodePos + 4) + up + 25.f * (k & 1),
+                              rf(node + kNodePos + 8) + sinf(a) * dist + 40.f * (k / 2) };
+        std::vector<Bit32u> pushed;
+        for (int c = 2; c >= 0; c--) pushed.push_back(fbits(at[c]));
+        pushed.push_back(0xFFFFFFFFu);
+        queue_call(C(kSpawn), S(), (Bit32u)(k < dralthi ? kDralthiType : kKrantType), 0xFFFFFFFFu, 4, pushed, kil_made, 0);
+    }
+    g_kilPatrols++;
+    wclog(1, "Privateer 2: a Kilrathi patrol at nav %d: %d Dralthi, %d Krant", g_kilNav, dralthi, krant);
+}
+void kil_frame() {
+    if (!g_kilrathi) return;
+    const int nav = (Bit16s)r16(obj((int)r32(S() + kPlayerIndex)) + kObjNav);
+    if (nav != g_kilNav || g_flight != g_kilFlight) {
+        g_kilNav = nav;
+        g_kilFlight = g_flight;
+        g_kilAt = PIC_FullIndex();
+        g_kilDone = false;
+    }
+    // (a few seconds after we come: who makes this nav's traffic is settled by then)
+    if (g_kilDone || PIC_FullIndex() - g_kilAt < 5000) return;
+    g_kilDone = true;
+    const int chance = kil_chance(nav);
+    if (!chance || !g_trafficOn || rand() % 100 >= chance) return;
+    const int krant = rand() % 100 < 35 ? 1 : 0;
+    kil_patrol(1 + rand() % (krant ? 2 : 3), krant);
 }
 
 void p2_tick() {
@@ -1204,6 +1260,7 @@ void p2_check_hooks(Bit32u eip) {
         puppets_frame();
         near_frame();
         aim_frame();
+    kil_frame();
         run_calls();
         return;
     }
@@ -1465,6 +1522,13 @@ bool p2_script_item(const std::string &item, double t) {
         g_zapClan = 0;
         sscanf(item.c_str() + 7, "%d:%lf:%d", &g_zapClan, &g_zapMs, &g_zapBolts);
         g_zapBolts = std::max(1, std::min(g_zapBolts, 12));
+        return true;
+    }
+    if (item.compare(0, 7, "!p2kil=") == 0) {
+        // !p2kil=<dralthi>:<krant>: a Kilrathi patrol made now, wherever we are (the lanes' own come by chance)
+        int dr = 2, kr = 1;
+        sscanf(item.c_str() + 7, "%d:%d", &dr, &kr);
+        if (g_kilrathi) kil_patrol(dr, kr);
         return true;
     }
     if (item.compare(0, 8, "!p2hold=") == 0) {
