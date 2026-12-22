@@ -11,6 +11,7 @@
 #define WCNET_P2_H_
 
 #include <string>
+#include <vector>
 #include "dosbox.h"
 
 namespace wc {
@@ -32,9 +33,25 @@ struct P2Local {
 };
 bool p2_local(P2Local *out);
 enum { kP2Seats = 8 };
-// Another pilot's ship in our flight (seat 0..7): made by the game's own maker when first wanted, held out of its
-// strategies, put where it is said to be each frame; not wanted: taken out.
-void p2_puppet(int seat, bool wanted, int type, const float *pos, const float *mat);
+// A ship as the pilots tell each other: its registration (12 characters: its name on every machine), what it is,
+// where it is.
+struct P2Obj {
+    std::string reg;
+    int type, pilot, clan, kind;
+    bool self;                  // the teller's own ship
+    bool traffic;               // made by the teller's game's traffic
+    float pos[3], mat[9];
+};
+// Our game's real ships (ours first): what we tell.
+void p2_own_objects(std::vector<P2Obj> &out);
+// A pilot's ships in our flight, asked for again and again while they should be here (every tick): each made by the
+// game's own maker when first wanted, held out of its strategies, put where it is said to be each frame; not asked for
+// for most of a second, taken out.
+void p2_show(int seat, const std::vector<P2Obj> &objs);
+// Our nav's traffic: our game's (on) or another pilot's (off: our game makes none, and what it made is taken out).
+void p2_set_traffic(bool on);
+// The nav's traffic ours now: the traffic's ships shown here (that pilot's; -1: anybody's) become our game's own (how many).
+int p2_adopt(int seat);
 
 // The session's.
 void p2_session_tick();

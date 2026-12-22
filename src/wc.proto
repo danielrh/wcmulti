@@ -1190,6 +1190,20 @@ message P2State {
     repeated float pos = 6 [packed=true];   // x, y, z
     repeated float mat = 7 [packed=true];   // its 3D node's matrix, nine
     optional uint32 flight = 8;         // its flights so far (a new number: a launch, a load)
+    optional bool owner = 9;            // its game makes this nav point's traffic (of two that say so, the lower seat's does)
+    repeated P2Obj obj = 10;            // its game's real ships there: its own first, then its mission's and its traffic's
+}
+
+// A ship: its registration (the game's text for it on the machine it is real on: its name everywhere), what and where.
+message P2Obj {
+    optional string reg = 1;
+    optional uint32 type = 2;
+    optional sint32 pilot = 3;
+    optional sint32 clan = 4;
+    optional sint32 kind = 5;
+    optional bool traffic = 6;          // made by the nav's traffic (its next owner takes it over)
+    repeated float pos = 7 [packed=true];
+    repeated float mat = 8 [packed=true];
 }
 
 // The TIE Fighter demo (docs/tiedemo.md).  A pilot says hello; the host answers with its seat.

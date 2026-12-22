@@ -9,8 +9,12 @@
  *
  *  Each pilot's game is its own (its save, its ship, its money).  Each tells its state (P2State): whether it flies,
  *  the nav point it is at, its ship.  Two pilots flying at the same nav point see each other: each one's ship is an
- *  object in the other's game, made by the game's own maker and put where its pilot says (p2_puppet); anywhere else,
- *  nothing of the other is in our game.
+ *  object in the other's game, made by the game's own maker and put where its pilot says (p2_show); anywhere else,
+ *  nothing of the other is in our game.  A pilot tells every real ship of its game there, its own first: so the
+ *  ships of its missions are seen too.  The ships that come and go by themselves at a nav point (its traffic: the
+ *  merchants, the patrols, the pirates) are made by one game alone, the pilot's who has been there longest; the
+ *  others' games make none there and show that one's; when it leaves, the next pilot's game takes those ships over
+ *  as its own, where they are.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +44,7 @@ enum {
     kFlyingEveryMs = 50,            // our state in flight: twenty a second
     kIdleEveryMs = 1000,            // ... out of it
     kStaleMs = 3000,                // a report older than this: the pilot not shown
+    kMaxObjs = 48,                  // a pilot's ships told and taken
 };
 
 struct Peer {
@@ -57,9 +62,10 @@ struct Remote {
     bool flying;
     int nav, type;
     Bit32u flight;
-    float pos[3], mat[9];
-    bool shown;                     // its ship is in our flight
-    Remote() : known(false), at(-1e9), flying(false), nav(-1), type(0), flight(0), shown(false) {}
+    bool owner;                     // it says its game makes its nav's traffic
+    std::vector<P2Obj> objs;        // its game's ships there (its own first)
+    bool shown;                     // its ships are in our flight
+    Remote() : known(false), at(-1e9), flying(false), nav(-1), type(0), flight(0), owner(false), shown(false) {}
 };
 
 struct P2Net {
@@ -234,16 +240,33 @@ void take_state(const P2State &st, int seat) {
     const int wasNav = r.nav;
     r.known = true;
     r.at = PIC_FullIndex();
-    r.flying = st.flying() && st.pos_size() == 3 && st.mat_size() == 9 && st.type() > 0 && st.type() < 0x200;
+    r.flying = st.flying();
     r.nav = st.nav();
     r.type = (int)st.type();
     r.flight = st.flight();
-    if (r.flying) {
-        for (int k = 0; k < 3; k++) r.pos[k] = st.pos(k);
-        for (int k = 0; k < 9; k++) r.mat[k] = st.mat(k);
-        // (another machine's numbers: only ones a ship can be at go into the game)
-        if (!finite_all(r.pos, 3) || !finite_all(r.mat, 9)) r.flying = false;
+    r.owner = st.owner();
+    r.objs.clear();
+    // (another machine's words: only what a ship can be goes on to the game; at most kMaxObjs of them)
+    for (int i = 0; r.flying && i < st.obj_size() && i < kMaxObjs; i++) {
+        const ::P2Obj &in = st.obj(i);
+        if (in.reg().size() != 12 || in.pos_size() != 3 || in.mat_size() != 9 || in.type() < 19 || in.type() > 133) continue;
+        P2Obj b;
+        b.reg = in.reg();
+        bool text = true;
+        for (int k = 0; k < 12 && text; k++) text = b.reg[k] >= 0x20 && b.reg[k] < 0x7F;
+        if (!text) continue;
+        b.type = (int)in.type();
+        b.pilot = std::max(-1, std::min(in.pilot(), 0x7FFF));
+        b.clan = std::max(-1, std::min(in.clan(), 0x7FFF));
+        b.kind = std::max(0, std::min(in.kind(), 2));
+        b.traffic = in.traffic();
+        b.self = i == 0;
+        for (int k = 0; k < 3; k++) b.pos[k] = in.pos(k);
+        for (int k = 0; k < 9; k++) b.mat[k] = in.mat(k);
+        if (!finite_all(b.pos, 3) || !finite_all(b.mat, 9)) continue;
+        r.objs.push_back(b);
     }
+    if (r.flying && r.objs.empty()) r.flying = false;
     if (!direct() && st.has_callsign()) r.callsign = wc_shown_text(st.callsign(), kWcCallsignMost);
     if (r.flying != was || (r.flying && r.nav != wasNav)) {
         if (r.flying) wclog(1, "Privateer 2: %s flies at nav %d (ship type %d)", r.callsign.c_str(), r.nav, r.type);
@@ -400,6 +423,11 @@ int others() {
     return n;
 }
 
+int g_ourNav = -1;
+Bit32u g_ourFlight = 0;
+bool g_claim = true;            // our game makes our nav's traffic
+double g_claimedAt = 0;         // when somebody here (we too) last said it makes it
+
 void send_state(const P2Local &l, double now) {
     NetworkMessage msg;
     P2State *st = msg.mutable_p2_state();
@@ -409,29 +437,85 @@ void send_state(const P2Local &l, double now) {
     st->set_type((Bit32u)l.type);
     st->set_flight(l.flight);
     if (l.flying) {
-        for (int k = 0; k < 3; k++) st->add_pos(l.pos[k]);
-        for (int k = 0; k < 9; k++) st->add_mat(l.mat[k]);
+        st->set_owner(g_claim);
+        std::vector<P2Obj> objs;
+        p2_own_objects(objs);
+        for (size_t i = 0; i < objs.size() && i < (size_t)kMaxObjs; i++) {
+            ::P2Obj *o = st->add_obj();
+            o->set_reg(objs[i].reg);
+            o->set_type((Bit32u)objs[i].type);
+            o->set_pilot(objs[i].pilot);
+            o->set_clan(objs[i].clan);
+            o->set_kind(objs[i].kind);
+            if (objs[i].traffic) o->set_traffic(true);
+            for (int k = 0; k < 3; k++) o->add_pos(objs[i].pos[k]);
+            for (int k = 0; k < 9; k++) o->add_mat(objs[i].mat[k]);
+        }
     }
     send_all(msg, true);
     g_stateAt = now;
 }
 
-// The others' ships in our flight: those flying at our nav point, heard from lately
+bool here(const Remote &r, const P2Local &l, double now) {
+    return r.known && r.flying && l.flying && r.nav == l.nav && l.nav >= 0 && now - r.at < kStaleMs;
+}
+
+// The others' ships in our flight: those of the pilots flying at our nav point, heard from lately.
+//
+// The nav's traffic is made by one game.  No clock is compared: a pilot says whether its game makes it (P2State.owner).
+// Come to a nav where a pilot says so, ours makes none; come to one where nobody does, ours does.  Of two that say so
+// (come together) the higher seat stops.  The one that made it gone, the lowest seat left says so at once and takes
+// that traffic's ships over where they are; nobody saying so for a second and a half, the lowest seat does.
 void show_others(const P2Local &l, double now) {
     // (our frames can stop for a moment in a flight -- the game loading a ship's shape -- with nothing changed: the
     // others' ships are left as they are until we are plainly out of it, when the game's table is gone anyway)
     static double flewAt = -1e9;
     if (l.flying) flewAt = now;
     else if (now - flewAt < 3000) return;
+    const int self = g_net->self < 0 ? 0 : g_net->self;
+    int lowest = self, claimer = -1;
+    for (int s = 0; s < kMaxSeats; s++) {
+        const Remote &r = g_net->remotes[s];
+        if (s == self || !here(r, l, now)) continue;
+        lowest = std::min(lowest, s);
+        if (r.owner && claimer < 0) claimer = s;
+    }
+    const bool was = g_claim;
+    if (!l.flying) {
+        g_claim = true;
+        g_ourNav = -1;
+    } else if (l.nav != g_ourNav || l.flight != g_ourFlight) {
+        g_ourNav = l.nav;
+        g_ourFlight = l.flight;
+        g_claim = claimer < 0;
+        g_claimedAt = now;
+        wclog(1, "Privateer 2: at nav %d: its traffic is %s", l.nav, g_claim ? "our game's" : (g_net->remotes[claimer].callsign + "'s game's").c_str());
+    } else {
+        if (g_claim || claimer >= 0) g_claimedAt = now;
+        if (g_claim && claimer >= 0 && claimer < self) g_claim = false;
+        else if (!g_claim && claimer < 0 && lowest == self && now - g_claimedAt > 1500) g_claim = true;
+    }
     for (int s = 0; s < kMaxSeats; s++) {
         Remote &r = g_net->remotes[s];
-        const bool show = s != g_net->self && r.known && r.flying && l.flying && r.nav == l.nav && l.nav >= 0 && now - r.at < kStaleMs;
+        if (s == self) continue;
+        const bool show = here(r, l, now);
         if (show != r.shown) {
             r.shown = show;
-            wclog(1, "Privateer 2: %s %s (nav %d)", r.callsign.c_str(), show ? "is here: its ship in our flight" : "is not here any more", l.nav);
+            wclog(1, "Privateer 2: %s %s (nav %d)", r.callsign.c_str(), show ? "is here: its ships in our flight" : "is not here any more", l.nav);
+            // (the one whose traffic we showed is gone: ours at once, if we are the lowest seat left)
+            if (!show && l.flying && !g_claim && claimer < 0 && lowest == self) g_claim = true;
         }
-        p2_puppet(s, show, r.type, r.pos, r.mat);
+        if (show) p2_show(s, r.objs);
     }
+    if (g_claim != was && l.flying && l.nav == g_ourNav) {
+        if (g_claim) {
+            const int n = p2_adopt(-1);
+            wclog(1, "Privateer 2: nav %d's traffic is our game's now: %d of its ships taken over", l.nav, n);
+        } else {
+            wclog(1, "Privateer 2: nav %d's traffic is left to %s's game", l.nav, claimer >= 0 ? g_net->remotes[claimer].callsign.c_str() : "another");
+        }
+    }
+    p2_set_traffic(g_claim);
 }
 
 }  // namespace
@@ -462,7 +546,7 @@ void p2_session_tick() {
 }
 
 void p2_session_shutdown() {
-    for (int s = 0; s < kP2Seats; s++) p2_puppet(s, false, 0, NULL, NULL);
+    p2_set_traffic(true);
     if (!g_net) return;
     wclog(1, "Privateer 2: session closed");
     delete g_net;
