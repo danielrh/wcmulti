@@ -515,6 +515,18 @@ const char kStamp[] = "kil-v1.iff";     // (a file of the archive: which making 
 
 }   // namespace
 
+static const Bit8u kKilJobs[] = {
+#include "wcnet_p2_kiljobs.inc"
+};
+
+// The Kilrathi jobs' mission file on drive C (scripts/p2ships/mkjobs.py made its bytes: all ours), written if it is
+// not there or is another making's.  True: it is there.
+bool p2_jobs_file() {
+    Bytes have;
+    if (read_file("C:\\KILJOBS.IFF", have) && have.size() == sizeof kKilJobs && !memcmp(&have[0], kKilJobs, sizeof kKilJobs)) return true;
+    return write_file("C:\\KILJOBS.IFF", Bytes(kKilJobs, kKilJobs + sizeof kKilJobs));
+}
+
 // The two archives on drive C, made if they are not there (or are an older making's).  True: both are there.
 bool p2_ships_files() {
     Bytes geo, tex;

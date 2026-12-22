@@ -188,10 +188,37 @@ top + 1, the root; a node's child for a 1 bit, then for a 0 bit; under 256 a cha
 each byte's top (0x51332).  scripts/p2ships/missnav.py and p2text.py read them.  The scripts name about 104 of the
 226 nav points for certain.
 
-## 6c. Not yet
+## 6c. The Kilrathi jobs
 
-* A Kilrathi job on a booth's board near their lanes (the user's wish): one of the hundred jobs made over (its text
-  coded again with the file's tree, its script's nav and ships changed) in a file made beside the game's.
+The user, 2026-12-22: "one of the near space port missions could give you a mission to eliminate kilrathi in that
+area as part of the random mission selection"; "lets replace 2 generic pirate jobs. Ideally we increase the pool
+size".  The pool is increased: the game's hundred jobs are as they were, jobs 100 and 101 are ours.
+
+How a booth's board is filled (0x2874B, at a landing; nine entries of 92 bytes at d:0x122A08: +0 the kind -- 1 a
+cargo ship's hire, 2 a wingman, 3 a mission --, +4 its number, +8 its state, +0x20 fifteen parameters): missions only
+with a free mission slot and the pilot's level (d:0x121F38) 2 or more; a mission is `0x48 + 4 * (rand % 100)`
+(0x28A5C), not one on the board already nor one done (the flags, bits from d:0x121098: number + 0xDC).  A job's nav is
+not near the port: the parameters are three random nav points of the 226 (0x507D2), named by the script as
+`0x7FFFFFFF, n` and by the text as `F9 80+n`.  A number's file is (number - 0x48) / 40 of the ten names at d:0xB0F74
+(0x4F4D4 the starter, 0x50396 the texts: string 16 * job + n, 0 the offer, 1 the summary, 2 done, 3 failed); the
+board's card reads d:0xB0ABC (twelve bytes a job: the reward shown, the picture, offered again once done).
+The scripts' commands as far as used: 1 at nav, 34 the pay, 3 a ship (type, 17, strategy, x, y, z, ..., clan), 4
+after a ship (1, 1, 1, -1: to be destroyed; 1, 1, 1, 3: paid by the kill; 6, 1, 1, -1 after a nav's ships: the nav
+done), 7 the ship's label (a string of the file's DATA), 9 and 18/19 a ship arriving by the clock (18 has three
+arguments), 2 the end.
+
+Ours: `scripts/p2ships/mkjobs.py` writes KILJOBS.IFF (every byte ours: the texts under a full eight-level tree, so a
+string is its own bytes) and `src/cpu/wcnet_p2_kiljobs.inc`, which the emulator writes on drive C.  Job 100, a
+strike (after the game's job 91): three Dralthi at nav 197 to destroy, a Dralthi, a Krant and a Dralthi arriving by
+the clock, 6000.  Job 101, a sweep (after job 81): navs 221 to 224, nine ships, 700 a kill.  The hooks
+(wcnet_p2.cpp, jobs_hook): the pick answered by chance with one of ours at Leviatha (40 in 100), Hermes (25) and
+Hades (10) -- the ports nearest the lanes --, never one on the board already, its done flag cleared; the file's name,
+the reward and the picture answered for numbers past the hundred.  A Kilrathi ship made by anybody has the faceless
+pilot (the maker's hook); a lane's own patrol is not made on top of a job's ships.  Rig aids: `!p2job=<0|1|-1>`
+(every pick that job), `!p2board` (the board filled anew, in a flight).
+
+## 6d. Not yet
+
 * The 27 saved games whose missions start with a talk on a planet.  A pilot's own ship destroyed: the others see it
   vanish, not explode.  A destroyed ship's wreck is each game's own (a copy's end makes one more, told for a
   moment).  The others' ships move at the tellings' rate, not smoothed.  Pods and tractoring each game's own.

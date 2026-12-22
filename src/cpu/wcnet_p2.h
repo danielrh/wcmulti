@@ -85,6 +85,8 @@ int p2_adopt(int seat);
 // The Kilrathi ships' archives on drive C (KILGEO.IFF, KILTEX.IFF), made from the game's own if they are not there
 // (wcnet_p2_ships.cpp).  True: both are there.
 bool p2_ships_files();
+// The Kilrathi jobs' mission file on drive C (KILJOBS.IFF: the booths' 101st and 102nd jobs).  True: it is there.
+bool p2_jobs_file();
 bool p2_own_classic();
 void p2_set_classic(bool classic);
 void p2_session_tick();

@@ -1042,7 +1042,7 @@ void ships_setup() {
 // user's), the flames at the fuselage's tail as scaled and set back.
 enum { kKrantType = 125, kDralthiType = 128, kKrantShape = 86, kDralthiShape = 110, kShapes = 0xB75E4, kRowFinder = 0x2FC37,
        kLoadouts = 0xB59B0, kDeadCode = 0x49800, kDeadNames = 0x49D00 };
-bool g_kilrathi = false, g_kilEverywhere = false;
+bool g_kilrathi = false, g_kilEverywhere = false, g_spawnLog = false;
 Bit32s g_kilRow[2] = { 0, 0 };
 void kilrathi_setup() {
     const char *mode = getenv("WCP2SHIPS");
@@ -1104,6 +1104,85 @@ void kilrathi_setup() {
           kKrantType, kKrantShape, g_kilRow[0], kDralthiType, kDralthiShape, g_kilRow[1]);
 }
 
+// The Kilrathi jobs (the user, 2026-12-22: "one of the near space port missions could give you a mission to eliminate
+// kilrathi in that area as part of the random mission selection"; "lets replace 2 generic pirate jobs. Ideally we
+// increase the pool size"): the pool is increased.  A booth picks a job as a random number under 100 (0x28A5C: the
+// mission's number 0x48 + 4 x that; its nav any of the 226, never the port's own neighbourhood); the job's file is
+// number / 10 of a table of ten names (0x4F4D4, 0x50396), its pay and picture a table of a hundred (0x1ADE8,
+// 0x1AE7E).  Jobs 100 and 101 are ours: an eleventh file (KILJOBS.IFF, made on drive C), answered at those four
+// places; at the ports near the Kilrathi lanes (Leviatha, Hermes; Hades now and then) a booth's pick is by chance
+// one of them.  The game's own hundred are as they were.
+enum { kJobPick = 0x28A6D, kJobFileA = 0x4F4D4, kJobFileB = 0x50396, kJobIcon = 0x1ADE8, kJobPay = 0x1AE7E, kPlace = 0x121F2C,
+       kFlags = 0x121098, kBoard = 0x122A08, kJobsName = kDeadNames + 0x40 };
+bool g_jobs = false;
+unsigned g_jobsOffered = 0;
+int g_jobForce = -1;        // (the rigs': every pick this job)
+static const int kJobPays[2] = { 6000, 6300 }, kJobIcons[2] = { 6, 0 };
+void jobs_setup() {
+    if (!g_kilrathi || !p2_jobs_file()) return;
+    // (the places are the build's we know: the instructions there as read)
+    if (r16(C(kJobFileA)) != 0x978B || r32(C(kJobFileA) + 2) != Dt(0xB0F74) || r16(C(kJobFileB)) != 0x938B || r8(C(kJobPick)) != 0x89
+        || r8(C(kJobIcon)) != 0x8B || r32(C(kJobIcon) + 3) != Dt(0xB0AC0) || r32(C(kJobPay) + 3) != Dt(0xB0ABC)) {
+        wclog(1, "Privateer 2: the booths' job tables are not where they were: no Kilrathi jobs");
+        return;
+    }
+    static const char name[] = "kiljobs.iff";
+    for (size_t i = 0; i < sizeof name; i++) w8(C(kJobsName) + (Bit32u)i, (Bit8u)name[i]);
+    g_places.push_back(C(kJobPick));
+    g_places.push_back(C(kJobFileA));
+    g_places.push_back(C(kJobFileB));
+    g_places.push_back(C(kJobIcon));
+    g_places.push_back(C(kJobPay));
+    g_jobs = true;
+    wclog(1, "Privateer 2: the Kilrathi jobs (the booths' 101st and 102nd: KILJOBS.IFF) offered at the ports near their lanes");
+}
+// (true: the place was one of the jobs')
+bool jobs_hook(Bit32u eip) {
+    if (eip == C(kJobPick)) {
+        // (edx: the pick, 0 to 99.  The place we are landed at: 17 Leviatha, 0 Hermes, 3 Hades)
+        const int place = (int)r32(Dt(kPlace));
+        const int chance = g_jobForce >= 0 ? 100 : place == 17 ? 40 : place == 0 ? 25 : place == 3 ? 10 : 0;
+        if (rand() % 100 < chance) {
+            // (ecx: the board's entry being filled; a job on an earlier entry is not picked again -- the game would
+            // only pick anew, for ever were ours the only answer)
+            int job = g_jobForce >= 0 ? g_jobForce : rand() % 2;
+            bool on[2] = { false, false };
+            for (int i = 0; i < (int)reg_ecx && i < 9; i++) {
+                const Bit32u e = Dt(kBoard) + 92 * (Bit32u)i;
+                const int id = (int)r32(e + 4) - 0x48 - 400;
+                if (r32(e) == 3 && (id == 0 || id == 4)) on[id / 4] = true;
+            }
+            if (on[job]) job ^= 1;
+            if (on[job]) return true;
+            reg_edx = 100 + (Bit32u)job;
+            // (never "done already": the game's own way of offering a done job again knows a hundred only)
+            const Bit32u flag = 0x48 + 4 * (100 + (Bit32u)job) + 0xDC, at = Dt(kFlags) + 2 * (flag >> 4);
+            w16(at, (Bit16u)(r16(at) & ~(1u << (flag & 15))));
+            g_jobsOffered++;
+        }
+        return true;
+    }
+    if (eip == C(kJobFileA)) {
+        if (reg_edi == 40) { reg_edx = C(kJobsName); reg_eip = C(kJobFileA + 6); }
+        return true;
+    }
+    if (eip == C(kJobFileB)) {
+        if (reg_ebx == 40) { reg_edx = C(kJobsName); reg_eip = C(kJobFileB + 6); }
+        return true;
+    }
+    if (eip == C(kJobIcon)) {
+        const int job = (int)reg_eax / 3 - 100;
+        if (job >= 0 && job < 2) { reg_eax = (Bit32u)kJobIcons[job]; reg_eip = C(kJobIcon + 7); }
+        return true;
+    }
+    if (eip == C(kJobPay)) {
+        const int job = (int)reg_eax / 3 - 100;
+        if (job >= 0 && job < 2) { reg_edx = (Bit32u)kJobPays[job]; reg_eip = C(kJobPay + 7); }
+        return true;
+    }
+    return false;
+}
+
 // Kilrathi space (the user, 2026-12-22: "a few routes that are generally out of the way", nothing that touches the
 // campaign, a "frontier" feel; "lets go with your recommendations"): two lanes no mission's script names, at the far
 // side of the map -- nav points 196, 197, 198 (the game's emptiest lane: its own traffic 5 in 100) and 221 to 224 (the
@@ -1158,6 +1237,11 @@ void kil_frame() {
     g_kilDone = true;
     const int chance = kil_chance(nav);
     if (!chance || !g_trafficOn || rand() % 100 >= chance) return;
+    // (a job's Kilrathi are here already: no patrol on top of them)
+    for (int i = kFirstShip; i < kObjCount; i++) {
+        const int type = (Bit16s)r16(obj(i));
+        if ((type == kKrantType || type == kDralthiType) && (Bit16s)r16(obj(i) + kObjNav) == nav) return;
+    }
     const int krant = rand() % 100 < 35 ? 1 : 0;
     kil_patrol(1 + rand() % (krant ? 2 : 3), krant);
 }
@@ -1206,7 +1290,8 @@ void p2_tick() {
         }
     }
     if (getenv("WCP2_SHAPELOG")) g_places.push_back(C(0x3A309));
-    if (getenv("WCP2_SPAWNLOG")) {
+    g_spawnLog = getenv("WCP2_SPAWNLOG") != NULL;
+    if (g_spawnLog) {
         g_places.push_back(C(kSpawn));
         g_places.push_back(C(kSpawn2));
         g_places.push_back(C(kDelete));
@@ -1216,6 +1301,8 @@ void p2_tick() {
           g_skipMovies ? "; the films are passed by (WCP2MOVIES=0)" : "");
     ships_setup();
     kilrathi_setup();
+    jobs_setup();
+    if (g_kilrathi && !g_spawnLog) g_places.push_back(C(kSpawn)), g_places.push_back(C(kSpawn2));
     set_watch(true);
 }
 
@@ -1266,6 +1353,13 @@ void p2_check_hooks(Bit32u eip) {
     kil_frame();
         run_calls();
         return;
+    }
+    if (g_jobs && jobs_hook(eip)) return;
+    if (g_kilrathi && (eip == C(kSpawn) || eip == C(kSpawn2))) {
+        // (a Kilrathi ship made by anybody -- a job's script too -- has the faceless pilot: no comm of theirs)
+        const int type = (int)(Bit16s)reg_edx;
+        if (type == kKrantType || type == kDralthiType) reg_ebx = kKilPilot;
+        if (!g_spawnLog) return;
     }
     if (g_kilrathi && eip == C(kRowFinder)) {
         // (the hardpoints' row of a type: edx the type; ours answered here)
@@ -1525,6 +1619,18 @@ bool p2_script_item(const std::string &item, double t) {
         g_zapClan = 0;
         sscanf(item.c_str() + 7, "%d:%lf:%d", &g_zapClan, &g_zapMs, &g_zapBolts);
         g_zapBolts = std::max(1, std::min(g_zapBolts, 12));
+        return true;
+    }
+    if (item.compare(0, 8, "!p2board") == 0) {
+        // !p2board: the booths' board filled anew by the game's own routine (0x2874B: as at a landing), in a flight
+        queue_call(C(0x2874B), 0, 0, 0, 0, std::vector<Bit32u>(), NULL, 0);
+        return true;
+    }
+    if (item.compare(0, 7, "!p2job=") == 0) {
+        // !p2job=<0|1|-1>: every job a booth picks from now is the Kilrathi strike (0) or sweep (1); -1 the chances again
+        g_jobForce = atoi(item.c_str() + 7);
+        wclog(1, "P2 jobs: forced %d (the Kilrathi jobs %s; offered so far %u; landed at place %d)", g_jobForce, g_jobs ? "on" : "off",
+              g_jobsOffered, (int)r32(Dt(kPlace)));
         return true;
     }
     if (item.compare(0, 7, "!p2kil=") == 0) {
