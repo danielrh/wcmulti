@@ -35,7 +35,9 @@ async function open(name, callsign) {
   for (const [k, v] of Object.entries({ room, server: lobbyUrl, callsign, "env.WCNET_LOG": "2" })) u.searchParams.set(k, v);
   await page.goto(u.toString());
   await page.setInputFiles("#gamefile", process.env.GAME_FILE);
-  await page.waitForFunction(() => /^(ready|error)$/.test(document.getElementById("sourceStatus").dataset.state || ""), null, { timeout: 300000 });
+  // (the page may be "ready" with another game it has -- the server's copy, a kept one -- before the dropped file is
+  // unpacked: the room's program is what says the file is in)
+  await page.waitForFunction(() => document.getElementById("program").value === "wca" && /^(ready|error)$/.test(document.getElementById("sourceStatus").dataset.state || ""), null, { timeout: 300000 }).catch(() => {});
   console.log(`[${name}] ` + (await page.$eval("#sourceStatus", (el) => `${el.dataset.state}: ${el.textContent || "plays " + document.getElementById("program").value}`)).slice(0, 200));
   check(`${name}: the file is Wing Commander Academy, the room's game`, (await page.$eval("#program", (el) => el.value)) === "wca", await page.$eval("#program", (el) => el.value));
   await page.waitForFunction(() => !document.getElementById("lobby").hidden && document.getElementById("roster").children.length > 0, null, { timeout: 60000 });
