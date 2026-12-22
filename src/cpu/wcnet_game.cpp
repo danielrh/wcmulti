@@ -44,9 +44,10 @@ static GameTraits traits_of(GameId game, BuildId build) {
         t.turrets = true;
         if (build == BUILD_WCA) {
             // Academy is flown side by side: the second pilot takes the
-            // wingman the host chose, or a ship made of the host's own record
-            // (no gunner's or drone's seat), in a room of two as well.
-            t.turrets = false;
+            // wingman the host chose, or a ship made of the host's own record,
+            // in a room of two as well; in a ship with turrets (Broadsword,
+            // Sabre, Crossbow) the guests are its gunners first (plan_seat).
+            // No drone's seat.
             t.seatsInRoomOfTwo = true;
             t.academy = true;
         }
@@ -270,7 +271,7 @@ static void load_wc2_code() {
 static void load_wca_code() {
     using namespace code;
     enum { SEG001 = 0x03AC, SEG005 = 0x06EA, SEG006 = 0x0B07, SEG011 = 0x0E3D, SEG018 = 0x1047, SEG020 = 0x1492, SEG021 = 0x163A,
-           SEG029 = 0x1AEA, SEG032 = 0x1F37, SEG033 = 0x2056, SEG036 = 0x22A4, SEG040 = 0x258A, SEG149 = 0x3374 };
+           SEG029 = 0x1AEA, SEG032 = 0x1F37, SEG033 = 0x2056, SEG034 = 0x20F8, SEG036 = 0x22A4, SEG040 = 0x258A, SEG047 = 0x2B2B, SEG149 = 0x3374 };
     // ships, damage, weapons (WC2.EXE's overlay 114)
     root(do_damage, SEG018, 0x1031, 4, true);                // do_damage(src, dst, quantity, vec*)
     root(delayedDespawn, SEG018, 0x27D4, 2, true);           // destroy(src, ship): wrapper of seg018:2836
@@ -294,6 +295,11 @@ static void load_wca_code() {
     root(uncloak, SEG032, 0x006A, 1);                        // uncloak(ship)
     root(setView, SEG036, 0x08D5, 2);                        // setView(view, 0)
     root(clearFields, SEG033, 0x0181);                       // remove the current field's rocks or mines
+    // the turrets (WC2.EXE's overlay 136): a gunner's seat in the Gauntlet (wcnet_session.cpp, plan_seat)
+    root(turretFire, SEG034, 0x04BC, 0);                     // the player's fire key in a turret: a pair of bolts along the camera
+    root(turretFireShot, SEG034, 0x04DD);                    // in it: energy and cooldown allow the shot
+    root(turretAutoNext, SEG034, 0x07B4);                    // automatic turret fire of ship DI (WC2.EXE: SI): next turret [bp-0x1C]
+    root(turretAutoSkip, SEG034, 0x0ED0);                    // in it: this turret does not fire
     // the flight loop (seg001:193D)
     root(mainLoopTop, SEG001, 0x1A0E);                       // top of the in-flight frame loop
     root(statusCheckAfterFrame, SEG001, 0x1A37);             // cmp missionStatus after the frame
@@ -306,6 +312,7 @@ static void load_wca_code() {
     root(missionEndedDirect, SEG001, 0x1B50);                // the flight loop's return (AX = missionStatus)
     // the simulator's console (seg040:1C80 runs it, seg040:1D29 is the console itself)
     root(academyConsole, SEG040, 0x1C93);                    // the console came back, AX = what was chosen: 2 fly the mission built, 0x50 the Gauntlet (0 go on, 1 leave)
+    root(academyWave, SEG047, 0x0166);                       // the Gauntlet (seg047:013E): a wave is about to be read and announced, its level [D5CC] and wave [D5CA]
 }
 
 // RV.EXE, the new game (retrovega/): its RVHOOK thunks and sites, at the

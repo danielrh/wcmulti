@@ -3,7 +3,7 @@
 # (scripts/web-wca.mjs; docs/academy.md).  Needs web/dist from scripts/build-web.sh and the game: GOG's installer
 # (setup_wing_commander_academy_....exe) or a .zip of its folder.
 #
-#   GAME_FILE=/path/to/setup_wing_commander_academy.exe scripts/web-wca.sh [mission|gauntlet]
+#   GAME_FILE=/path/to/setup_wing_commander_academy.exe scripts/web-wca.sh [mission|gauntlet|turret|trio]
 #
 # Logs and screenshots land in $OUT (default /tmp/web-wca).
 set -u

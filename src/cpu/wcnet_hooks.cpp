@@ -1936,6 +1936,9 @@ static void on_academy_console() {
     }
     g_briefed = true;
     const Bit16u want = academy_last_flight_gauntlet() ? kGauntlet : kFly;
+    if (want == kGauntlet) {
+        academy_follow_gauntlet();
+    }
     if (want != action) {
         wclog(1, "Academy: the host flies %s; our console's choice (%s) follows it", want == kGauntlet ? "the Gauntlet" : "a mission it built",
               action == kGauntlet ? "the Gauntlet" : "our own mission");
@@ -1991,6 +1994,9 @@ static void check_hooks_slow() {
     if (at_location(code::academyConsole)) {
         on_academy_console();
     }
+    if (at_location(code::academyWave) && g_session && g_session->is_client()) {
+        academy_take_host_wave();
+    }
     bool direct = at_location(code::missionStartingDirect);
     if (at_location(code::missionStarting) || direct) {
         bool briefed = g_briefed;  // the session's part is done (flyMission above)
@@ -2004,6 +2010,12 @@ static void check_hooks_slow() {
             // the clients are told.
             wr8(ds::currentMission, (Bit8u)rd16(ds::directMission));
             wr8(ds::currentSeries, (Bit8u)rd16(ds::directSeries));
+        }
+        if (g_traits.academy && g_session && g_session->is_server()) {
+            // Academy, flown with others: LightSpeed in a ship with turrets is
+            // the gunner's seat, not a ship on the wing (before the flight's
+            // records go to the guests).
+            academy_gunner_flight();
         }
         if (g_session && !briefed && !code::enterBarracks.known()) {
             // WC2's mission test has no barracks: this is where a client meets the server.

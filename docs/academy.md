@@ -49,8 +49,7 @@ overlays** and **compiled for the 386** (`push dword`, `imul bx,bx,0x3c`,
   | pointer draw | `seg005:3600` | `seg005:2FB3` | |
 
   Not there: the barracks, the campaign loop, the scene player, the replay
-  key, a nav point's intelligence-file step.  Not bound: the turrets' places
-  (no gunner's seat in Academy, section 4).
+  key, a nav point's intelligence-file step.
 * **15 ship slots and 100 entity slots** (WC2.EXE: 10 and 70): the vectors
   are 100 x 12 bytes apart (`5EFA` positions, `63AA` velocities), the
   per-ship arrays 15 long (`curShield 7539`, `armorState 7575`).
@@ -125,8 +124,24 @@ NAME, which says GAUNTLET).
 * **Seats.**  The second pilot flies the wingman the host chose at the
   console (mission ship 10), or with no wingman a ship made of the host's
   own record beside it (`plan_seat`, `GameTraits.seatsInRoomOfTwo`; no
-  gunner's or drone's seat: `GameTraits.turrets` is off).  The seat is made
-  again with every flight.
+  drone's seat).  The seat is made again with every flight.
+* **The gunner's seat is a wingman choice** (the user, 2026-12-22: "For the
+  broadsword and Sabre gauntlet it would be nice for the second player to be
+  in the turret", "Any broadsword and Sabre mission should have the turret
+  rule", "May as well also include the crossbow", "Can we hook it into the
+  wingman.  Selection menu", "Maybe one of the academy only wingmen").
+  **LightSpeed**, the wingman only Academy has (`[CF42]` = 3), chosen with a
+  Broadsword, a Sabre or a Crossbow as the pilot's ship (`[CF40]` = 1, 3, 6),
+  in a built mission or the Gauntlet: the guests man the host's turrets, the
+  rear one first (`academy_gunner_chosen`, before any ship of their own), and
+  LightSpeed's own ship does not fly -- the host, flying with others, takes
+  mission ship 10 out of the nav point's ship words and the player's wing at
+  its compiler's end (`academy_gunner_flight`).  Any other wingman, or none,
+  is as above in those ships too; alone, LightSpeed is the game's own
+  wingman.  The turret code is WC2's overlay 136 at `seg034`: fire
+  `04BC`, the shot allowed `04DD`, the automatic turrets' loop `07B4` (the
+  ship in DI, where WC2.EXE has SI) and its skip `0ED0`; the manned turret
+  `dseg:C6B0`, the camera mode `9813` (4 in a turret).
 * Each machine keeps its own pilot's ship between nav points and waves, and
   its own Gauntlet score.
 * **A pilot down ends the flight for everybody**, the layer's rule for Wing
@@ -151,12 +166,15 @@ slots.
 
     scripts/wcanet-duo.sh OUT 100 gauntlet       # two native instances, the Gauntlet (the host clears each wave)
     scripts/wcanet-duo.sh OUT 130 mission        # the host builds two nav points, the guest clicks the Gauntlet and follows
-    GAME_FILE=<GOG installer> scripts/web-wca.sh [mission|gauntlet]   # two browser pages through a local lobby
+    scripts/wcanet-duo.sh OUT 110 turret         # a Broadsword with LightSpeed in the Gauntlet: the guest its gunner
+    GAME_FILE=<GOG installer> scripts/web-wca.sh [mission|gauntlet|turret|trio]   # browser pages through a local lobby
 
 Console clicks, as fractions of the mouse range: the console in the room
 0.5,0.65; GAUNTLET 0.15,0.22; EXECUTE 0.895,0.925; the first ship type
 0.367,0.667; the scope's middle 0.54,0.317; the next nav point 0.24,0.36;
-WINGMAN 0.895,0.33 (HOBBES 0.41,0.285, ACCEPT 0.44,0.485).  Esc skips the
+WINGMAN 0.895,0.33 (HOBBES 0.41,0.285, LIGHTSPEED 0.41,0.405, ACCEPT
+0.44,0.485); PILOT SHIP 0.895,0.215 (BROADSWORD 0.46,0.195, SABRE
+0.46,0.235, CROSSBOW 0.46,0.275, SELECT 0.675,0.465).  Esc skips the
 opening.  A callsign with CHEAT in it takes no damage; `!killfoes` clears a
 wave on the host, `a` is the autopilot.
 
@@ -171,7 +189,14 @@ through a local lobby from GOG's installer: `scripts/web-wca.sh` (WCA OK).
 
 ## 6. Not done yet
 
-* A guest's "Prepare to enter" screen names its own level and wave until the
-  host's records come (the Gauntlet from the host's level 3 says level 1).
 * The Gauntlet's score is each pilot's own kills.
-* Three pilots (the room's "3 players" box) were flown natively through the Gauntlet's first level (a seat made for each guest); not in the browser.
+* A pilot down ends the flight for everybody (section 3): the layer's rule.
+
+Checked on 2026-12-22 after the first deploy (the user: "confirm all the
+gaps and ensure they work"): a guest's Gauntlet now begins at the host's
+level and wave (`code::academyWave`, `seg047:0166`: its game would announce
+level 1 wave 1 whatever the host flew); a Sartha close up at 640 x 400 is
+drawn from its art at twice the detail, the target's brackets, the gunsight
+and the ITTS in thin lines; the built-in joystick (`WCJOY=1`, `[joystick]
+timed=false`) is found by the game at its start, steers and fires; three
+pilots in the browser (`scripts/web-wca.sh trio`).

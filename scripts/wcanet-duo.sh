@@ -1,12 +1,13 @@
 #!/bin/bash
 # Wing Commander Academy flown by two native instances over TCP, headless (docs/academy.md).
 #
-#   scripts/wcanet-duo.sh OUT [seconds] [gauntlet|mission|wingman]
+#   scripts/wcanet-duo.sh OUT [seconds] [gauntlet|mission|wingman|turret]
 #
 #   gauntlet  both click GAUNTLET; the host clears each wave (!killfoes): the waves follow each other on both
 #   mission   the host builds a mission of two nav points and clicks EXECUTE; the guest clicks GAUNTLET and must follow
 #             the host into the mission; the host clears each nav point and takes the autopilot
 #   wingman   the host picks Hobbes, places a ship and clicks EXECUTE; the guest flies Hobbes's ship
+#   turret    the host picks a Broadsword and LightSpeed and clicks GAUNTLET; the guest is the Broadsword's gunner
 #
 # WCA_DIR is the installed game (default ./wca: WCA.EXE and GAMEDAT, without GOG's GAMEDAT/WCATMP -- the game then makes
 # its own console state and nav point files).  DOSBOX is the emulator (default build-native/src/dosbox).  Each instance
@@ -35,7 +36,10 @@ mission)
 wingman)
     HK="$ROOMS,$(cl 16 0.367 0.667),$(cl 18 0.54 0.2),$(cl 20 0.895 0.33),$(cl 23 0.41 0.285),$(cl 26 0.44 0.485),$(cl 30 0.895 0.925),54:!shot=h-flight,70:!killfoes,80:a"
     CK="$ROOMS,$(cl 40 0.895 0.925),54:!shot=c-flight" ;;
-*) echo "gauntlet, mission or wingman"; exit 2 ;;
+turret)
+    HK="$ROOMS,$(cl 16 0.895 0.215),$(cl 19 0.46 0.195),$(cl 22 0.675 0.465),$(cl 25 0.895 0.33),$(cl 28 0.41 0.405),$(cl 31 0.44 0.485),$(cl 35 0.15 0.22),58:!shot=h-flight,75:!killfoes"
+    CK="$ROOMS,$(cl 42 0.895 0.925),52:+space,58:!shot=c-turret,62:-space" ;;
+*) echo "gauntlet, mission, wingman or turret"; exit 2 ;;
 esac
 run() { # dir keys env...
     local d=$1 k=$2; shift 2
@@ -60,6 +64,10 @@ mission)
     want c "replay autopilot camera"; want h "reported damage to\|mission ended: landed" ;;
 wingman)
     want h "a wingman of the mission"; want c "server ended the mission: landed" ;;
+turret)
+    want h "LightSpeed chosen in a ship with turrets"; want h "(the gunner,"; want c "(the gunner)"
+    want h "the gunner fires a turret"; want c "the Gauntlet, level 1 wave 2"
+    grep -q "spawn mission ship 10" "$OUT/h/err.txt" && { echo "FAIL h: LightSpeed's ship was spawned"; ok=0; } ;;
 esac
 grep -q "Sorry, an error\|Trampoline re-entered" "$OUT"/h/err.txt "$OUT"/c/err.txt && { echo "FAIL an error in a log"; ok=0; }
 [ $ok = 1 ] && echo "WCA DUO OK" || { echo "WCA DUO FAILED"; exit 1; }
