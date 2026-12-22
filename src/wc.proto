@@ -953,6 +953,9 @@ message NetworkMessage {
     optional Wc3Missile wc3_missile = 139;
     optional Wc3MissileGone wc3_missile_gone = 140;
     optional Wc3Choice wc3_choice = 141;
+    // Privateer 2: The Darkening's (from 160: docs/privateer2.md)
+    optional P2Hello p2_hello = 160;
+    optional P2State p2_state = 161;
 }
 
 // The host's campaign (reliable): its game saved in slot 99 (C:\00000099.WSG and the index C:\WSG_NDX.WSG), sent
@@ -1165,6 +1168,28 @@ message RapDead {
     optional uint32 player = 1;
     optional uint32 run = 2;
     optional bool all = 3;              // the room's rule (its lowest seat's all_out): everybody in the run blown up too
+}
+
+// Privateer 2: The Darkening (docs/privateer2.md).  A pilot says hello (an open room's: `player` its own seat; a TCP
+// star's hub answers with the newcomer's).
+message P2Hello {
+    optional string callsign = 1;
+    optional uint32 player = 2;
+    optional uint32 seats = 3;
+    optional bool mesh = 4;
+}
+
+// A pilot's state: every frame of its flight (twenty a second at most), else once a second.  Pilots at the same nav
+// point see each other: nowhere else.
+message P2State {
+    optional uint32 player = 1;
+    optional string callsign = 2;       // (a hub's relays: a guest's name for the other guests)
+    optional bool flying = 3;           // in space (else on a planet or a station, in the booth, the menus)
+    optional sint32 nav = 4;            // the nav point it is at
+    optional uint32 type = 5;           // its ship's type (the game's table)
+    repeated float pos = 6 [packed=true];   // x, y, z
+    repeated float mat = 7 [packed=true];   // its 3D node's matrix, nine
+    optional uint32 flight = 8;         // its flights so far (a new number: a launch, a load)
 }
 
 // The TIE Fighter demo (docs/tiedemo.md).  A pilot says hello; the host answers with its seat.

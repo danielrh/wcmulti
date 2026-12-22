@@ -22,6 +22,25 @@ void p2_check_hooks(Bit32u eip);                            // a watched EIP's l
 bool p2_found();
 bool p2_script_item(const std::string &item, double t);     // key-script aids: !p2...
 
+// The game, for the session (wcnet_p2_session.cpp).
+struct P2Local {
+    bool flying;                // the flight's frames going
+    int nav;                    // the nav point our ship is at
+    int type;                   // its type
+    Bit32u flight;              // our flights so far
+    float pos[3], mat[9];       // its 3D node's
+};
+bool p2_local(P2Local *out);
+enum { kP2Seats = 8 };
+// Another pilot's ship in our flight (seat 0..7): made by the game's own maker when first wanted, held out of its
+// strategies, put where it is said to be each frame; not wanted: taken out.
+void p2_puppet(int seat, bool wanted, int type, const float *pos, const float *mat);
+
+// The session's.
+void p2_session_tick();
+void p2_session_shutdown();
+bool p2_session_active();       // in a room with somebody
+
 }  // namespace wc
 
 #endif

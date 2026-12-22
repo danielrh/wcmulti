@@ -52,6 +52,11 @@ enum {
 };
 // Image addresses (code), the flight's.
 enum {
+    kSpawn = 0x379DF,           // make an object: eax S, edx type, ebx pilot (-1: the type's), ecx clan; pushed: z, y, x
+                                // (floats), then the object it comes from (-1); the callee pops them; eax its index, -1 none
+    kDelete = 0x38273,          // take an object out: eax S, edx its index
+    kStrategyNext = 0x3EDEF,    // the strategies' loop (0x3EC40, the objects from 0x94 down, edi): an object about to be looked at
+    kStrategySkip = 0x3EDE6,    // ... its `dec edi`: on to the next
     kSpaceFrame = 0x2A9AD,      // each frame of the flight (0x2A56C, its loop): the call of the first of the frame's parts
 };
 
@@ -92,6 +97,132 @@ inline Bit32u S() { return Dt(kS); }
 inline Bit32u obj(int i) { return S() + kObjects + (Bit32u)i * kObjSize; }
 inline float rf(Bit32u a) { Bit32u v = r32(a); float f; memcpy(&f, &v, 4); return f; }
 
+// A call into the game, made at the frame's place: the registers kept and put back, eax handed to `done`.
+struct Call {
+    Bit32u fn, eax, edx, ebx, ecx;
+    std::vector<Bit32u> pushed;     // in the order pushed
+    void (*done)(int tag, Bit32u eax);
+    int tag;
+};
+std::vector<Call> g_calls;
+bool g_inCall = false;
+Call g_call;
+Bit32u g_saved[8];
+
+void queue_call(Bit32u fn, Bit32u eax, Bit32u edx, Bit32u ebx, Bit32u ecx, const std::vector<Bit32u> &pushed, void (*done)(int, Bit32u), int tag) {
+    Call c;
+    c.fn = fn; c.eax = eax; c.edx = edx; c.ebx = ebx; c.ecx = ecx; c.pushed = pushed; c.done = done; c.tag = tag;
+    if (g_calls.size() < 64) g_calls.push_back(c);
+}
+
+// At the frame's place: true while a call of ours is under way (the frame's own work waits)
+bool run_calls() {
+    if (g_inCall) {
+        const Bit32u result = reg_eax;
+        reg_eax = g_saved[0]; reg_ebx = g_saved[1]; reg_ecx = g_saved[2]; reg_edx = g_saved[3];
+        reg_esi = g_saved[4]; reg_edi = g_saved[5]; reg_ebp = g_saved[6];
+        if (reg_esp != g_saved[7]) wclog(0, "Privateer 2: a call of ours to c:%05x left the stack at %08x, not %08x", g_call.fn - g_codeDelta, reg_esp, g_saved[7]);
+        reg_esp = g_saved[7];
+        g_inCall = false;
+        if (g_call.done) g_call.done(g_call.tag, result);
+    }
+    if (g_calls.empty()) return false;
+    g_call = g_calls.front();
+    g_calls.erase(g_calls.begin());
+    g_saved[0] = reg_eax; g_saved[1] = reg_ebx; g_saved[2] = reg_ecx; g_saved[3] = reg_edx;
+    g_saved[4] = reg_esi; g_saved[5] = reg_edi; g_saved[6] = reg_ebp; g_saved[7] = reg_esp;
+    for (size_t i = 0; i < g_call.pushed.size(); i++) {
+        reg_esp -= 4;
+        w32(reg_esp, g_call.pushed[i]);
+    }
+    reg_esp -= 4;
+    w32(reg_esp, C(kSpaceFrame));
+    reg_eax = g_call.eax; reg_edx = g_call.edx; reg_ebx = g_call.ebx; reg_ecx = g_call.ecx;
+    reg_eip = g_call.fn;
+    g_inCall = true;
+    return true;
+}
+
+inline Bit32u fbits(float f) { Bit32u v; memcpy(&v, &f, 4); return v; }
+inline void wf(Bit32u a, float f) { w32(a, fbits(f)); }
+
+// The puppets: objects of ours in the game's table, made by its own maker, left out of its strategies, put where
+// we say every frame.  (For another pilot's ship.)
+enum { kMaxPuppets = 8 };
+struct Puppet {
+    bool wanted;                // there should be one
+    int type;                   // the ship's type
+    int slot;                   // its object (-1: none yet)
+    bool making;                // its maker called, not back yet
+    char id[13];                // its registration as we made it (the slot is ours while it stands)
+    float pos[3], mat[9];
+    Puppet() : wanted(false), type(0), slot(-1), making(false) { id[0] = 0; }
+};
+Puppet g_puppets[kMaxPuppets];
+Bit32u g_flight = 0;            // the flights so far (a new one: the table is the game's again, our slots forgotten)
+
+bool puppet_stands(const Puppet &p) {
+    if (p.slot < kFirstShip || p.slot >= kObjCount) return false;
+    const Bit32u o = obj(p.slot);
+    if (r16(o) != (Bit16u)p.type) return false;
+    for (int k = 0; k < 12; k++) if ((char)r8(o + 4 + k) != p.id[k]) return false;
+    return true;
+}
+
+void puppet_made(int tag, Bit32u eax) {
+    Puppet &p = g_puppets[tag];
+    p.making = false;
+    const int slot = (int)eax;
+    if (slot < kFirstShip || slot >= kObjCount) {
+        wclog(1, "Privateer 2: no room for pilot %d's ship (type %d)", tag + 1, p.type);
+        return;
+    }
+    p.slot = slot;
+    for (int k = 0; k < 12; k++) p.id[k] = (char)r8(obj(slot) + 4 + k);
+    p.id[12] = 0;
+    wclog(1, "Privateer 2: pilot %d's ship made: object %d, type %d, '%s'", tag + 1, slot, p.type, p.id);
+}
+
+void puppets_frame() {
+    const int me = (int)r32(S() + kPlayerIndex);
+    for (int i = 0; i < kMaxPuppets; i++) {
+        Puppet &p = g_puppets[i];
+        if (p.slot >= 0 && !puppet_stands(p)) p.slot = -1;      // (gone: the game took it out, or a new flight)
+        if (!p.wanted) {
+            if (p.slot >= 0 && !p.making) {
+                queue_call(C(kDelete), S(), (Bit32u)p.slot, 0, 0, std::vector<Bit32u>(), NULL, 0);
+                wclog(1, "Privateer 2: pilot %d's ship (object %d) taken out", i + 1, p.slot);
+                p.slot = -1;
+            }
+            continue;
+        }
+        if (p.slot < 0) {
+            if (!p.making && me >= kFirstShip) {
+                std::vector<Bit32u> pushed;
+                pushed.push_back(fbits(p.pos[2]));
+                pushed.push_back(fbits(p.pos[1]));
+                pushed.push_back(fbits(p.pos[0]));
+                pushed.push_back(0xFFFFFFFFu);
+                // (the clan our own ship's: a friend's)
+                queue_call(C(kSpawn), S(), (Bit32u)p.type, 0xFFFFFFFFu, (Bit32u)(Bit16s)r16(obj(me) + kObjClan), pushed, puppet_made, i);
+                p.making = true;
+            }
+            continue;
+        }
+        const Bit32u node = r32(obj(p.slot) + kObjNode);
+        if (!ram(node, 0x60)) continue;
+        for (int k = 0; k < 9; k++) wf(node + kNodeMatrix + 4 * k, p.mat[k]);
+        for (int k = 0; k < 3; k++) wf(node + kNodePos + 4 * k, p.pos[k]);
+    }
+}
+
+int puppet_of_slot(int slot) {
+    for (int i = 0; i < kMaxPuppets; i++) {
+        if (g_puppets[i].slot == slot && g_puppets[i].slot >= 0) return i;
+    }
+    return -1;
+}
+
 void log_ships(double t) {
     const int me = (int)r32(S() + kPlayerIndex);
     wclog(1, "key script %.1fs: P2 objects (ours %d, frames %u):", t, me, g_frames);
@@ -125,6 +256,7 @@ void set_watch(bool on) {
 
 void forget(const char *why) {
     if (g_found) set_watch(false);
+    p2_session_shutdown();
     g_found = false;
     g_places.clear();
     g_breaks.clear();
@@ -174,6 +306,41 @@ void dump_file(const char *name, Bit32u lin, Bit32u len) {
 
 bool p2_found() { return g_found; }
 
+bool p2_local(P2Local *out) {
+    memset(out, 0, sizeof *out);
+    out->nav = -1;
+    if (!g_found) return false;
+    out->flight = g_flight;
+    out->flying = PIC_FullIndex() - g_lastFrameMs < 1000;
+    if (!out->flying) return true;
+    const int me = (int)r32(S() + kPlayerIndex);
+    if (me < kFirstShip || me >= kObjCount) {
+        out->flying = false;
+        return true;
+    }
+    const Bit32u o = obj(me), node = r32(o + kObjNode);
+    out->type = r16(o);
+    out->nav = (Bit16s)r16(o + kObjNav);
+    if (!out->type || !ram(node, 0x60)) {
+        out->flying = false;
+        return true;
+    }
+    for (int k = 0; k < 3; k++) out->pos[k] = rf(node + kNodePos + 4 * k);
+    for (int k = 0; k < 9; k++) out->mat[k] = rf(node + kNodeMatrix + 4 * k);
+    return true;
+}
+
+void p2_puppet(int seat, bool wanted, int type, const float *pos, const float *mat) {
+    if (seat < 0 || seat >= kMaxPuppets) return;
+    Puppet &p = g_puppets[seat];
+    if (wanted && p.wanted && p.type != type) wanted = false;      // (another ship now: the old one out first)
+    p.wanted = wanted;
+    if (!wanted) return;
+    p.type = type;
+    memcpy(p.pos, pos, sizeof p.pos);
+    memcpy(p.mat, mat, sizeof p.mat);
+}
+
 void p2_program_loaded(const char *name, Bit16u psp) {
     if (strcmp(name, "DARK.EXE") != 0) return;
     if (g_found) forget("DARK.EXE started again");
@@ -187,6 +354,7 @@ void p2_program_loaded(const char *name, Bit16u psp) {
 }
 
 void p2_tick() {
+    if (g_found) p2_session_tick();
     if (!g_armed) return;
     const double now = PIC_FullIndex();
     if (g_found) {
@@ -212,6 +380,7 @@ void p2_tick() {
     g_places.push_back(C(kPlayMovie));
     g_places.push_back(C(kMovieEsc));
     g_places.push_back(C(kSpaceFrame));
+    g_places.push_back(C(kStrategyNext));
     set_watch(true);
     wclog(1, "Privateer 2: the program's code at image + %08x, its data at image + %08x%s", g_codeDelta, g_dataDelta,
           g_skipMovies ? "; the films are passed by (WCP2MOVIES=0)" : "");
@@ -255,8 +424,20 @@ void p2_check_hooks(Bit32u eip) {
         }
     }
     if (eip == C(kSpaceFrame)) {
+        if (run_calls()) return;
+        if (PIC_FullIndex() - g_lastFrameMs > 2000) {
+            // (a flight begun: the table is the game's own again)
+            g_flight++;
+            for (int i = 0; i < kMaxPuppets; i++) g_puppets[i].slot = -1, g_puppets[i].making = false;
+        }
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
+        puppets_frame();
+        run_calls();
+        return;
+    }
+    if (eip == C(kStrategyNext)) {
+        if (puppet_of_slot((int)reg_edi) >= 0) reg_eip = C(kStrategySkip);
         return;
     }
     if (eip == C(kPlayMovie)) {
@@ -272,6 +453,7 @@ void p2_check_hooks(Bit32u eip) {
 
 // Key-script aids:
 //   !p2ships                             the flight's objects logged
+//   !p2make=<n>:<type>:<dx>:<dy>:<dz>    a ship of ours (a puppet) made that far from our own; type 0 takes it out
 //   !p2nav=<n>                           our ship bound for nav n
 //   !p2watch=<d|l>:<address>:<len>:<secs>[:<times>]   who writes that memory (every instruction checked meanwhile)
 //   !p2bp=<image address>[:<times>]      the registers logged when the code there is reached (default 8 times)
@@ -287,6 +469,21 @@ bool p2_script_item(const std::string &item, double t) {
     }
     if (item == "!p2ships") {
         log_ships(t);
+        return true;
+    }
+    if (item.compare(0, 8, "!p2make=") == 0) {
+        // !p2make=<puppet 1..8>:<type>:<dx>:<dy>:<dz>: a ship of ours that far from our own, facing as it does (type 0: taken out)
+        int n = 1, type = 0;
+        float d[3] = { 0, 0, 0 };
+        sscanf(item.c_str() + 8, "%d:%d:%f:%f:%f", &n, &type, &d[0], &d[1], &d[2]);
+        if (n < 1 || n > kMaxPuppets) return true;
+        Puppet &p = g_puppets[n - 1];
+        const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
+        p.wanted = type > 0;
+        if (p.wanted) p.type = type;
+        for (int k = 0; k < 9; k++) p.mat[k] = rf(node + kNodeMatrix + 4 * k);
+        for (int k = 0; k < 3; k++) p.pos[k] = rf(node + kNodePos + 4 * k) + d[k];
+        wclog(1, "key script %.1fs: P2 puppet %d: type %d at %.0f %.0f %.0f", t, n, type, p.pos[0], p.pos[1], p.pos[2]);
         return true;
     }
     if (item.compare(0, 7, "!p2nav=") == 0) {
