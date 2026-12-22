@@ -1193,6 +1193,7 @@ message P2State {
     repeated float mat = 7 [packed=true];   // its 3D node's matrix, nine
     optional uint32 flight = 8;         // its flights so far (a new number: a launch, a load)
     optional bool owner = 9;            // its game makes this nav point's traffic (of two that say so, the lower seat's does)
+    repeated sint32 origin = 11 [packed=true];  // its game's origin (the game re-centres on its player: a place is 16 * origin + pos)
     repeated P2Obj obj = 10;            // its game's real ships there: its own first, then its mission's and its traffic's
 }
 
@@ -1224,11 +1225,12 @@ message P2Shot {
 // A bolt of the sender's game's real ship struck a ship real in the receiver's game (the shooter's game decides the
 // hit, the struck ship's game takes the damage, by the game's own routine).
 message P2Hit {
-    optional uint32 player = 1;
+    optional uint32 player = 1;         // the seat of the struck ship's machine
     optional string target = 2;         // the struck ship's registration
     optional string shooter = 3;        // the shooter's
     optional uint32 damage = 4;
     optional uint32 side = 5;           // where it was struck, as the game's hit routine said
+    optional uint32 from = 6;           // (a hub's relay) the shooter's machine's seat
 }
 
 // The TIE Fighter demo (docs/tiedemo.md).  A pilot says hello; the host answers with its seat.

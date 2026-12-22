@@ -43,6 +43,8 @@ enum {
     kObjects = 0x11E8,          // S + : the objects, 0x95 of 0x3A0 bytes: 0..0x1C the system's fixtures, 0x1D.. the ships
     kObjSize = 0x3A0, kObjCount = 0x95, kFirstShip = 0x1D,
     kPlayerIndex = 0x2785C,     // S + : the player's object
+    kOrigin = 0x278A4,          // S + : the origin, x, y, z (dwords, 16 units each): the game re-centres on the player
+                                // when it is 1024 from it (0x34B61), every place moved; a place is 16 * origin + pos
     // an object: +0 type (word; 0 none), +4 its registration (text), +0x28 its 3D node (heap), +0x2A the pilot, +0x30 the
     // target's index (word, -1 none), +0x32 life, +0x34 0/1/2 (2: of this place), +0x92 here (byte), +0xF4 the clan,
     // +0x1CA the nav it is at (word), +0x1CC the nav it is bound for
@@ -173,6 +175,7 @@ struct Puppet {
     bool making;                // its maker called, not back yet
     double wantedAt;            // when it was last asked for
     float pos[3], mat[9];
+    int origin[3];
     Bit16u hull[8];
     bool hasHull;
     bool pilot_ship;            // its pilot's own ship (the first it tells)
@@ -180,6 +183,7 @@ struct Puppet {
 };
 std::vector<Puppet> g_puppets;
 std::string g_makingReg;        // the puppet whose maker is under way
+int g_makingSeat = -1;
 Bit32u g_flight = 0;            // the flights so far (a new one: the table is the game's again, our slots forgotten)
 bool g_trafficOn = true;        // the game's own traffic at our nav (off: another pilot's game makes it)
 std::vector<std::string> g_trafficRegs;     // the ships our game's traffic made (their registrations)
@@ -207,9 +211,11 @@ bool is_ship_type(int type) {
     return strategy >= 46 && strategy <= 58;
 }
 
-Puppet *puppet_by_reg(const std::string &reg) {
+// A puppet by its name: a pilot's own ships (its wingmen and cargo ships carry their pilots' names: the same hired by
+// two pilots are two ships) are that pilot's; a nav's traffic (the game's random registrations) is whoever's makes it now
+Puppet *puppet_by_reg(const std::string &reg, int seat, bool traffic) {
     for (size_t i = 0; i < g_puppets.size(); i++) {
-        if (g_puppets[i].reg == reg) return &g_puppets[i];
+        if (g_puppets[i].reg == reg && (seat < 0 || g_puppets[i].seat == seat || (traffic && g_puppets[i].traffic))) return &g_puppets[i];
     }
     return NULL;
 }
@@ -226,7 +232,7 @@ bool puppet_stands(const Puppet &p) {
 }
 
 void puppet_made(int, Bit32u eax) {
-    Puppet *p = puppet_by_reg(g_makingReg);
+    Puppet *p = puppet_by_reg(g_makingReg, g_makingSeat, true);
     g_makingReg.clear();
     const int slot = (int)eax;
     if (!p) {
@@ -271,13 +277,12 @@ void puppets_frame() {
             // (one maker at a time: its answer is the puppet's whose name is kept)
             if (!p.making && g_makingReg.empty() && me >= kFirstShip) {
                 std::vector<Bit32u> pushed;
-                pushed.push_back(fbits(p.pos[2]));
-                pushed.push_back(fbits(p.pos[1]));
-                pushed.push_back(fbits(p.pos[0]));
+                for (int k = 2; k >= 0; k--) pushed.push_back(fbits(p.pos[k] + 16.0f * (float)(p.origin[k] - (int)r32(S() + kOrigin + 4 * k))));
                 pushed.push_back(0xFFFFFFFFu);
                 queue_call(C(kSpawn), S(), (Bit32u)p.type, (Bit32u)p.pilot, (Bit32u)p.clan, pushed, puppet_made, 0);
                 p.making = true;
                 g_makingReg = p.reg;
+                g_makingSeat = p.seat;
             }
             i++;
             continue;
@@ -285,7 +290,8 @@ void puppets_frame() {
         const Bit32u node = r32(obj(p.slot) + kObjNode);
         if (ram(node, 0x60)) {
             for (int k = 0; k < 9; k++) wf(node + kNodeMatrix + 4 * k, p.mat[k]);
-            for (int k = 0; k < 3; k++) wf(node + kNodePos + 4 * k, p.pos[k]);
+            // (its place by our origin)
+            for (int k = 0; k < 3; k++) wf(node + kNodePos + 4 * k, p.pos[k] + 16.0f * (float)(p.origin[k] - (int)r32(S() + kOrigin + 4 * k)));
         }
         // (its shields and armour its own machine's: what our target display shows)
         if (p.hasHull) for (int k = 0; k < 8; k++) w16(obj(p.slot) + kObjHull + 2 * k, p.hull[k]);
@@ -311,6 +317,7 @@ void log_ships(double t) {
     const int me = (int)r32(S() + kPlayerIndex);
     wclog(1, "key script %.1fs: P2 objects (ours %d, frames %u, puppets %d, traffic %s, %d of ours, %u skipped):", t, me, g_frames,
           (int)g_puppets.size(), g_trafficOn ? "ours" : "another's", (int)g_trafficRegs.size(), g_trafficSkipped);
+    wclog(1, "  origin %d %d %d", (int)r32(S() + kOrigin), (int)r32(S() + kOrigin + 4), (int)r32(S() + kOrigin + 8));
     for (int i = 0; i < kObjCount; i++) {
         const Bit32u o = obj(i);
         if (!r16(o)) continue;
@@ -433,7 +440,7 @@ void p2_own_objects(std::vector<P2Obj> &out) {
             if (i != me && !is_ship_type(type)) continue;
             P2Obj b;
             b.reg = reg_of(i);
-            if (b.reg == g_makingReg) continue;
+            if (!g_makingReg.empty() && b.reg == g_makingReg && puppet_of_slot(i) < 0 && g_inCall) continue;
             b.type = type;
             b.pilot = (Bit16s)r16(o + kObjPilot);
             b.clan = (Bit16s)r16(o + kObjClan);
@@ -442,6 +449,7 @@ void p2_own_objects(std::vector<P2Obj> &out) {
             b.traffic = is_traffic_reg(b.reg);
             for (int k = 0; k < 8; k++) b.hull[k] = r16(o + kObjHull + 2 * k);
             for (int k = 0; k < 3; k++) b.pos[k] = rf(node + kNodePos + 4 * k);
+            for (int k = 0; k < 3; k++) b.origin[k] = (int)r32(S() + kOrigin + 4 * k);
             for (int k = 0; k < 9; k++) b.mat[k] = rf(node + kNodeMatrix + 4 * k);
             if (out.size() < 48) out.push_back(b);
         }
@@ -458,9 +466,9 @@ void p2_take_hits(std::vector<P2HitEv> &out) {
     g_hitsOut.clear();
 }
 
-void p2_fire(const P2ShotEv &shot) {
+void p2_fire(int seat, const P2ShotEv &shot) {
     if (!g_found || PIC_FullIndex() - g_lastFrameMs >= 1500 || g_calls.size() > 48) return;
-    const Puppet *p = puppet_by_reg(shot.reg);
+    const Puppet *p = puppet_by_reg(shot.reg, seat, true);
     if (!p || p->slot < 0 || !puppet_stands(*p)) return;
     // (a bolt's type: one of the guns' -- the table of their damage runs from 0x39)
     if (shot.type < 0x39 || shot.type > 0x39 + 8) return;
@@ -472,7 +480,7 @@ void p2_fire(const P2ShotEv &shot) {
     g_shotsMade++;
 }
 
-void p2_hit(const std::string &target, const std::string &shooter, int damage, int side) {
+void p2_hit(int seat, const std::string &target, const std::string &shooter, int damage, int side) {
     if (!g_found || PIC_FullIndex() - g_lastFrameMs >= 1500 || g_calls.size() > 48 || damage <= 0 || damage > 20000) return;
     int slot = -1;
     for (int k = kFirstShip; k < kObjCount && slot < 0; k++) {
@@ -480,7 +488,7 @@ void p2_hit(const std::string &target, const std::string &shooter, int damage, i
     }
     if (slot < 0) return;
     // (as the bolts' collisions leave it: who struck it last -- our copy of the shooter, if it is here -- and the damage counted)
-    const Puppet *by = puppet_by_reg(shooter);
+    const Puppet *by = puppet_by_reg(shooter, seat, true);
     if (by && by->slot >= 0) w16(obj(slot) + 0x3A, (Bit16u)by->slot);
     w16(obj(slot) + 0x3C, (Bit16u)(r16(obj(slot) + 0x3C) + damage));
     queue_call(C(kDamage), S(), (Bit32u)slot, (Bit32u)damage, (Bit32u)(side & 0xFF), std::vector<Bit32u>(), NULL, 0);
@@ -492,12 +500,12 @@ void p2_show(int seat, const std::vector<P2Obj> &objs) {
     for (size_t i = 0; i < objs.size(); i++) {
         const P2Obj &b = objs[i];
         if (b.reg.size() != 12 || b.type < 19 || b.type > 133) continue;
-        Puppet *p = puppet_by_reg(b.reg);
+        Puppet *p = puppet_by_reg(b.reg, seat, b.traffic);
         if (p && p->type != b.type) continue;       // (another ship of that name: the old one out first)
         if (!p) {
-            // (a ship of that name real here: ours, taken over from its pilot, not theirs)
+            // (a traffic's ship of that name real here: ours, taken over from its pilot, not theirs)
             bool real = false;
-            for (int k = kFirstShip; k < kObjCount && !real; k++) real = r16(obj(k)) && reg_of(k) == b.reg;
+            for (int k = kFirstShip; k < kObjCount && !real && b.traffic; k++) real = r16(obj(k)) && reg_of(k) == b.reg && puppet_of_slot(k) < 0;
             if (real || g_puppets.size() >= kMaxPuppets) continue;
             g_puppets.push_back(Puppet());
             p = &g_puppets.back();
@@ -512,6 +520,7 @@ void p2_show(int seat, const std::vector<P2Obj> &objs) {
         p->wantedAt = now;
         memcpy(p->pos, b.pos, sizeof p->pos);
         memcpy(p->mat, b.mat, sizeof p->mat);
+        memcpy(p->origin, b.origin, sizeof p->origin);
         memcpy(p->hull, b.hull, sizeof p->hull);
         p->hasHull = true;
         p->pilot_ship = b.self;
@@ -776,8 +785,9 @@ bool p2_script_item(const std::string &item, double t) {
         for (int k = 0; k < 8; k++) v[0].hull[k] = 300;
         for (int k = 0; k < 9; k++) v[0].mat[k] = rf(node + kNodeMatrix + 4 * k);
         for (int k = 0; k < 3; k++) v[0].pos[k] = rf(node + kNodePos + 4 * k) + d[k];
+        for (int k = 0; k < 3; k++) v[0].origin[k] = (int)r32(S() + kOrigin + 4 * k);
         p2_show(7, v);
-        Puppet *p = puppet_by_reg(v[0].reg);
+        Puppet *p = puppet_by_reg(v[0].reg, 7, false);
         if (p) p->wantedAt = PIC_FullIndex() + secs * 1000;
         wclog(1, "key script %.1fs: P2 puppet: type %d at %.0f %.0f %.0f", t, type, v[0].pos[0], v[0].pos[1], v[0].pos[2]);
         return true;

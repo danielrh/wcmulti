@@ -245,6 +245,11 @@ void take_state(const P2State &st, int seat) {
     r.type = (int)st.type();
     r.flight = st.flight();
     r.owner = st.owner();
+    int origin[3] = { 0, 0, 0 };
+    if (st.origin_size() == 3) {
+        // (within the game's universe: a few hundred thousand units a side)
+        for (int k = 0; k < 3; k++) origin[k] = std::max(-(1 << 24), std::min(st.origin(k), 1 << 24));
+    }
     r.objs.clear();
     // (another machine's words: only what a ship can be goes on to the game; at most kMaxObjs of them)
     for (int i = 0; r.flying && i < st.obj_size() && i < kMaxObjs; i++) {
@@ -262,6 +267,7 @@ void take_state(const P2State &st, int seat) {
         b.traffic = in.traffic();
         b.self = i == 0;
         for (int k = 0; k < 3; k++) b.pos[k] = in.pos(k);
+        for (int k = 0; k < 3; k++) b.origin[k] = origin[k];
         for (int k = 0; k < 9; k++) b.mat[k] = in.mat(k);
         for (int k = 0; k < 8; k++) b.hull[k] = k < in.hull_size() ? (Bit16u)std::min(in.hull(k), (Bit32u)0x7FFF) : 0;
         if (!finite_all(b.pos, 3) || !finite_all(b.mat, 9)) continue;
@@ -345,7 +351,7 @@ void handle(Peer *p, NetworkMessage &msg) {
                 ev.reg = in.reg();
                 ev.type = (int)in.type();
                 for (int k = 0; k < 3; k++) ev.off[k] = in.off(k);
-                if (finite_all(ev.off, 3)) p2_fire(ev);
+                if (finite_all(ev.off, 3)) p2_fire(seat, ev);
             }
         }
         if (g_net->host) {
@@ -360,13 +366,14 @@ void handle(Peer *p, NetworkMessage &msg) {
         // (for the ship's own machine: a star's hub passes on what is another seat's)
         const int to = h.has_player() ? (int)h.player() : -1;
         if (to == g_net->self || (g_net->mesh && to < 0)) {
-            if (h.target().size() == 12 && h.shooter().size() == 12) p2_hit(h.target(), h.shooter(), (int)std::min(h.damage(), (Bit32u)20000), (int)(h.side() & 0xFF));
+            if (h.target().size() == 12 && h.shooter().size() == 12) p2_hit(h.has_from() ? (int)h.from() : p->player, h.target(), h.shooter(), (int)std::min(h.damage(), (Bit32u)20000), (int)(h.side() & 0xFF));
         } else if (g_net->host) {
             for (size_t i = 0; i < g_net->peers.size(); i++) {
                 Peer *q = g_net->peers[i];
                 if (q != p && q->hello && q->conn.is_open() && q->player == to) {
                     NetworkMessage out;
                     *out.mutable_p2_hit() = h;
+                    out.mutable_p2_hit()->set_from((Bit32u)p->player);
                     q->conn.send(out);
                 }
             }
@@ -479,6 +486,7 @@ void send_state(const P2Local &l, double now) {
         st->set_owner(g_claim);
         std::vector<P2Obj> objs;
         p2_own_objects(objs);
+        for (int k = 0; k < 3 && !objs.empty(); k++) st->add_origin(objs[0].origin[k]);
         for (size_t i = 0; i < objs.size() && i < (size_t)kMaxObjs; i++) {
             ::P2Obj *o = st->add_obj();
             o->set_reg(objs[i].reg);
