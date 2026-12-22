@@ -128,7 +128,7 @@ check(newRoomCode("junk").startsWith("WC-") && newRoomCode("SO1").startsWith("SO
   const { GAMES } = await import("../web/gamefiles.js");
   // (the optional games, DOOM and Wolfenstein 3-D, are in neither list unless web/site.js turns them on)
   const tags = GAMES.filter((g) => g.multiplayer).map((g) => g.tag).sort().join();
-  check(tags === "ARM,PG,PRC,PRF,PRV,RAP,RFC,RV,SM2,SO1,SO2,SO3,TF,TFD,TV,WC1,WC2,WC3,WC4,WCA,XW" || GAMES.some((g) => g.optional), "the registry's tags: " + tags);
+  check(tags === "ARM,PG,PRC,PRF,PRV,PV2,RAP,RFC,RV,SM2,SO1,SO2,SO3,TF,TFD,TV,WC1,WC2,WC3,WC4,WCA,XW" || GAMES.some((g) => g.optional), "the registry's tags: " + tags);
   // every multiplayer game's tag is one the lobby knows (a game added to the registry and not to GAME_TAGS: its rooms'
   // codes are plain words there), and no tag is left over
   const missing = GAMES.filter((g) => g.multiplayer && !GAME_TAGS.includes(g.tag)).map((g) => g.tag);
