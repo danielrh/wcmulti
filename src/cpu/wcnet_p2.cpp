@@ -384,6 +384,7 @@ float g_nearest = 1e9f;
 int g_steerType = 0;            // (the rig's !p2steer: the real ships of that type given these turns for a while)
 float g_steer[3];
 double g_steerUntil = 0;
+int g_weakType = 0;             // (the rig's !p2weak: the real ships of that type kept at one point of shields and armour)
 int g_huntType = 0;             // (the rig's !p2hunt: the real ships of that type kept after our ship)
 bool g_stop = false;            // (the rig's !p2stop: our ship's throttle held shut)
 void aim_frame() {
@@ -396,6 +397,11 @@ void aim_frame() {
         const int me = (int)r32(S() + kPlayerIndex);
         for (int i = kFirstShip; i < kObjCount; i++) {
             if (i != me && r16(obj(i)) == g_huntType && puppet_of_slot(i) < 0) w16(obj(i) + kObjTarget, (Bit16u)me);
+        }
+    }
+    if (g_weakType) {
+        for (int i = kFirstShip; i < kObjCount; i++) {
+            if (r16(obj(i)) == g_weakType && puppet_of_slot(i) < 0) for (int k = 0; k < 8; k++) w16(obj(i) + kObjHull + 2 * k, 1);
         }
     }
     if (!g_aimType || PIC_FullIndex() > g_aimUntil) return;
@@ -1114,6 +1120,10 @@ bool p2_script_item(const std::string &item, double t) {
         float secs = 3;
         sscanf(item.c_str() + 9, "%d:%f:%f:%f:%f", &g_steerType, &g_steer[0], &g_steer[1], &g_steer[2], &secs);
         g_steerUntil = PIC_FullIndex() + secs * 1000;
+        return true;
+    }
+    if (item.compare(0, 8, "!p2weak=") == 0) {
+        g_weakType = atoi(item.c_str() + 8);        // !p2weak=<type>: the real ships of that type kept at one point of shields and armour
         return true;
     }
     if (item.compare(0, 8, "!p2hunt=") == 0) {
