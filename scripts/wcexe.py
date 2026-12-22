@@ -50,15 +50,32 @@ class Exe(object):
         self.hdr = struct.unpack_from("<H", d, 8)[0] * 16
         self.entry = struct.unpack_from("<HH", d, 0x14)  # ip, cs
         self.fbov = d.find(b"FBOV")
-        assert self.fbov > 0, "no Borland overlay block in %s" % path
-        _sig, self.ovr_size, table, count = struct.unpack_from("<4sIII", d, self.fbov)
-        self.ovr_base = self.fbov + 16
-        # segment table
+        e = self.hdr + self.entry[1] * 16 + self.entry[0]
+        assert d[e] == 0xBA, "unexpected startup code"
+        dgroup = struct.unpack_from("<H", d, e + 1)[0]
         self.segs = []  # dicts: idx, para, name, kind, start (image offset), end
-        for i in range(count):
-            para, size, flags, minoff = struct.unpack_from("<HHHH", d, table + 8 * i)
-            self.segs.append(dict(idx=i, para=para, size=size, flags=flags, minoff=minoff))
-        image_end = self.fbov - self.hdr
+        if self.fbov > 0:
+            _sig, self.ovr_size, table, count = struct.unpack_from("<4sIII", d, self.fbov)
+            self.ovr_base = self.fbov + 16
+            # segment table
+            for i in range(count):
+                para, size, flags, minoff = struct.unpack_from("<HHHH", d, table + 8 * i)
+                self.segs.append(dict(idx=i, para=para, size=size, flags=flags, minoff=minoff))
+            image_end = self.fbov - self.hdr
+        else:
+            # A program without overlays (WCA.EXE, Wing Commander Academy): no
+            # linker's table in the file, so the segments are the ones its
+            # relocations name (every far call's and far pointer's), code
+            # below DGROUP.  Every place in it is a root place.
+            self.ovr_base = len(d)
+            nrel, relo = struct.unpack_from("<H", d, 6)[0], struct.unpack_from("<H", d, 0x18)[0]
+            paras = set([self.entry[1]])
+            for i in range(nrel):
+                o, sg = struct.unpack_from("<HH", d, relo + 4 * i)
+                paras.add(struct.unpack_from("<H", d, self.hdr + sg * 16 + o)[0])
+            for i, para in enumerate(sorted(paras)):
+                self.segs.append(dict(idx=i, para=para, size=0, flags=1 if para < dgroup else 0, minoff=0))
+            image_end = len(d) - self.hdr
         for i, s in enumerate(self.segs):
             nxt = [t["para"] for t in self.segs[i + 1:] if t["para"] > s["para"]]
             s["start"] = s["para"] * 16
@@ -68,9 +85,7 @@ class Exe(object):
             s["kind"] = "stub" if is_stub else ("code" if s["flags"] == 1 else "data")
             s["name"] = ("stub%d" if is_stub else "seg%03d") % i
         # DGROUP: Borland's startup begins with mov dx, seg DGROUP
-        e = self.hdr + self.entry[1] * 16 + self.entry[0]
-        assert d[e] == 0xBA, "unexpected startup code"
-        self.dgroup = struct.unpack_from("<H", d, e + 1)[0]
+        self.dgroup = dgroup
         self.by_name = dict((s["name"], s) for s in self.segs)
         self.by_para = {}
         for s in self.segs:

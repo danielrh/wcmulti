@@ -22,6 +22,7 @@
 #include "wcnet_code.h"
 #include "wcnet_game.h"
 #include "wcnet_retrovega.h"
+#include "wcnet_academy.h"
 #include "wcnet_tie.h"
 #include "wcnet_priv.h"
 #include "wcnet_tie_session.h"
@@ -531,15 +532,17 @@ static const char *status_name(int status) {
     case EndCarrier: return "carrier";
     case EndDeath: return "died";
     case EndExit: return "exited";
-    case EndCarrierLost: return "lost the carrier";
+    case EndCarrierLost: return g_traits.academy ? "cleared the wave" : "lost the carrier";
     }
     return "?";
 }
 
 // The last missionStatus that is a shared ending: EndExit, or RetroVega's
-// carrier lost (GameTraits.carrierLostEnd).
+// carrier lost (GameTraits.carrierLostEnd).  Academy's flight loop has a 6 as
+// well, the Gauntlet's wave cleared (seg001:1A65: no enemy left for fifty
+// frames), which ends the flight for everyone as a landing does.
 static int last_shared_end() {
-    return g_traits.carrierLostEnd ? (int)EndCarrierLost : (int)EndExit;
+    return g_traits.carrierLostEnd || g_traits.academy ? (int)EndCarrierLost : (int)EndExit;
 }
 
 // A player's own ending, as its PlayerEnd says it: its status, and for a
@@ -1110,6 +1113,11 @@ public:
             lastBriefing_.set_nav_point_table(t.navPoints);
             lastBriefing_.set_player_mission_ship((Bit32u)t.playerMissionShip);
         }
+        lastBriefing_.clear_academy_flight();
+        if (g_traits.academy) {
+            lastBriefing_.set_academy_flight(academy_read_flight());
+            wclog(1, "Academy: %s", academy_flight_line().c_str());
+        }
         accept_clients(true);
         wait_for_lockstep();
         wclog(1, "mission %d/%d starting with %d client slot(s)", mission, series, (int)clients_.size());
@@ -1623,7 +1631,7 @@ private:
             return SEAT_READY;
         }
         const char *env = getenv("WCSEAT");
-        const bool turrets = turret_count(kPlayerSlot) > 0;
+        const bool turrets = g_traits.turrets && turret_count(kPlayerSlot) > 0;
         if (env && !strcasecmp(env, "drone")) {
             c->seat = SEAT_DRONE;
         } else if (env && !strcasecmp(env, "gunner") && turrets) {
@@ -1644,7 +1652,7 @@ private:
             return plan_seat_of_two(c);
         }
         const char *env = getenv("WCSEAT");
-        const int turrets = is_wc2() ? turret_count(kPlayerSlot) : 0;
+        const int turrets = is_wc2() && g_traits.turrets ? turret_count(kPlayerSlot) : 0;
         if (is_wc2() && env && !strcasecmp(env, "drone")) {
             c->seat = SEAT_DRONE;
             return SEAT_READY;
@@ -3503,6 +3511,13 @@ public:
             lastWrittenMissionStatus_ = Proceed;
             return;
         }
+        if (g_traits.academy && status == EndCarrierLost) {
+            // Academy's Gauntlet: our own game found the wave cleared.  The
+            // wave is the host's (its ships are; ours are their copies), and
+            // its ending comes from the host: the flight goes on until then.
+            wr16(ds::missionStatus, Proceed);
+            return;
+        }
         // Our own ending (landed, died, ejected, quit): tell the server so it
         // removes our ship, and let our game end the mission for us.  Only
         // the leader's ending is shared with everyone.
@@ -3713,6 +3728,9 @@ private:
             t.navPoints = b.nav_point_table();
             t.playerMissionShip = (int)b.player_mission_ship();
             rv_write_mission_tables(t);
+        }
+        if (g_traits.academy && b.has_academy_flight()) {
+            academy_write_flight(b.academy_flight());
         }
         wclog(1, "briefing for mission %d/%d", b.mission_id(), b.series_id());
     }

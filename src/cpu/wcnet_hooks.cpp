@@ -29,6 +29,7 @@
 #include "wcnet_log.h"
 #include "wcnet_rv.h"
 #include "wcnet_retrovega.h"
+#include "wcnet_academy.h"
 #include "wcnet_lab.h"
 #include "wcnet_tie.h"
 #include "wcnet_tie_session.h"
@@ -1907,6 +1908,40 @@ static void steer_keys_held() {
     }
 }
 
+// Wing Commander Academy's console came back with what the pilot chose
+// (seg040:1C93, AX): 2 flies the mission built there, 0x50 the Gauntlet.  A
+// guest flies what the host flies: it meets the host here, as Wing Commander
+// II's guest does at "Fly mission", waits for the host's flight, and its
+// choice becomes the host's -- its own built mission stays in its console.
+// The host's records are put over the guest's when its game has compiled its
+// own (code::missionStartingDirect).
+static void on_academy_console() {
+    enum { kFly = 2, kGauntlet = 0x50 };
+    const Bit16u action = (Bit16u)(reg_eax & 0xffff);
+    if (action != kFly && action != kGauntlet) {
+        return;
+    }
+    ensure_session();
+    if (!g_session || !g_session->is_client()) {
+        return;
+    }
+    const unsigned before = academy_flights_taken();
+    has_started_up = true;
+    g_session->on_barracks();
+    g_session->on_mission_starting(rd8(ds::currentMission), rd8(ds::currentSeries));
+    if (academy_flights_taken() == before) {
+        wclog(1, "Academy: no flight came from the host; flying our own choice");
+        return;
+    }
+    g_briefed = true;
+    const Bit16u want = academy_last_flight_gauntlet() ? kGauntlet : kFly;
+    if (want != action) {
+        wclog(1, "Academy: the host flies %s; our console's choice (%s) follows it", want == kGauntlet ? "the Gauntlet" : "a mission it built",
+              action == kGauntlet ? "the Gauntlet" : "our own mission");
+        reg_eax = (reg_eax & ~0xffffu) | want;
+    }
+}
+
 static void check_hooks_slow() {
     check_hit_return();
     if (at_location(code::cockpitPointer) && pointer_off()) {
@@ -1952,6 +1987,9 @@ static void check_hooks_slow() {
             g_briefed = true;
         }
     }
+    if (at_location(code::academyConsole)) {
+        on_academy_console();
+    }
     bool direct = at_location(code::missionStartingDirect);
     if (at_location(code::missionStarting) || direct) {
         bool briefed = g_briefed;  // the session's part is done (flyMission above)
@@ -1973,6 +2011,11 @@ static void check_hooks_slow() {
         }
         if (g_session && !briefed) {
             g_session->on_mission_starting(rd8(ds::currentMission), rd8(ds::currentSeries));
+        }
+        if (briefed && g_traits.academy && g_session && g_session->is_client()) {
+            // Academy: the host's flight came at the console, before our
+            // own compiler ran; its records go over ours now.
+            academy_rewrite_flight();
         }
         rv_publish_role();
         // After the session: a client flies the mission the server names.

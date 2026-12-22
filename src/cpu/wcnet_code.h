@@ -68,7 +68,9 @@ typedef Loc RootLoc;
     X(mainLoopTop) X(statusCheckAfterKeys) X(statusCheckAfterFrame) X(statusSetByExitKey) \
     X(skipOrchestra) X(afterStartup) X(afterHangarMission) \
     /* RetroVega's own: its first call, and the death screen's choice */ \
-    X(rvHello) X(restartChoice)
+    X(rvHello) X(restartChoice) \
+    /* Wing Commander Academy: the simulator console came back with the pilot's choice */ \
+    X(academyConsole)
 
 #define X(name) extern Loc name;
 WC_CODE_LIST(X)

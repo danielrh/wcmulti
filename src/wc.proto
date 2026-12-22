@@ -348,6 +348,11 @@ message ServerSendBriefingStart {
     optional bytes mission_ship_table = 7;
     optional bytes nav_point_table = 8;
     optional uint32 player_mission_ship = 9;
+    // Wing Commander Academy: the flight the host's game compiled (a nav
+    // point of a built mission, or a wave of the Gauntlet): its nav point and
+    // mission ship records and the words that say which flight it is
+    // (wcnet_academy.cpp).  A guest's game flies by them.
+    optional bytes academy_flight = 10;
 }
 // Server -> client, out of band (polled like chat, so that a wingman waiting
 // for a frame sees it): the host's game is starting an in-flight scene of
