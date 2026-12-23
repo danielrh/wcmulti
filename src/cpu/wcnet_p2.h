@@ -91,6 +91,13 @@ bool p2_jobs_file();
 bool p2_ship_pictures(const char *file, float size, std::vector<Bit32u> &out);   // size: pixels from the middle to the farthest point
 // A convoy passing, left alone: a red mark at the radar's rim, its way from us (shares of the picture); flashing.
 bool p2_radar_mark(double *x, double *y);
+// The cockpits (wcnet_p2_cockpit.cpp): RetroVega's, drawn by the emulator over the flight's picture.  The view: true
+// in a flight seen from the pilot's seat with the cockpits on; the ship = the dealer's row (18, 19 the new ships).
+bool p2_cockpit_view(int *ship);
+void p2_cockpit_flip();         // (the ` key)
+bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, int gi, int bi);
+bool p2_cockpit_radar(double *x, double *y);
+bool p2_unzlib(const Bit8u *in, size_t n, std::vector<Bit8u> &out, size_t limit);
 bool p2_own_classic();
 void p2_set_classic(bool classic);
 void p2_session_tick();

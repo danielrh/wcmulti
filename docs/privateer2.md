@@ -300,6 +300,42 @@ happens as soon as you team up with cis".
   Mk II's place, bought: credits 500,000 -> 438,700, "Military Light" the current ship, type 112 at the lift-off)
   and a plain Skecis Mk II at Massanas (the Ecantona in the Heretic's, 393,700, type 108).  Rig aid `!p2variant=<row>[:<stage>]`.
 
+## 6g. Cockpits (wcnet_p2_cockpit.cpp)
+
+The user (2026-12-22): "there are a lot of cockpits in the retrovega source code that are all BSD licensed for our
+use.  They have labels screens, manual controls, etc.  Can we select the most appropriate cockpit for each ship type
+and borrow it right from the retrovega game.  This can be an option in launch, or ideally toggled with the ` key, so
+that we can finally have cockpits in Privateer 2"; "We will need to recycle cockpits (maybe dye them different
+colors)"; of the Heretic "it should have the pacifiers one"; "the center reticle is often below the bottom of the
+cockpit.  Should we shift it down or change the viewport in this mode".
+
+* **All of it is the emulator's**, on the finished 640 x 480 picture in true colour (src/gui/sdlmain.cpp calls
+  p2_cockpit_draw at each picture's end); the game is not touched.  The game's picture is slid up 60 rows whole --
+  world, gunsight, targets' boxes -- so the aim is the game's own and the gunsight stands in the glass; its own
+  instruments are lifted out first and set on the cockpit's screens (the radar 256,352 128 x 88 on the scope; the
+  velocity and its bars 236,4 168 x 56 on the left screen; the two bars under the radar 254,438 132 x 36 on the
+  right), never enlarged, their lit points only; the convoy's red mark follows the radar to the scope.  While the
+  cockpit is on every picture comes whole from the emulator (render.scale.clearCache).
+* **The view** (p2_cockpit_view): a flight's frame within 0.4 s and the camera (object 29) where the player's ship is
+  and looking its way: the left, right, back and ship views (F2..F5) and everything not a flight stay bare.  On
+  unless `WCP2COCKPIT=0`; the ` key flips it.
+* **The art**: scripts/p2cockpits.py makes src/cpu/wcnet_p2_cockpits.h from retrovega/art/cockpits (the base plate,
+  the throttle and the joystick set in): the canopy's rows stretched to end at row 286, the dashboard's the rest
+  (the Schroedinger's V, with no dashboard across the middle, stretched whole), 255 colours and a clear one, zlib,
+  base64 (1.0 MB packed).  The game's view centre was looked for first: the game draws with BRender (the scene's
+  begin 0x6D993: world, camera, colour buffer d:0x11386C, depth buffer; the viewport's middle is the buffer's half
+  width and height, d:0x1395C4..D0) and its gunsight and targets' boxes are drawn apart -- moving the one without
+  the other would have spoilt the aim, so the picture is slid instead.
+* **The seats** (kSeats: eight plates for twenty ships, a maker's ships alike, dyed by turning the colours round the
+  wheel, the screens' dark green left): Drakkar Redeemer; Danrik Lancelot; Duress Gawain; Heretic Pacifier (the
+  user's); Faldari Goddard, Mk II dyed; Freij Progeny, Mk II dyed; Straith Franklin; Velacia Franklin dyed; Skecis
+  Schroedinger, Mk II dyed; Kalrechi Lancelot dyed; Aurora Gawain dyed; rows 14..17 (the PR maker's) Franklin,
+  Redeemer, Pacifier, Gawain dyed; the Military Light Pacifier dyed, the Ecantona Redeemer dyed.  All but the
+  Heretic's are my choices.
+* The rigs' `!frame` in Privateer 2 is the NEXT finished picture (the overlay on it).  Seen natively: every seat;
+  the views; ` off and on; a comm's picture above the canopy.  Not done: the stick and throttle do not move, the
+  lamps and damage plates are not used, the screens show only the game's own instruments.
+
 ## 6f. Not yet
 
 * The 27 saved games whose missions start with a talk on a planet.  A pilot's own ship destroyed: the others see it

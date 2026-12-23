@@ -71,6 +71,7 @@ bool W32_Active();                                  // (the Win32 layer, src/w32
 bool W32_Screenshot(const std::string &path);
 std::string W32_Backtrace(int max);
 
+void GFX_DumpNextFrame(const char *path);     // (src/gui/sdlmain.cpp: the next picture, the overlay on it)
 namespace wc {
 
 #define g_watch wc_net_watch
@@ -1097,7 +1098,7 @@ static void key_script() {
         const char *dir = getenv("WCNET_DUMP_DIR");
         std::string path = std::string(dir && dir[0] ? dir : ".") + "/" + item.substr(7) + ".ppm";
         wclog(1, "key script %.1fs (t=%.1f): the window's picture %s%s", t, now / 1000.0, path.c_str(),
-              GFX_DumpLastFrame(path.c_str()) ? "" : " failed");
+              wc::p2_found() ? (GFX_DumpNextFrame(path.c_str()), "") : GFX_DumpLastFrame(path.c_str()) ? "" : " failed");
     } else if (item == "!ipx") {
         // !ipx: the room's IPX network as this machine sees it (wcnet_ipx.cpp)
         wclog(1, "key script %.1fs (t=%.1f): %s", t, now / 1000.0, ipx_room_line());
@@ -2842,6 +2843,9 @@ bool wc_net_partner_marker(int i, double *x, double *y, double *size, bool *onSc
 }
 
 bool wc_net_radar_mark(double *x, double *y) { return wc::p2_radar_mark(x, y); }
+bool wc_net_p2_cockpit(Bit8u *pixels, int pitch, int w, int h, int step, int ri, int gi, int bi) {
+    return wc::p2_cockpit_draw(pixels, pitch, w, h, step, ri, gi, bi);
+}
 
 bool wc_net_steer_marker(double *x, double *y) {
     return wc::tie_controls_marker(x, y) || wc::priv_controls_marker(x, y);
@@ -2861,6 +2865,10 @@ bool wc_net_key_filter(int kbdKey, bool pressed) {
     }
     if (kbdKey == KBD_grave && (is_wc1() || is_wc2()) && wch_key(pressed)) {
         return true;    // (Wing Commander 1: ` flips the 640 x 400 picture once the page's box allows it, wcnet_wch.cpp; else the game's key)
+    }
+    if (kbdKey == KBD_grave && p2_found()) {
+        if (pressed) p2_cockpit_flip();     // (Privateer 2: ` puts RetroVega's cockpits on and off, wcnet_p2_cockpit.cpp)
+        return true;
     }
     if (kbdKey == KBD_grave && arm_found()) {
         if (pressed) arm_hires_flip();      // (Armada: the same, wcnet_armada_hires.cpp)

@@ -784,11 +784,37 @@ bool p2_local(P2Local *out) {
 
 bool g_markOn = false;          // (the radar's red mark: a convoy unengaged, its way from us)
 double g_markX = 0, g_markY = 0;
+// The cockpits (wcnet_p2_cockpit.cpp; the user, 2026-12-22: "This can be an option in launch, or ideally toggled with
+// the ` key"): on unless WCP2COCKPIT=0, the ` key flips them.  Shown in a flight seen from the pilot's seat: the
+// camera (object 29) where the player's ship is, looking its way -- the chase and the other views stay bare.
+bool g_cockpitOn = true;
+int variant_owned_ship();
+bool p2_cockpit_view(int *ship) {
+    if (!g_found || !g_cockpitOn || PIC_FullIndex() - g_lastFrameMs > 400) return false;
+    const int me = (int)r32(S() + kPlayerIndex);
+    if (me < kFirstShip || me >= kObjCount) return false;
+    const Bit32u mn = r32(obj(me) + kObjNode), cn = r32(obj(kFirstShip) + kObjNode);
+    if (!ram(mn, 0x60) || !ram(cn, 0x60)) return false;
+    float d = 0, dot = 0;
+    for (int k = 0; k < 3; k++) {
+        const float v = rf(mn + kNodePos + 4 * k) - rf(cn + kNodePos + 4 * k);
+        d += v * v;
+        dot += rf(mn + kNodeMatrix + 24 + 4 * k) * rf(cn + kNodeMatrix + 24 + 4 * k);
+    }
+    if (d > 4.f || dot < 0.99f) return false;
+    *ship = variant_owned_ship();
+    return *ship >= 0;
+}
+void p2_cockpit_flip() {
+    g_cockpitOn = !g_cockpitOn;
+    wclog(1, "Privateer 2: the cockpits are %s", g_cockpitOn ? "on" : "off");
+}
 // The radar's red mark (the emulator's overlay): where, in shares of the picture; false: none now (or its dark half)
 bool p2_radar_mark(double *x, double *y) {
     if (!g_found || !g_markOn || PIC_FullIndex() - g_lastFrameMs > 500) return false;
     if (((Bit64u)PIC_FullIndex() / 300) & 1) return false;
     *x = g_markX; *y = g_markY;
+    p2_cockpit_radar(x, y);     // (on the cockpit's scope, if there is one)
     return true;
 }
 const char *kil_word(int type);
@@ -1173,6 +1199,12 @@ static int variant_owned() {
     const Bit32s word = (Bit32s)r32(Dt(kVariantWord)), own = (Bit32s)r32(Dt(kOwnShip));
     for (int k = 0; k < 2; k++) if (word == kVariants[k].donor + 1 && own == kVariants[k].donor) return k;
     return -1;
+}
+int variant_owned_ship() {
+    const Bit32s own = (Bit32s)r32(Dt(kOwnShip));
+    if (own < 0 || own >= 18) return -1;
+    const int k = g_variants ? variant_owned() : -1;
+    return k >= 0 ? 18 + k : (int)own;
 }
 static void variant_sync(bool dealer) {
     const Bit32s place = (Bit32s)r32(Dt(0x121F2C)), stage = (Bit32s)r32(Dt(kStage)), own = (Bit32s)r32(Dt(kOwnShip));
@@ -1862,6 +1894,7 @@ void p2_tick() {
     kilrathi_setup();
     jobs_setup();
     variants_setup();
+    { const char *c = getenv("WCP2COCKPIT"); g_cockpitOn = !(c && c[0] == '0'); }
     if (g_kilrathi && !g_spawnLog) g_places.push_back(C(kSpawn)), g_places.push_back(C(kSpawn2));
     set_watch(true);
 }

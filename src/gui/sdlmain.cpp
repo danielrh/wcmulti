@@ -1650,6 +1650,10 @@ bool GFX_DumpLastFrame(const char *path) {
     return true;
 }
 
+// (the rigs': the next finished picture, the overlay on it, written to that file)
+static std::string pendingDump;
+void GFX_DumpNextFrame(const char *path) { pendingDump = path; }
+
 bool GFX_StartUpdate(Bit8u * & pixels,Bitu & pitch) {
     bool ret = Inner_GFX_StartUpdate(pixels, pitch);
     textPixels = pixels;
@@ -1668,6 +1672,7 @@ extern bool wc_net_pointer_pixels(int *x0, int *y0, Bit16u rows[16]);   // (wc_n
 // (wc_net.h: Terminal Velocity's other pilots: where, in shares of the picture, a bracket's size, on screen or an
 // arrow at its edge, the label)
 extern bool wc_net_radar_mark(double *x, double *y);
+extern bool wc_net_p2_cockpit(Bit8u *pixels, int pitch, int w, int h, int step, int ri, int gi, int bi);
 extern bool wc_net_partner_marker(int i, double *x, double *y, double *size, bool *onScreen, const char **label);
 extern bool wc_net_comms_hint();
 std::string outgoing_prefix = "[Transmit Comms] ";
@@ -1909,6 +1914,18 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
                 }
             }
             {
+                // Privateer 2: a cockpit over the flight's picture (wcnet_p2_cockpit.cpp): the game's picture slid up
+                // under it, so every picture has to come whole from the emulator while it is on, and one more after
+                static bool was = false;
+                const Bitu step = sdl.draw.width ? textPitch / sdl.draw.width : 0;
+                const SDL_PixelFormat *fmt = sdl.surface ? sdl.surface->format : NULL;
+                Bitu ri = fmt ? fmt->Rshift / 8 : 2, gi = fmt ? fmt->Gshift / 8 : 1, bi = fmt ? fmt->Bshift / 8 : 0;
+                if (ri >= step || gi >= step || bi >= step) { ri = 2; gi = 1; bi = 0; }
+                const bool on = wc_net_p2_cockpit(textPixels, (int)textPitch, (int)sdl.draw.width, (int)sdl.draw.height, (int)step, (int)ri, (int)gi, (int)bi);
+                if (on || was) render.scale.clearCache = true;
+                was = on;
+            }
+            {
                 // Privateer 2: a red mark on the radar's rim (a convoy passing far off; wcnet_p2.cpp), flashing
                 static int lastX = -1, lastY = -1;
                 double mx = 0, my = 0;
@@ -2034,6 +2051,7 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
                 dumped.clear();
             }
         }
+        if (!pendingDump.empty() && textPixels) { GFX_DumpLastFrame(pendingDump.c_str()); pendingDump.clear(); }
         /* The chat overlay may have touched any line, so report the whole
          * frame as changed: changedLines alternates unchanged/changed run
          * lengths, starting with the unchanged run.  (The surface output

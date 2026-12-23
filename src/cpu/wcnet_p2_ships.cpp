@@ -543,6 +543,8 @@ const char kStamp[] = "kil-v2.iff";     // (a file of the archive: which making 
 
 }   // namespace
 
+bool p2_unzlib(const Bit8u *in, size_t n, std::vector<Bit8u> &out, size_t limit) { return unzlib(in, n, out, limit); }
+
 static const Bit8u kKilJobs[] = {
 #include "wcnet_p2_kiljobs.inc"
 };
