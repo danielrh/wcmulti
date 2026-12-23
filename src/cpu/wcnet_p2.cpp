@@ -337,6 +337,8 @@ void puppets_frame() {
         // (no bumps with a copy -- the bumps' loop at 0x390B2 takes only objects with this bit: a copy cannot be pushed,
         // and what rams it would stay in it; each ship's own machine has its bumps with its own game's ships)
         w8(obj(p.slot) + 2, (Bit8u)(r8(obj(p.slot) + 2) & ~4));
+        // (its clan its own machine's: a convoy engaged there is an enemy here too)
+        if ((Bit16s)r16(obj(p.slot) + kObjClan) != p.clan) w16(obj(p.slot) + kObjClan, (Bit16u)p.clan);
         // (its shields and armour its own machine's: what our target display shows)
         if (p.hasHull) for (int k = 0; k < 8; k++) w16(obj(p.slot) + kObjHull + 2 * k, p.hull[k]);
         i++;
@@ -1219,11 +1221,81 @@ int kil_chance(int nav) {
     }
     return g_kilEverywhere ? 100 : 0;
 }
-void kil_made(int, Bit32u eax) {
+// A Kilrathi ship's name: the game shows a ship's registration, and the sessions know a ship by it -- so each of ours
+// its own: DRALTHI, KRANT or TRANSPORT and three letters and figures.  (A job's script labels its ships all alike:
+// those are renamed here too, at their first frame.)
+const char *kil_word(int type) { return type == kKrantType ? "KRANT" : type == kDralthiType ? "DRALTHI" : type == kTransportType ? "TRANSPORT" : NULL; }
+bool kil_named(const std::string &reg, const char *word) {
+    const size_t n = strlen(word);
+    if (reg.compare(0, n, word) != 0 || reg[n] != ' ') return false;
+    for (size_t k = n + 1; k < n + 4 && k < 12; k++) if (!isalnum((unsigned char)reg[k])) return false;
+    return true;
+}
+std::string kil_name(int slot, const char *word) {
+    static const char set[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    char b[16];
+    snprintf(b, sizeof b, "%s %c%c%c", word, set[rand() % 32], set[rand() % 32], set[rand() % 32]);
+    std::string reg(b);
+    reg.resize(12, ' ');
+    for (int k = 0; k < 12; k++) w8(obj(slot) + 4 + k, (Bit8u)reg[k]);
+    return reg;
+}
+void kil_names() {
+    for (int i = kFirstShip; i < kObjCount; i++) {
+        const char *word = kil_word((Bit16s)r16(obj(i)));
+        if (!word || puppet_of_slot(i) >= 0) continue;
+        const std::string reg = reg_of(i);
+        if (reg.compare(0, 8, "DERELICT") != 0 && !kil_named(reg, word)) kil_name(i, word);
+    }
+}
+
+// A convoy (the user, 2026-12-22: "I really like the supply convoy. Ideally it would spawn pretty far away from the
+// entry point (eg the player could ignore it unlike other spawns) but once engaged it would block jumps"): a
+// transport or two and their escort, made far off, of a clan the game counts no enemy (its jump rule counts every
+// enemy in the scene, however far: 0x3AF06) -- left alone they pass.  Come near one, or hurt one, and they are the
+// Kilrathi's clan: enemies, hunting, and the game's own rule holds the jump.
+struct KilShip { std::string reg; int hull; float off[3]; };
+bool g_convoyHeld[kObjCount];     // (an object the convoy's, flown by us: no strategy of its own)
+float g_convoyWay[3] = { 1, 0, 0 };
+double g_convoyMs = 0;
+std::vector<KilShip> g_convoy;
+bool g_convoyEngaged = false;
+unsigned g_convoys = 0, g_convoyFights = 0;
+std::string g_derelict;         // (the derelict's registration here, "" none)
+float g_derelictAt[3], g_derelictTurn = 0;
+int g_derelictOrigin[3];
+int hull_sum(int slot) { int s = 0; for (int k = 0; k < 8; k++) s += (Bit16s)r16(obj(slot) + kObjHull + 2 * k); return s; }
+int slot_of_reg(const std::string &reg) {
+    for (int i = kFirstShip; i < kObjCount; i++) if (r16(obj(i)) && reg_of(i) == reg) return i;
+    return -1;
+}
+void kil_made(int tag, Bit32u eax) {
     const int slot = (int)eax;
     if (slot < kFirstShip || slot >= kObjCount) return;
     w16(obj(slot) + kObjKind, 2);       // (traffic's kind: the game takes it out when it is left 2,048 behind)
-    if (g_trafficRegs.size() < 128) g_trafficRegs.push_back(reg_of(slot));
+    const char *word = kil_word((Bit16s)r16(obj(slot)));
+    std::string reg = reg_of(slot);
+    if (tag == 2) {
+        // (the derelict: nobody's enemy, no strategy of its own -- held where it lies)
+        static const char name[13] = "DERELICT    ";
+        for (int k = 0; k < 12; k++) w8(obj(slot) + 4 + k, (Bit8u)name[k]);
+        reg = g_derelict = reg_of(slot);
+    } else if (word) reg = kil_name(slot, word);
+    if (g_trafficRegs.size() < 128) g_trafficRegs.push_back(reg);
+    if (tag == 1 && g_convoy.size() < 16) {
+        KilShip k; k.reg = reg; k.hull = hull_sum(slot);
+        // (its place in the convoy: from the first made, the leading transport)
+        const int lead = g_convoy.empty() ? slot : slot_of_reg(g_convoy[0].reg);
+        const Bit32u n = r32(obj(slot) + kObjNode), ln = lead >= 0 ? r32(obj(lead) + kObjNode) : 0;
+        for (int c = 0; c < 3; c++) k.off[c] = ram(n, 0x60) && ram(ln, 0x60) ? rf(n + kNodePos + 4 * c) - rf(ln + kNodePos + 4 * c) : 0;
+        g_convoy.push_back(k);
+    }
+}
+void kil_spawn(int type, int clan, const float at[3], int tag) {
+    std::vector<Bit32u> pushed;
+    for (int c = 2; c >= 0; c--) pushed.push_back(fbits(at[c]));
+    pushed.push_back(0xFFFFFFFFu);
+    queue_call(C(kSpawn), S(), (Bit32u)type, kKilPilot, (Bit32u)clan, pushed, kil_made, tag);
 }
 void kil_patrol(int dralthi, int krant) {
     const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
@@ -1231,13 +1303,152 @@ void kil_patrol(int dralthi, int krant) {
     for (int k = 0; k < dralthi + krant && g_calls.size() < 40; k++) {
         const float at[3] = { rf(node + kNodePos) + cosf(a) * dist + 70.f * k, rf(node + kNodePos + 4) + up + 25.f * (k & 1),
                               rf(node + kNodePos + 8) + sinf(a) * dist + 40.f * (k / 2) };
-        std::vector<Bit32u> pushed;
-        for (int c = 2; c >= 0; c--) pushed.push_back(fbits(at[c]));
-        pushed.push_back(0xFFFFFFFFu);
-        queue_call(C(kSpawn), S(), (Bit32u)(k < dralthi ? kDralthiType : kKrantType), kKilPilot, 4, pushed, kil_made, 0);
+        kil_spawn(k < dralthi ? kDralthiType : kKrantType, 4, at, 0);
     }
     g_kilPatrols++;
     wclog(1, "Privateer 2: a Kilrathi patrol at nav %d: %d Dralthi, %d Krant", g_kilNav, dralthi, krant);
+}
+enum { kConvoyClan = 2, kNavTable = 0xB90E0 };
+void kil_convoy(int transports, int dralthi, int krant, float dist) {
+    const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
+    const float a = (float)(rand() % 628) / 100.f, up = (float)(rand() % 400) - 200.f;
+    const float base[3] = { rf(node + kNodePos) + cosf(a) * dist, rf(node + kNodePos + 4) + up, rf(node + kNodePos + 8) + sinf(a) * dist };
+    g_convoy.clear();
+    g_convoyEngaged = false;
+    // (its way: across our line to it, level -- it passes, it does not come)
+    g_convoyWay[0] = -sinf(a); g_convoyWay[1] = 0; g_convoyWay[2] = cosf(a);
+    if (rand() & 1) { g_convoyWay[0] = -g_convoyWay[0]; g_convoyWay[2] = -g_convoyWay[2]; }
+    const float side[3] = { g_convoyWay[2], 0, -g_convoyWay[0] };
+    for (int k = 0; k < transports + dralthi + krant && g_calls.size() < 40; k++) {
+        // (the transports in line astern, 140 apart; the escort either side of them, a little above)
+        float at[3] = { base[0], base[1], base[2] };
+        float along = 0, across = 0;
+        if (k < transports) along = -140.f * k;
+        else { const int e = k - transports; across = e & 1 ? 90.f : -90.f; along = 40.f - 70.f * (e / 2); at[1] += 30.f; }
+        for (int c = 0; c < 3; c++) at[c] += g_convoyWay[c] * along + side[c] * across;
+        kil_spawn(k < transports ? kTransportType : k < transports + dralthi ? kDralthiType : kKrantType, kConvoyClan, at, 1);
+    }
+    g_convoys++;
+    wclog(1, "Privateer 2: a Kilrathi convoy at nav %d, %.0f off: %d transport%s, %d Dralthi, %d Krant", g_kilNav, dist, transports,
+          transports == 1 ? "" : "s", dralthi, krant);
+}
+// The convoy each frame: engaged when a pilot's ship (ours, or another pilot's shown here) is within 450 of one of
+// them, or one of them is hurt
+void kil_convoy_frame() {
+    memset(g_convoyHeld, 0, sizeof g_convoyHeld);
+    if (g_convoy.empty()) return;
+    const double now = PIC_FullIndex();
+    const float dt = g_convoyMs > 0 && now - g_convoyMs < 500 ? (float)(now - g_convoyMs) / 1000.f : 0;
+    g_convoyMs = now;
+    const int me = (int)r32(S() + kPlayerIndex);
+    // (flown by us: the transports always -- a cargo ship's own strategy takes it to another nav in half a minute --,
+    // the escort until the convoy is engaged; the leader goes its way at 14 a second, the others keep their places)
+    const float back[3] = { -g_convoyWay[0], 0, -g_convoyWay[2] }, right[3] = { back[2], 0, -back[0] };
+    int lead = -1;
+    bool engage = false;
+    int who = me;
+    for (size_t i = 0; i < g_convoy.size(); i++) {
+        const int slot = slot_of_reg(g_convoy[i].reg);
+        if (slot < 0) continue;
+        const bool transport = (Bit16s)r16(obj(slot)) == kTransportType;
+        const Bit32u n = r32(obj(slot) + kObjNode);
+        if (!ram(n, 0x60)) continue;
+        if (transport || !g_convoyEngaged) {
+            g_convoyHeld[slot] = true;
+            if (lead < 0) {
+                lead = slot;
+                for (int c = 0; c < 3; c++) wf(n + kNodePos + 4 * c, rf(n + kNodePos + 4 * c) + g_convoyWay[c] * 14.f * dt);
+                for (int c = 0; c < 3; c++) g_convoy[i].off[c] = 0;
+            } else {
+                // (its place from the first of them still held; a leader lost, the next leads from where it is)
+                const Bit32u ln = r32(obj(lead) + kObjNode);
+                for (int c = 0; c < 3; c++) wf(n + kNodePos + 4 * c, rf(ln + kNodePos + 4 * c) + g_convoy[i].off[c]);
+            }
+            for (int c = 0; c < 3; c++) {
+                wf(n + kNodeMatrix + 4 * c, right[c]);
+                wf(n + kNodeMatrix + 12 + 4 * c, c == 1 ? 1.f : 0.f);
+                wf(n + kNodeMatrix + 24 + 4 * c, back[c]);
+            }
+        }
+        if (g_convoyEngaged) continue;
+        if (hull_sum(slot) < g_convoy[i].hull) engage = true;
+        g_convoy[i].hull = hull_sum(slot);
+        for (int p = -1; p < (int)g_puppets.size() && !engage; p++) {
+            int ship = me;
+            if (p >= 0) {
+                if (g_puppets[p].slot < 0 || g_puppets[p].traffic || g_puppets[p].kind != 1) continue;
+                ship = g_puppets[p].slot;
+            }
+            const Bit32u pn = r32(obj(ship) + kObjNode);
+            if (!ram(pn, 0x60)) continue;
+            float d = 0;
+            for (int k = 0; k < 3; k++) { const float v = rf(n + kNodePos + 4 * k) - rf(pn + kNodePos + 4 * k); d += v * v; }
+            if (d < 450.f * 450.f) { engage = true; who = ship; }
+        }
+    }
+    if (g_convoyEngaged) {
+        // (a leader lost: the offsets are from the first transport left -- set again from where they are)
+        return;
+    }
+    if (!engage) return;
+    g_convoyEngaged = true;
+    g_convoyFights++;
+    for (size_t i = 0; i < g_convoy.size(); i++) {
+        const int slot = slot_of_reg(g_convoy[i].reg);
+        if (slot < 0) continue;
+        w16(obj(slot) + kObjClan, 4);
+        if ((Bit16s)r16(obj(slot)) != kTransportType) w16(obj(slot) + kObjTarget, (Bit16u)who);
+    }
+    wclog(1, "Privateer 2: the Kilrathi convoy is engaged: its ships enemies now (the jump is held while they live)");
+}
+// The derelict (the user: "I also like the idea of the derelict"): a dead transport lying where it was left, cargo
+// and wreckage adrift about it; nobody's enemy, no strategy, turning slowly
+static const float kDerelictPlace[3] = { 620.f, -140.f, -760.f };
+void kil_derelict(const float *place = kDerelictPlace) {
+    const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
+    // (a fixed place of the nav: 16 * origin + place is the same for every pilot)
+    // (the origin is the nav's own place of the map, in sixteens, and whoever comes to a nav comes 70 of them off it
+    // on each axis: the place is from there)
+    const int nav = (Bit16s)r16(obj((int)r32(S() + kPlayerIndex)) + kObjNav);
+    for (int k = 0; k < 3; k++) {
+        g_derelictOrigin[k] = (int)r32(S() + kOrigin + 4 * k);
+        const int arrive = (nav >= 0 && nav < 226 ? (int)r32(Dt(kNavTable) + 20 * (Bit32u)nav + 4 * k) : g_derelictOrigin[k] - 70) + 70;
+        g_derelictAt[k] = place[k] + 16.f * (float)(arrive - g_derelictOrigin[k]);
+    }
+    (void)node;
+    g_derelict.clear();
+    kil_spawn(kTransportType, 1, g_derelictAt, 2);
+    // (its cargo adrift about it: the game's own containers)
+    static const int things[12] = { 85, 87, 89, 86, 85, 89, 88, 86, 87, 85, 89, 88 };
+    for (int k = 0; k < 12 && g_calls.size() < 40; k++) {
+        const float a = 0.52f * k + 0.3f, r = 45.f + 9.f * (float)((k * 7) % 5);
+        const float at[3] = { g_derelictAt[0] + cosf(a) * r, g_derelictAt[1] + 12.f * (float)((k * 5) % 7 - 3), g_derelictAt[2] + sinf(a) * r };
+        std::vector<Bit32u> pushed;
+        for (int c = 2; c >= 0; c--) pushed.push_back(fbits(at[c]));
+        pushed.push_back(0xFFFFFFFFu);
+        queue_call(C(kSpawn), S(), (Bit32u)things[k], 0xFFFFFFFFu, 1, pushed, NULL, 0);
+    }
+    wclog(1, "Privateer 2: the Kilrathi derelict at nav %d", g_kilNav);
+}
+void kil_derelict_frame() {
+    if (g_derelict.empty()) return;
+    const int slot = slot_of_reg(g_derelict);
+    if (slot < 0) { g_derelict.clear(); return; }
+    const Bit32u node = r32(obj(slot) + kObjNode);
+    if (!ram(node, 0x60)) return;
+    // (listing 20 degrees, bow down a little, a turn in five minutes)
+    g_derelictTurn += 6.2832f / (300.f * 43.f);
+    const float c = cosf(g_derelictTurn), s = sinf(g_derelictTurn), cr = cosf(0.35f), sr = sinf(0.35f);
+    const float m[9] = { c * cr, sr, -s * cr, -c * sr, cr, s * sr, s, 0, c };
+    for (int k = 0; k < 9; k++) wf(node + kNodeMatrix + 4 * k, m[k]);
+    for (int k = 0; k < 3; k++) wf(node + kNodePos + 4 * k, g_derelictAt[k] + 16.f * (float)(g_derelictOrigin[k] - (int)r32(S() + kOrigin + 4 * k)));
+}
+int kil_convoy_chance(int nav) {
+    switch (nav) {
+    case 196: return 25; case 197: return 35; case 198: return 30;
+    case 221: return 20; case 222: return 35; case 223: return 40; case 224: return 40;
+    }
+    return 0;
 }
 void kil_frame() {
     if (!g_kilrathi) return;
@@ -1247,12 +1458,24 @@ void kil_frame() {
         g_kilFlight = g_flight;
         g_kilAt = PIC_FullIndex();
         g_kilDone = false;
+        g_convoy.clear();
+        g_derelict.clear();
     }
     // (a few seconds after we come: who makes this nav's traffic is settled by then)
+    kil_names();
+    kil_convoy_frame();
+    kil_derelict_frame();
     if (g_kilDone || PIC_FullIndex() - g_kilAt < 5000) return;
     g_kilDone = true;
+    if (!g_trafficOn) return;
+    // (the derelict lies at nav 198; a convoy may be passing a lane's nav, far off)
+    if (nav == 198) kil_derelict();
+    if (rand() % 100 < kil_convoy_chance(nav)) {
+        const int krant = rand() % 100 < 40 ? 1 : 0;
+        kil_convoy(rand() % 100 < 30 ? 2 : 1, 2, krant, 1450.f + (float)(rand() % 300));
+    }
     const int chance = kil_chance(nav);
-    if (!chance || !g_trafficOn || rand() % 100 >= chance) return;
+    if (!chance || rand() % 100 >= chance) return;
     // (a job's Kilrathi are here already: no patrol on top of them)
     for (int i = kFirstShip; i < kObjCount; i++) {
         const int type = (Bit16s)r16(obj(i));
@@ -1420,6 +1643,9 @@ void p2_check_hooks(Bit32u eip) {
     }
     if (eip == C(kStrategyNext)) {
         if (puppet_of_slot((int)reg_edi) >= 0) reg_eip = C(kStrategySkip);
+        else if ((int)reg_edi >= 0 && (int)reg_edi < kObjCount && g_convoyHeld[(int)reg_edi]) reg_eip = C(kStrategySkip);
+        else if (!g_derelict.empty() && (int)reg_edi >= kFirstShip && (int)reg_edi < kObjCount && (Bit16s)r16(obj((int)reg_edi)) == kTransportType
+                 && reg_of((int)reg_edi) == g_derelict) reg_eip = C(kStrategySkip);
         return;
     }
     if (eip == C(kMove)) {
@@ -1647,6 +1873,21 @@ bool p2_script_item(const std::string &item, double t) {
         g_jobForce = atoi(item.c_str() + 7);
         wclog(1, "P2 jobs: forced %d (the Kilrathi jobs %s; offered so far %u; landed at place %d)", g_jobForce, g_jobs ? "on" : "off",
               g_jobsOffered, (int)r32(Dt(kPlace)));
+        return true;
+    }
+    if (item.compare(0, 10, "!p2convoy=") == 0) {
+        // !p2convoy=<transports>:<dralthi>:<krant>:<distance>: a Kilrathi convoy made now
+        int tr = 1, dr = 2, kr = 0;
+        float dist = 1500;
+        sscanf(item.c_str() + 10, "%d:%d:%d:%f", &tr, &dr, &kr, &dist);
+        if (g_kilrathi) kil_convoy(tr, dr, kr, dist);
+        return true;
+    }
+    if (item.compare(0, 11, "!p2derelict") == 0) {
+        // !p2derelict[=<x>:<y>:<z>]: the derelict made here (at that place of the nav's)
+        float at[3] = { kDerelictPlace[0], kDerelictPlace[1], kDerelictPlace[2] };
+        if (item.size() > 12) sscanf(item.c_str() + 12, "%f:%f:%f", &at[0], &at[1], &at[2]);
+        if (g_kilrathi) kil_derelict(at);
         return true;
     }
     if (item.compare(0, 7, "!p2kil=") == 0) {

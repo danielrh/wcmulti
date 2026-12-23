@@ -217,7 +217,34 @@ the reward and the picture answered for numbers past the hundred.  A Kilrathi sh
 pilot (the maker's hook); a lane's own patrol is not made on top of a job's ships.  Rig aids: `!p2job=<0|1|-1>`
 (every pick that job), `!p2board` (the board filled anew, in a flight).
 
-## 6d. Not yet
+## 6d. The transport, the convoys, the derelict
+
+The user, 2026-12-22: "I really like the supply convoy. Ideally it would spawn pretty far away from the entry point
+(eg the player could ignore it unlike other spawns) but once engaged it would block jumps.  I also like the idea of
+the derelict"; the transport "mdre_d1 with some sharper angles ... and the brown texturing", "M4 ... modified so the
+crates are still squarish", "M4, P1".
+
+* **The transport**: `kiltr_d1.iff` in KILGEO.IFF (the stamp `kil-v2.iff`: older archives are made again), MDRE at 0.16,
+  swept forward off the axis but the two port-side boxes, the bow drawn to a point (scripts/p2ships/transport.py =
+  make_transport); its shade table `kiltab2` from `c-b-gr-y`, the table MDRE's textures are made for (the dim shades
+  lifted: lift 0.7).  Type 132 (a capital ship's record no mission makes, no shape of its own) with a cargo ship's
+  record (42: no guns), shape 109 (debris types 78 and 79 show the tenth piece's).
+* **Names**: the game shows a ship's registration and the sessions know a ship by it, so every Kilrathi ship made
+  here, a job's too, is named apart: DRALTHI, KRANT or TRANSPORT and three letters and figures (kil_names).
+* **A convoy** (kil_convoy): at a lane's nav by chance (20 to 40 in 100), 1,450 to 1,750 from where the pilot comes
+  in: one transport (two, 30 in 100) in line, two Dralthi and by chance a Krant beside them, of clan 2 -- the game's
+  jump rule counts every ship of a clan over 3 in the scene, however far (0x3AF06), so a convoy of the Kilrathi's own
+  clan would hold the jump from the first moment.  It is flown by us (its ships' strategies passed by: a cargo
+  ship's own takes it to another nav in half a minute, a fighter's brings it to the pilot): across the line to the
+  pilot, level, 14 a second, the escort in its places.  **Engaged** when a pilot's ship (ours or another's shown
+  here) is within 450 of one of them or one is hurt: all clan 4, the escort's strategies their own again and their
+  target that pilot; the transports fly on.  A copy's clan follows its owner's, so the jump is held in every game.
+* **The derelict** (kil_derelict): at nav 198, a transport lying 620, -140, -760 from where a pilot comes in (the
+  origin is the nav's own place in sixteens; arrival is 70 of them off on each axis), clan 1, no strategy, listing,
+  a turn in five minutes; twelve of the game's cargo containers adrift about it.
+* Rig aids: `!p2convoy=<transports>:<dralthi>:<krant>:<distance>`, `!p2derelict[=<x>:<y>:<z>]`.
+
+## 6e. Not yet
 
 * The 27 saved games whose missions start with a talk on a planet.  A pilot's own ship destroyed: the others see it
   vanish, not explode.  A destroyed ship's wreck is each game's own (a copy's end makes one more, told for a
