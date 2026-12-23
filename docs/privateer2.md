@@ -365,6 +365,33 @@ cockpit.  Should we shift it down or change the viewport in this mode".
   (Gawain); a comm on the Pacifier's right screen.  The Progeny has no master warning lamp; the damage plates and
   the many small displays are not used.
 
+* **The look, the radar, the screens** (the user, 2026-12-23).  The look: the plates "look a bit cartoony but
+  Privateer 2 is a bit gritty"; from contact sheets (~/dev/p2ships/cockpit-style-*.png) "the grittier one looks
+  consistently better", the hand and stick with the "FMV effect ... Effect stronger is good and of course dimmed
+  for the dark one", no tinted hand, the night one for "the two new ships", and "it will need to match with any
+  painted-on damage effects".  The packer gives everything of a plate one look on the 640 x 480 (`look`: gritty =
+  greyer, darker, cooler, grain, the lit lamps their own colours; night = nearly dark, only what glows; `film` for
+  the hand: soft, low chroma, scan lines, grain), ten entries (the eight gritty, PACIFER-N and REDEEMR-N for the
+  Military Light and the Ecantona); the hand has 40 colours of its own that take no dye.  The painted damage
+  (art/cockpits/<ship>/damage, the plates clear of the three screens and of the controls, DAMAGE's order) comes
+  plate by plate as the armour goes, all of it at three quarters gone.
+  The radar: "the radar seems to fit in none of them. it gets cut off", "I think we gotta jam it into the round
+  display somehow", "in front should be in the middle and behind should appear on the outer edge", "It needs to be
+  perfectly cenetered in whatever artwork is there...the distance from the outside rim has to be exactly
+  consistent".  The game's scope (a tilted disc with a stalk to each contact; the keys r, h, m did not change it,
+  though the user's own picture shows a round one) is not lifted: the cockpit's is Wing Commander's, drawn from
+  the objects (p2_cockpit_contacts: an enemy -- clan 4 or 8, or with us for its target -- red, another pilot
+  cyan, a station white, a missile orange, the chosen one boxed, a convoy's flashing mark).  Its two lines are the
+  packer's: the painted glass found in the art (the dark patch about the listed middle), the points 3 in from its
+  rim all the way round and those halfway to its deepest point; a contact goes along its own ray's length (64
+  rays).  A ship set above the nose shows above the middle, one to the left on the left (`!p2spawnrel`).
+  The screens (the user's picture of a fight): the speed's number on a small window (panels.json's displays), the
+  cockpit's own speed dial and bar driven by the speed (the dial's painted needle painted out; full at twice the
+  top speed), our ship-and-shields picture on the survival display, the target's drawing and lines on the left
+  large screen, a comm on the right; the bevelled bars float in the glass (the speed's two at the top, the two
+  from under the radar under the gunsight).  NOT SEEN by me: the target's and the shields' pictures (the test
+  save's HUD does not show them).
+
 ## 6f. Not yet
 
 * The 27 saved games whose missions start with a talk on a planet.  A pilot's own ship destroyed: the others see it

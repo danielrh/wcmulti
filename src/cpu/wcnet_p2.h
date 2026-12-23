@@ -94,7 +94,13 @@ bool p2_radar_mark(double *x, double *y);
 // The cockpits (wcnet_p2_cockpit.cpp): RetroVega's, drawn by the emulator over the flight's picture.  The view: true
 // in a flight seen from the pilot's seat with the cockpits on; the ship = the dealer's row (18, 19 the new ships).
 // The stick: -1, 0, 1 each way (x right, y back); the throttle 0..1; the lamps' states.
-struct P2CockpitState { int ship, stickX, stickY; float throttle; bool lock, warn, warnNew, target, burner; };
+// (speed: of the ship's top speed; over 1 the afterburner)
+struct P2CockpitState { int ship, stickX, stickY; float throttle, damage, speed; bool lock, warn, warnNew, target, burner; };
+// The radar's contacts as Wing Commander's scope has them: dead ahead its middle, dead astern its rim (x right, y up,
+// within the unit circle); kind 0 a ship, 1 an enemy, 2 another pilot, 3 a station or jump point, 4 a missile,
+// 5 a convoy passing far off (flashing); target: the one chosen.
+struct P2Contact { float x, y; unsigned char kind, target; };
+int p2_cockpit_contacts(P2Contact *out, int max);
 bool p2_cockpit_view(P2CockpitState *st);
 double p2_cockpit_ms();
 void p2_cockpit_flip();         // (the ` key)

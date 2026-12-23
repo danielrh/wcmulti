@@ -801,11 +801,13 @@ bool p2_local(P2Local *out) {
 
 bool g_markOn = false;          // (the radar's red mark: a convoy unengaged, its way from us)
 double g_markX = 0, g_markY = 0;
+extern float g_markPos[3];
 // The cockpits (wcnet_p2_cockpit.cpp; the user, 2026-12-22: "This can be an option in launch, or ideally toggled with
 // the ` key"): on unless WCP2COCKPIT=0, the ` key flips them.  Shown in a flight seen from the pilot's seat: the
 // camera (object 29) where the player's ship is, looking its way -- the chase and the other views stay bare.
 bool g_cockpitOn = true;
 int variant_owned_ship();
+float g_radarUp = 1.f;          // (the matrix's second row against the screen's up)
 float g_speedUnit = 0.111f;    // (the dealer's speed figure in units a second: measured, a Straith's 350 is 39 a second -- VELOCITY 200 --, its afterburner 76)
 enum { kDealer = 0xA7E7C, kDealerRow = 0x54, kOwnShip = 0x121F40 };
 // (what the cockpit's moving parts show, gathered at each of the flight's frames: cockpit_frame)
@@ -879,7 +881,8 @@ void cockpit_frame() {
 }
 double p2_cockpit_ms() { return PIC_FullIndex(); }
 bool p2_cockpit_view(P2CockpitState *st) {
-    if (!g_found || !g_cockpitOn || PIC_FullIndex() - g_lastFrameMs > 400) return false;
+    // (a flight's frame in the last second and a half: a slow machine's long frame is still the flight)
+    if (!g_found || !g_cockpitOn || PIC_FullIndex() - g_lastFrameMs > 1500) return false;
     const int me = (int)r32(S() + kPlayerIndex);
     if (me < kFirstShip || me >= kObjCount) return false;
     const Bit32u mn = r32(obj(me) + kObjNode), cn = r32(obj(kFirstShip) + kObjNode);
@@ -898,13 +901,72 @@ bool p2_cockpit_view(P2CockpitState *st) {
     // (the throttle: the speed against the ship's top speed as the dealer has it; the afterburner past it)
     const float top = (float)(Bit32s)r32(Dt(kDealer) + (Bit32u)(Bit32s)r32(Dt(kOwnShip)) * kDealerRow + 24) * g_speedUnit;
     st->throttle = top > 1 ? std::min(1.f, g_speed / top) : 0;
+    st->speed = top > 1 ? g_speed / top : 0;
     st->burner = top > 1 && g_speed > top * 1.15f;
     st->lock = g_lockOn;
     // (the master warning: the armour hurt, or the shields under a quarter)
     st->warn = g_hullNow < g_hullBest || g_shieldNow * 4 < g_shieldBest;
     st->warnNew = PIC_FullIndex() - g_hurtMs < 5000;
     st->target = (Bit16s)r16(obj(me) + kObjTarget) >= 0;
+    // (the painted damage: the armour gone, of the flight's best)
+    st->damage = g_hullBest > 0 ? std::max(0.f, 1.f - (float)g_hullNow / (float)g_hullBest) : 0;
     return true;
+}
+float g_markPos[3];
+// (the user, 2026-12-23: "the radar seems to fit in none of them. it gets cut off", "I think we gotta jam it into
+// the round display somehow", "maybe that small space only works with the original WC style radar": the game's
+// own scope is a tilted disc with a stalk to each contact -- the cockpit's is Wing Commander's, drawn from the
+// objects themselves)
+int p2_cockpit_contacts(P2Contact *out, int max) {
+    if (!g_found) return 0;
+    const int me = (int)r32(S() + kPlayerIndex);
+    if (me < kFirstShip || me >= kObjCount) return 0;
+    const Bit32u mn = r32(obj(me) + kObjNode);
+    if (!ram(mn, 0x60)) return 0;
+    float m[9], at[3];
+    for (int k = 0; k < 9; k++) m[k] = rf(mn + kNodeMatrix + 4 * k);
+    for (int k = 0; k < 3; k++) at[k] = rf(mn + kNodePos + 4 * k);
+    const int chosen = (Bit16s)r16(obj(me) + kObjTarget);
+    int n = 0;
+    for (int i = -1; i < kObjCount && n < max; i++) {
+        float p[3];
+        int kind = 0;
+        if (i < 0) {
+            // (a convoy passing far off, left alone: its flashing mark)
+            if (!g_markOn || PIC_FullIndex() - g_lastFrameMs > 500 || (((Bit64u)PIC_FullIndex() / 300) & 1)) continue;
+            for (int k = 0; k < 3; k++) p[k] = g_markPos[k];
+            kind = 5;
+        } else {
+            if (i == me || i == kFirstShip) continue;
+            const int type = (Bit16s)r16(obj(i));
+            if (!type) continue;
+            const Bit32u node = r32(obj(i) + kObjNode);
+            if (!ram(node, 0x60)) continue;
+            if (i < kFirstShip) kind = 3;
+            else if (is_missile_type(type)) kind = 4;
+            else if (!is_ship_type(type) || !r8(obj(i) + kObjHere)) continue;
+            else if (puppet_of_slot(i) >= 0 && (Bit16s)r16(obj(i) + kObjKind) == 1) kind = 2;
+            else {
+                const int clan = (Bit16s)r16(obj(i) + kObjClan);
+                kind = clan == 4 || clan == 8 || (Bit16s)r16(obj(i) + kObjTarget) == me ? 1 : 0;
+            }
+            for (int k = 0; k < 3; k++) p[k] = rf(node + kNodePos + 4 * k);
+        }
+        float r = 0, u = 0, f = 0;
+        for (int k = 0; k < 3; k++) {
+            const float d = p[k] - at[k];
+            r += d * m[k]; u += d * m[3 + k]; f -= d * m[6 + k];
+        }
+        const float side = sqrtf(r * r + u * u);
+        if (side + fabsf(f) < 1.f) continue;
+        const float rad = atan2f(side, f) / 3.14159265f;
+        out[n].x = side > 1e-3f ? rad * r / side : 0;
+        out[n].y = side > 1e-3f ? rad * u / side * g_radarUp : 0;
+        out[n].kind = (unsigned char)kind;
+        out[n].target = i >= 0 && i == chosen;
+        n++;
+    }
+    return n;
 }
 void p2_cockpit_flip() {
     g_cockpitOn = !g_cockpitOn;
@@ -915,7 +977,7 @@ bool p2_radar_mark(double *x, double *y) {
     if (!g_found || !g_markOn || PIC_FullIndex() - g_lastFrameMs > 500) return false;
     if (((Bit64u)PIC_FullIndex() / 300) & 1) return false;
     *x = g_markX; *y = g_markY;
-    p2_cockpit_radar(x, y);     // (on the cockpit's scope, if there is one)
+    if (p2_cockpit_radar(x, y)) return false;     // (the cockpit's own scope shows it: p2_cockpit_contacts)
     return true;
 }
 const char *kil_word(int type);
@@ -1823,6 +1885,7 @@ void kil_convoy_frame() {
             }
             const float h = sqrtf(r * r + f * f);
             if (h > 1) {
+                for (int c = 0; c < 3; c++) g_markPos[c] = rf(ln + kNodePos + 4 * c);
                 g_markX = (320. + 61. * r / h) / 640.;
                 g_markY = (396. - 41. * f / h) / 480.;
                 g_markOn = true;
@@ -2396,6 +2459,22 @@ bool p2_script_item(const std::string &item, double t) {
         sscanf(item.c_str() + 7, "%d:%f:%c", &g_aimType, &secs, &how);
         g_aimUntil = PIC_FullIndex() + secs * 1000;
         g_aimRows = how != 'c';
+        return true;
+    }
+    if (item.compare(0, 12, "!p2spawnrel=") == 0) {
+        // !p2spawnrel=<type>:<clan>:<right>:<up>:<ahead>: the same, that far along our ship's own axes (its matrix's
+        // first row, its second, the opposite of its third)
+        int type = 0, clan = 0;
+        float d[3] = { 0, 0, 0 };
+        sscanf(item.c_str() + 12, "%d:%d:%f:%f:%f", &type, &clan, &d[0], &d[1], &d[2]);
+        const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
+        std::vector<Bit32u> pushed;
+        for (int k = 2; k >= 0; k--) {
+            pushed.push_back(fbits(rf(node + kNodePos + 4 * k) + d[0] * rf(node + kNodeMatrix + 4 * k) + d[1] * rf(node + kNodeMatrix + 12 + 4 * k)
+                                   - d[2] * rf(node + kNodeMatrix + 24 + 4 * k)));
+        }
+        pushed.push_back(0xFFFFFFFFu);
+        queue_call(C(kSpawn), S(), (Bit32u)type, 0xFFFFFFFFu, (Bit32u)clan, pushed, NULL, 0);
         return true;
     }
     if (item.compare(0, 9, "!p2spawn=") == 0) {
