@@ -399,6 +399,9 @@ cockpit.  Should we shift it down or change the viewport in this mode".
   target's lines stand at their own size where the screen has the room.  Seen natively: the target (W), each
   window, the comms' list.  The seats changed: the Straith, the starter, has the cramped Schroedinger ("Then the
   upgrades will feel fantastic"), the Velacia and row 14 it dyed, the Skecis and its Mk II the Franklin.
+  V held (the user: "are there unused hotkeys we could have the users hold to read text or zoom in on it
+  somehow"; the game has no I, K, L, P, U or V -- the keys' list at defkey.com): the target and what the right
+  screen holds at the game's own size on a darkened ground at each side of the glass.  The page's keys say so.
   The bars: all across the very top, the two from under the radar one each side of the speed's (the user: "center
   under the crosshairs is too distracting for play", "we can push all the bars across the very top").
 

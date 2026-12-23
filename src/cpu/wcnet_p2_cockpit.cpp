@@ -325,6 +325,17 @@ Piece g_velnum, g_velall, g_velbars, g_lowbars, g_lowA, g_lowB, g_shield, g_shie
 Piece g_win[4];
 double g_winSince[4] = { 0, 0, 0, 0 };
 bool g_winOn[4] = { false, false, false, false };
+// (the user, 2026-12-23, of a small screen's text: "are there unused hotkeys we could have the users hold to read
+// text or zoom in on it somehow": the game has no I, K, L, P, U or V -- V held shows what the two large screens
+// hold at the game's own size, on a darkened ground at each side of the glass)
+bool g_read = false;
+void shade(Bit8u *pixels, int pitch, int x, int y, int w, int h) {
+    for (int j = y; j < y + h; j++) {
+        if (j < 0 || j >= kH) continue;
+        Bit8u *p = pixels + (size_t)j * pitch + (size_t)std::max(0, x) * 4;
+        for (int i = std::max(0, x); i < x + w && i < kW; i++, p += 4) { p[0] = (Bit8u)(p[0] / 5); p[1] = (Bit8u)(p[1] / 5); p[2] = (Bit8u)(p[2] / 5); }
+    }
+}
 void piece(Piece &p, int x, int y, int w, int h) { p.x = x; p.y = y; p.w = w; p.h = h; }
 
 }   // namespace
@@ -439,6 +450,21 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
         g_twire.put(pixels, pitch, ri, gi, bi, upper, 1, false);
         g_ttext.put(pixels, pitch, ri, gi, bi, lower, 0, false);
     } else if (next < nwin) g_win[shown[next++]].put(pixels, pitch, ri, gi, bi, art.left, 1, false);
+    if (g_read) {
+        const int top = 96;
+        if (target) {
+            const int a[4] = { 14, top, g_twire.w, g_twire.h }, b[4] = { 14, top + g_twire.h, g_ttext.w, g_ttext.h };
+            shade(pixels, pitch, 8, top - 6, g_ttext.w + 12, g_twire.h + g_ttext.h + 12);
+            g_twire.put(pixels, pitch, ri, gi, bi, a, 0, false, 40);
+            g_ttext.put(pixels, pitch, ri, gi, bi, b, 0, false, 40);
+        }
+        Piece *right = comm ? &g_comm : nwin ? &g_win[shown[0]] : NULL;
+        if (right) {
+            const int a[4] = { kW - 14 - right->w, top, right->w, right->h };
+            shade(pixels, pitch, a[0] - 6, top - 6, right->w + 12, right->h + 12);
+            right->put(pixels, pitch, ri, gi, bi, a, 0, comm, 40);
+        }
+    }
     // (the comms' lines float at the glass's top left, as the game writes them: whom to call, or what to answer)
     if (comm) { const int at[4] = { g_creply.x, 6, g_creply.w, g_creply.h }; g_creply.put(pixels, pitch, ri, gi, bi, at, 0, false, 40); }
     else if (menu) { const int at[4] = { g_cmenu.x, 6, g_cmenu.w, g_cmenu.h }; g_cmenu.put(pixels, pitch, ri, gi, bi, at, 0, false, 40); }
@@ -486,6 +512,7 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
 // (the wall's clock, for the rigs' meter)
 double p2_wall_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // A point of the game's radar (shares of the picture), where it stands on the cockpit's scope; false: no cockpit
+void p2_cockpit_read(bool held) { g_read = held; }
 bool p2_cockpit_radar(double *x, double *y) {
     (void)x; (void)y;
     return g_drawn;

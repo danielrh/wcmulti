@@ -104,6 +104,7 @@ int p2_cockpit_contacts(P2Contact *out, int max);
 bool p2_cockpit_view(P2CockpitState *st);
 double p2_cockpit_ms();
 void p2_cockpit_flip();         // (the ` key)
+void p2_cockpit_read(bool held);  // (the V key held: the large screens' pictures at the game's own size, to be read)
 bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, int gi, int bi);
 bool p2_cockpit_radar(double *x, double *y);
 bool p2_unzlib(const Bit8u *in, size_t n, std::vector<Bit8u> &out, size_t limit);
