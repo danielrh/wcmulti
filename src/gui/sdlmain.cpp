@@ -1916,6 +1916,10 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
                     const int x = (int)(sdl.draw.width * mx), y = (int)(sdl.draw.height * my);
                     if (x != lastX || y != lastY) { lastX = x; lastY = y; render.scale.clearCache = true; }
                     const Bitu step = textPitch / sdl.draw.width;
+                    // (the surface's own order of colours: red is not the same byte in the browser's as in the desktop's)
+                    const SDL_PixelFormat *fmt = sdl.surface ? sdl.surface->format : NULL;
+                    Bitu ri = fmt ? fmt->Rshift / 8 : 2, gi = fmt ? fmt->Gshift / 8 : 1, bi = fmt ? fmt->Bshift / 8 : 0;
+                    if (ri >= step || gi >= step || bi >= step) { ri = 2; gi = 1; bi = 0; }
                     const int rad = sdl.draw.width >= 640 ? 4 : 2;
                     for (int dy = -rad - 1; dy <= rad + 1; dy++) {
                         for (int dx = -rad - 1; dx <= rad + 1; dx++) {
@@ -1923,7 +1927,7 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
                             if (r2 > (rad + 1) * (rad + 1) || px0 < 0 || py0 < 0 || px0 >= (int)sdl.draw.width || py0 >= (int)sdl.draw.height) continue;
                             Bit8u *px = textPixels + py0 * textPitch + px0 * step;
                             const bool core = r2 <= rad * rad;
-                            if (step >= 3) { px[0] = core ? 0x20 : 0x00; px[1] = core ? 0x20 : 0x00; px[2] = core ? 0xFF : 0x60; }   // (BGRA: red, a dark rim)
+                            if (step >= 3) { px[bi] = core ? 0x20 : 0x00; px[gi] = core ? 0x20 : 0x00; px[ri] = core ? 0xFF : 0x60; }   // (red, a dark rim)
                             else *px = core ? 0xFF : 0x00;
                         }
                     }
