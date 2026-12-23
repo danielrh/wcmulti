@@ -555,6 +555,126 @@ bool p2_jobs_file() {
     return write_file("C:\\KILJOBS.IFF", Bytes(kKilJobs, kKilJobs + sizeof kKilJobs));
 }
 
+// ---- a ship's pictures for the dealer ---------------------------------------------------------------------------
+// The dealer shows a ship as seventeen pictures of it, turned from nose on to tail on and seen from above (BOOTH.IFF,
+// FORM SHIP BUY_, a chunk a row).  A new ship's are drawn here from the player's own game: the model (SPACEGEO.IFF),
+// its textures and their shade tables (SPACETEX.IFF), the flight's palette (SPACE.IFF, the STD_ form's SHP1 chunk,
+// 768 six-bit values 4448 bytes in).  Flat shaded by the face, no perspective, 224 x 174 a picture: 0 = clear,
+// else 0xFF000000 | red << 16 | green << 8 | blue.
+struct Pixmap { int w, h; Bytes px; };
+static bool load_pixmap(const Bytes &tex, const std::vector<BigFile> &tf, const Bytes &named, Pixmap &pm) {
+    std::string name;
+    for (size_t i = 0; i < named.size() && named[i] && named[i] != '.'; i++) name += (char)tolower(named[i]);
+    if (name.empty()) return false;
+    name += ".iff";
+    const BigFile *f = find(tf, name.c_str());
+    if (!f || f->size < 12) return false;
+    Bytes pmif;
+    pm.px.clear();
+    for (size_t c = 12; c + 8 <= f->size;) {
+        const Bit8u *q = &tex[f->at + c];
+        const Bit32u size = be32(q + 4);
+        if (c + 8 + size > f->size) return false;
+        if (!memcmp(q, "PMIF", 4)) pmif.assign(q + 8, q + 8 + size);
+        else if (!memcmp(q, "PMDT", 4)) { if (!undef(q + 8, size, pm.px)) return false; }
+        c += 8 + size + (size & 1);
+    }
+    if (pmif.size() < 10 || pm.px.empty()) return false;
+    pm.h = pmif[8] | (pmif[9] << 8);
+    if (pm.h <= 0 || pm.px.size() % (size_t)pm.h) return false;
+    pm.w = (int)(pm.px.size() / (size_t)pm.h);
+    return pm.w > 0;
+}
+bool p2_ship_pictures(const char *file, float size, std::vector<Bit32u> &out) {
+    enum { W = 224, H = 174, N = 17 };
+    Bytes geo, tex, space;
+    if (!read_file("C:\\SPACEGEO.IFF", geo) || !read_file("C:\\SPACETEX.IFF", tex) || !read_file("C:\\SPACE.IFF", space)) return false;
+    std::vector<BigFile> gf, tf;
+    if (!big_index(geo, gf) || !big_index(tex, tf)) return false;
+    const BigFile *mf = find(gf, file);
+    Model m;
+    if (!mf || !load_model(&geo[mf->at], mf->size, m)) return false;
+    // (the palette)
+    Bytes shp;
+    if (space.size() < 0x30 || memcmp(&space[0x18], "SHP1", 4) || !undef(&space[0x20], std::min<size_t>(be32(&space[0x1C]), space.size() - 0x20), shp)
+        || shp.size() < 4448 + 768) return false;
+    Bit32u pal[256];
+    for (int i = 0; i < 256; i++) {
+        const Bit8u *c = &shp[4448 + 3 * i];
+        if (c[0] > 63 || c[1] > 63 || c[2] > 63) return false;
+        pal[i] = ((Bit32u)(c[0] * 255 / 63) << 16) | ((Bit32u)(c[1] * 255 / 63) << 8) | (Bit32u)(c[2] * 255 / 63);
+    }
+    std::vector<Pixmap> pix(m.mats.size()), tab(m.mats.size());
+    std::vector<char> hasPix(m.mats.size()), hasTab(m.mats.size());
+    for (size_t k = 0; k < m.mats.size(); k++) {
+        hasPix[k] = load_pixmap(tex, tf, m.mats[k].mcmp, pix[k]);
+        hasTab[k] = load_pixmap(tex, tf, m.mats[k].msnm, tab[k]) && tab[k].w == 256;
+    }
+    const size_t nv = m.pos.size() / 3, nf = m.tri.size() / 3;
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    for (size_t i = 0; i < nv; i++) for (int k = 0; k < 3; k++) lo[k] = std::min(lo[k], m.pos[3 * i + k]), hi[k] = std::max(hi[k], m.pos[3 * i + k]);
+    const float mid[3] = { (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2 };
+    float rad = 1e-6f;
+    for (size_t i = 0; i < nv; i++) {
+        float d = 0;
+        for (int k = 0; k < 3; k++) d += (m.pos[3 * i + k] - mid[k]) * (m.pos[3 * i + k] - mid[k]);
+        rad = std::max(rad, sqrtf(d));
+    }
+    const float scale = size / rad, el = 0.66f, ce = cosf(el), se = sinf(el);
+    const float light[3] = { -0.35f, -0.55f, 0.76f };      // (in the picture's own space: x right, y down, z to the eye)
+    out.assign((size_t)N * W * H, 0);
+    std::vector<float> zb((size_t)W * H), sx(nv), sy(nv), sz(nv);
+    for (int fr = 0; fr < N; fr++) {
+        const float a = (float)fr * 3.14159265f / (N - 1), ca = cosf(a), sa = sinf(a);
+        for (size_t i = 0; i < nv; i++) {
+            const float x = m.pos[3 * i] - mid[0], y = m.pos[3 * i + 1] - mid[1], z = m.pos[3 * i + 2] - mid[2];
+            const float x1 = -(x * ca + z * sa), z1 = -x * sa + z * ca;
+            sx[i] = 108.f + scale * x1;
+            sy[i] = 87.f + scale * (-z1 * se - y * ce);
+            sz[i] = scale * (-z1 * ce + y * se);
+        }
+        std::fill(zb.begin(), zb.end(), -1e30f);
+        Bit32u *img = &out[(size_t)fr * W * H];
+        for (size_t f = 0; f < nf; f++) {
+            const int i0 = m.tri[3 * f], i1 = m.tri[3 * f + 1], i2 = m.tri[3 * f + 2];
+            const float ux = sx[i1] - sx[i0], uy = sy[i1] - sy[i0], uz = sz[i1] - sz[i0], vx = sx[i2] - sx[i0], vy = sy[i2] - sy[i0], vz = sz[i2] - sz[i0];
+            const float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = sqrtf(nx * nx + ny * ny + nz * nz);
+            if (nl < 1e-9f) continue;
+            const float shade = 0.34f + 0.66f * fabsf((nx * light[0] + ny * light[1] + nz * light[2]) / nl);
+            const int mat = m.fmat[f];
+            const Pixmap &pm = pix[mat], &tb = tab[mat];
+            const Bit8u *row = hasTab[mat] ? &tb.px[(size_t)std::min(tb.h - 1, (int)(shade * (float)(tb.h - 1))) * 256] : NULL;
+            const float den = (sy[i1] - sy[i2]) * (sx[i0] - sx[i2]) + (sx[i2] - sx[i1]) * (sy[i0] - sy[i2]);
+            if (fabsf(den) < 1e-9f) continue;
+            const int x0 = std::max(0, (int)floorf(std::min(sx[i0], std::min(sx[i1], sx[i2])))), x1 = std::min(W - 1, (int)ceilf(std::max(sx[i0], std::max(sx[i1], sx[i2]))));
+            const int y0 = std::max(0, (int)floorf(std::min(sy[i0], std::min(sy[i1], sy[i2])))), y1 = std::min(H - 1, (int)ceilf(std::max(sy[i0], std::max(sy[i1], sy[i2]))));
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                const float gx = (float)x + 0.5f, gy = (float)y + 0.5f;
+                const float w0 = ((sy[i1] - sy[i2]) * (gx - sx[i2]) + (sx[i2] - sx[i1]) * (gy - sy[i2])) / den;
+                const float w1 = ((sy[i2] - sy[i0]) * (gx - sx[i2]) + (sx[i0] - sx[i2]) * (gy - sy[i2])) / den, w2 = 1 - w0 - w1;
+                if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                const float z = w0 * sz[i0] + w1 * sz[i1] + w2 * sz[i2];
+                if (z <= zb[(size_t)y * W + x]) continue;
+                Bit32u rgb;
+                if (hasPix[mat]) {
+                    float u = w0 * m.uv[2 * i0] + w1 * m.uv[2 * i1] + w2 * m.uv[2 * i2], v = w0 * m.uv[2 * i0 + 1] + w1 * m.uv[2 * i1 + 1] + w2 * m.uv[2 * i2 + 1];
+                    u -= floorf(u); v -= floorf(v);
+                    const Bit8u texel = pm.px[(size_t)std::min(pm.h - 1, (int)(v * (float)(pm.h - 1))) * pm.w + std::min(pm.w - 1, (int)(u * (float)(pm.w - 1)))];
+                    rgb = pal[row ? row[texel] : texel];
+                    if (!row) rgb = ((Bit32u)((float)((rgb >> 16) & 255) * shade) << 16) | ((Bit32u)((float)((rgb >> 8) & 255) * shade) << 8) | (Bit32u)((float)(rgb & 255) * shade);
+                } else {
+                    const Bit32u g = (Bit32u)(150.f * shade);
+                    rgb = (g << 16) | (g << 8) | g;
+                }
+                zb[(size_t)y * W + x] = z;
+                img[(size_t)y * W + x] = 0xFF000000u | rgb;
+            }
+        }
+    }
+    wclog(1, "Privateer 2: %s drawn for the dealer (%u faces, %u materials, %.0f pixels from its middle to its farthest point)", file, (unsigned)nf, (unsigned)m.mats.size(), size);
+    return true;
+}
+
 // The two archives on drive C, made if they are not there (or are an older making's).  True: both are there.
 bool p2_ships_files() {
     Bytes geo, tex;

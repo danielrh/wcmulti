@@ -276,7 +276,19 @@ happens as soon as you team up with cis".
   shape, hardpoints and handling; the others are told that type), the cockpit, mounts and equipment the row's.  The
   word is cleared by any other purchase, a new game and the story's own gift of a ship (0x175B8).  A pilot who lands
   there in the PLAIN ship of that row sees it as it is (its own name and worth): the new ship is offered once another
-  ship is flown in.  Known: the dealer's picture and bars are the row's (the Heretic's, the Skecis Mk II's).
+  ship is flown in.  The places' numbers are the texts' order (GAMEFLOW.IFF, "Leave ..."): 0 Hermes, 1 Crius, 2 Anhur,
+  3 Hades, 4 Hephaestus, 5 Bex, 6 Janus IV, 7 Karatikus, 8 Terrel, 9 Serca, 10 Petra, 11 Destinas, 12 Corinthias,
+  13 Desolia, 14 Ostinia, 15 Athos, 16 Massanas, 17 Leviatha, 18 Kappa Labs, then the stations, 33 Kastagan, 34 Draknor.
+* **The dealer's pictures** (the user: "the picture was still of the heretic in the military light purchase
+  screen"): a row's are seventeen pictures, nose on to tail on, seen from above (a chunk "1.40", the count, a place
+  each, then each picture: height 174 and width 224 as words, a zero, left, top, right, bottom, and for each row its
+  items: 0 the row's end, 1 n = n clear, an odd c = (c - 1) / 2 colours, an even c = c / 2 of the next colour),
+  read and unpacked by 0x51020 into its size + 0x2800 bytes.  A new ship's are drawn at the dealer from the player's
+  own files (wcnet_p2_ships.cpp, p2_ship_pictures: the model of SPACEGEO.IFF, its textures and shade tables of
+  SPACETEX.IFF, the flight's palette -- SPACE.IFF, the STD_ form's SHP1, 768 six-bit values 4448 bytes in --, flat
+  shaded, no perspective), set in the nearest of the screen's colours and written over the row's own as they come
+  back from the unpacker (0x1CD0A, 0x1D04E), as large as the room lets them be.  The bars, the small side view in
+  the list and the equipment screen's plan stay the row's.
 * Measured natively: both bought from a Straith (credits 500,000 -> 348,700 and 323,700 with the trade), the lift-off
   made types 112 and 108, guns fired; two machines, one in each: each saw the other's as that type; a save with the
   word set loads into the new ship.  Rig aid `!p2variant=<row>[:<stage>]`.

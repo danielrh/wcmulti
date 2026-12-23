@@ -87,6 +87,8 @@ int p2_adopt(int seat);
 bool p2_ships_files();
 // The Kilrathi jobs' mission file on drive C (KILJOBS.IFF: the booths' 101st and 102nd jobs).  True: it is there.
 bool p2_jobs_file();
+// A ship's seventeen pictures for the dealer (224 x 174 each: 0 clear, else 0xFF000000 | rgb), drawn from the game's files
+bool p2_ship_pictures(const char *file, float size, std::vector<Bit32u> &out);   // size: pixels from the middle to the farthest point
 // A convoy passing, left alone: a red mark at the radar's rim, its way from us (shares of the picture); flashing.
 bool p2_radar_mark(double *x, double *y);
 bool p2_own_classic();

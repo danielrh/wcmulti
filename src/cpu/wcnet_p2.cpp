@@ -23,6 +23,7 @@
 #include "cpu.h"
 #include "pic.h"
 #include "dos_inc.h"
+#include "vga.h"
 
 namespace wc {
 
@@ -1211,6 +1212,114 @@ static void variant_sync(bool dealer) {
         }
     }
 }
+// (the dealer's pictures of a ship: a chunk of seventeen, "1.40", the count, a place and a zero for each, then each
+// picture: its height 174 and width 224 as words, a zero, the left, top, right and bottom of what is drawn, and for
+// each row from the top its items -- 0 the row's end, 1 n = n clear, an odd c = (c - 1) / 2 colours as they are, an
+// even c = c / 2 of the next colour.  The chunk is read and unpacked by 0x51020 into its size + 0x2800 bytes; back
+// in the dealer -- 0x1CD0A at its opening, 0x1D04E at another row chosen, the row at [esp + 0x2C] -- a new ship's
+// row has ours written over the row's own: drawn from the game's files (p2_ship_pictures) in the nearest of the
+// screen's colours.)
+enum { kDealerPicA = 0x1CD0A, kDealerPicB = 0x1D04E, kPicW = 224, kPicH = 174, kPics = 17 };
+std::vector<Bit8u> g_variantPacked[2];
+int g_variantPicsState[2] = { 0, 0 };
+static void variant_pack(const std::vector<Bit32u> &pics, std::vector<Bit8u> &out);
+static void variant_picture(Bit32u buf, int k) {
+    static const char *const files[2] = { "ml1b_d1.iff", "pr2b_d1.iff" };
+    if (g_variantPicsState[k] < 0 || r32(buf) != 0x30342E31u || r32(buf + 4) != kPics) return;
+    // (the room: the row's own pictures' length and the unpacker's margin)
+    Bit32u end = 0;
+    for (int fr = 0; fr < kPics; fr++) {
+        const Bit32u at = r32(buf + 8 + 8 * fr);
+        if (at > 0x80000) return;
+        const Bit32s rows = (Bit32s)r32(buf + at + 20) - (Bit32s)r32(buf + at + 12) + 1;
+        Bit32u p = buf + at + 24;
+        for (Bit32s y = 0; y < rows && p - buf < 0x80000; y++) {
+            for (;;) {
+                const Bit8u c = r8(p++);
+                if (!c) break;
+                if (c == 1 || !(c & 1)) p++; else p += (c - 1) / 2;
+                if (p - buf >= 0x80000) return;
+            }
+        }
+        end = std::max(end, p - buf);
+    }
+    // (ours, made once: as large as the room lets them be)
+    std::vector<Bit8u> &out = g_variantPacked[k];
+    if (!g_variantPicsState[k]) {
+        g_variantPicsState[k] = -1;
+        static const float sizes[] = { 98, 90, 82, 75, 68, 60 };
+        for (size_t i = 0; i < sizeof sizes / sizeof sizes[0] && g_variantPicsState[k] < 0; i++) {
+            std::vector<Bit32u> pics;
+            if (!p2_ship_pictures(files[k], sizes[i], pics)) break;
+            variant_pack(pics, out);
+            if (out.size() <= end + 0x2000) g_variantPicsState[k] = 1;
+        }
+        if (g_variantPicsState[k] < 0) { wclog(1, "P2 ships: no pictures of the new ship of row %d: the row's own stay", kVariants[k].donor); return; }
+    }
+    if (out.size() > end + 0x2000) return;
+    for (size_t i = 0; i < out.size(); i++) w8(buf + (Bit32u)i, out[i]);
+    wclog(1, "P2 ships: the dealer's pictures of row %d are the new ship's (%u bytes; the row's own %u)", kVariants[k].donor, (unsigned)out.size(), (unsigned)end);
+}
+static void variant_pack(const std::vector<Bit32u> &pics, std::vector<Bit8u> &out) {
+    Bit8u dac[256][3];
+    for (int i = 0; i < 256; i++) dac[i][0] = vga.dac.rgb[i].red, dac[i][1] = vga.dac.rgb[i].green, dac[i][2] = vga.dac.rgb[i].blue;
+    std::map<Bit32u, Bit8u> nearest;
+    out.assign(8 + 8 * kPics, 0);
+    memcpy(&out[0], "1.40", 4);
+    out[4] = kPics;
+    for (int fr = 0; fr < kPics; fr++) {
+        const Bit32u *img = &pics[(size_t)fr * kPicW * kPicH];
+        int l = kPicW, t = kPicH, r = -1, b = -1;
+        for (int y = 0; y < kPicH; y++) for (int x = 0; x < kPicW; x++) if (img[y * kPicW + x]) l = std::min(l, x), r = std::max(r, x), t = std::min(t, y), b = std::max(b, y);
+        if (r < 0) l = t = r = b = 0;
+        const Bit32u at = (Bit32u)out.size();
+        for (int i = 0; i < 4; i++) out[8 + 8 * fr + i] = (Bit8u)(at >> (8 * i));
+        const Bit32u head[6] = { (Bit32u)kPicH | ((Bit32u)kPicW << 16), 0, (Bit32u)l, (Bit32u)t, (Bit32u)r, (Bit32u)b };
+        for (int i = 0; i < 6; i++) for (int j = 0; j < 4; j++) out.push_back((Bit8u)(head[i] >> (8 * j)));
+        for (int y = t; y <= b; y++) {
+            // (the row's colours)
+            Bit8u row[kPicW];
+            bool on[kPicW];
+            int last = l - 1;
+            for (int x = l; x <= r; x++) {
+                const Bit32u c = img[y * kPicW + x];
+                on[x] = c != 0;
+                if (!c) continue;
+                last = x;
+                const Bit32u key = ((c >> 18) & 0x3F) << 12 | ((c >> 10) & 0x3F) << 6 | ((c >> 2) & 0x3F);
+                std::map<Bit32u, Bit8u>::iterator it = nearest.find(key);
+                if (it == nearest.end()) {
+                    int best = 1, bestD = 1 << 30;
+                    for (int i = 1; i < 255; i++) {
+                        const int dr = (int)dac[i][0] - (int)((key >> 12) & 63), dg = (int)dac[i][1] - (int)((key >> 6) & 63), db = (int)dac[i][2] - (int)(key & 63);
+                        const int d = 3 * dr * dr + 6 * dg * dg + db * db;
+                        if (d < bestD) bestD = d, best = i;
+                    }
+                    it = nearest.insert(std::make_pair(key, (Bit8u)best)).first;
+                }
+                row[x] = it->second;
+            }
+            for (int x = l; x <= last;) {
+                int n = 1;
+                if (!on[x]) {
+                    while (x + n <= last && !on[x + n] && n < 255) n++;
+                    out.push_back(1); out.push_back((Bit8u)n);
+                } else if (x + 2 <= last && on[x + 1] && on[x + 2] && row[x + 1] == row[x] && row[x + 2] == row[x]) {
+                    while (x + n <= last && on[x + n] && row[x + n] == row[x] && n < 127) n++;
+                    out.push_back((Bit8u)(2 * n)); out.push_back(row[x]);
+                } else {
+                    // (colours as they are, up to the next clear one or three alike)
+                    while (x + n <= last && on[x + n] && n < 127
+                           && !(x + n + 2 <= last && on[x + n + 1] && on[x + n + 2] && row[x + n + 1] == row[x + n] && row[x + n + 2] == row[x + n])) n++;
+                    out.push_back((Bit8u)(2 * n + 1));
+                    for (int i = 0; i < n; i++) out.push_back(row[x + i]);
+                }
+                x += n;
+            }
+            out.push_back(0);
+        }
+    }
+}
 void variants_setup() {
     const char *mode = getenv("WCP2SHIPS");
     if (!g_kilrathi || (mode && !strcmp(mode, "classic"))) return;
@@ -1226,7 +1335,7 @@ void variants_setup() {
         wclog(1, "Privateer 2: the ship dealer is not where it was: no new ships to fly");
         return;
     }
-    static const Bit32u places[] = { kDealerList, kDealerOpen, kDealerBought, kShipGiven, kNewGame };
+    static const Bit32u places[] = { kDealerList, kDealerOpen, kDealerBought, kShipGiven, kNewGame, kDealerPicA, kDealerPicB };
     for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) g_places.push_back(C(places[i]));
     g_variants = true;
 }
@@ -1240,6 +1349,12 @@ bool variants_hook(Bit32u eip) {
         g_variantBought = (Bit32s)reg_eax;
         w32(Dt(kVariantWord), word);
         variant_sync(false);
+        return true;
+    }
+    if (eip == C(kDealerPicA) || eip == C(kDealerPicB)) {
+        // (a row's pictures read: eax where they are)
+        const Bit32s row = (Bit32s)r32(reg_esp + 0x2C);
+        for (int k = 0; k < 2; k++) if (row == kVariants[k].donor && g_variantOn[k] && reg_eax) variant_picture(reg_eax, k);
         return true;
     }
     if (eip == C(kShipGiven) || eip == C(kNewGame)) { w32(Dt(kVariantWord), 0); return true; }
