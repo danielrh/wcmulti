@@ -275,8 +275,13 @@ happens as soon as you team up with cis".
   bought, the save's spare word holds the row + 1; at a lift-off the player's ship is made of the new type (its
   shape, hardpoints and handling; the others are told that type), the cockpit, mounts and equipment the row's.  The
   word is cleared by any other purchase, a new game and the story's own gift of a ship (0x175B8).  A pilot who lands
-  there in the PLAIN ship of that row sees it as it is (its own name and worth): the new ship is offered once another
-  ship is flown in.  The places' numbers are the texts' order (GAMEFLOW.IFF, "Leave ..."): 0 Hermes, 1 Crius, 2 Anhur,
+  there in the PLAIN ship of that row sees it as it is (its own name and worth), and the new ship is sold in the
+  OTHER donor's row (the user, 2026-12-22: "if I fly as a heretic then the Light Fighter takes the Skecis MkOO slot
+  during purchasing at Hades? And likewise if I land in a Skecis Mk II at Massanas then it takes the Heretic slot,
+  and we swap it right in post"): the Military Light in the Skecis Mk II's at Hades, the Ecantona in the Heretic's at
+  Massanas (name, price, figures and pictures there; the row put on the list at the dealer's opening).  Bought
+  there, at the purchase's store the ship owned is made the new ship's own donor's row (and the dealer's chosen
+  row with it, the row we listed taken off again): the cockpit and mounts are the right donor's.  The places' numbers are the texts' order (GAMEFLOW.IFF, "Leave ..."): 0 Hermes, 1 Crius, 2 Anhur,
   3 Hades, 4 Hephaestus, 5 Bex, 6 Janus IV, 7 Karatikus, 8 Terrel, 9 Serca, 10 Petra, 11 Destinas, 12 Corinthias,
   13 Desolia, 14 Ostinia, 15 Athos, 16 Massanas, 17 Leviatha, 18 Kappa Labs, then the stations, 33 Kastagan, 34 Draknor.
 * **The dealer's pictures** (the user: "the picture was still of the heretic in the military light purchase
@@ -291,7 +296,9 @@ happens as soon as you team up with cis".
   the list and the equipment screen's plan stay the row's.
 * Measured natively: both bought from a Straith (credits 500,000 -> 348,700 and 323,700 with the trade), the lift-off
   made types 112 and 108, guns fired; two machines, one in each: each saw the other's as that type; a save with the
-  word set loads into the new ship.  Rig aid `!p2variant=<row>[:<stage>]`.
+  word set loads into the new ship.  The other row: a plain Heretic at Hades (the Military Light in the Skecis
+  Mk II's place, bought: credits 500,000 -> 438,700, "Military Light" the current ship, type 112 at the lift-off)
+  and a plain Skecis Mk II at Massanas (the Ecantona in the Heretic's, 393,700, type 108).  Rig aid `!p2variant=<row>[:<stage>]`.
 
 ## 6f. Not yet
 

@@ -1156,10 +1156,17 @@ struct Variant { int donor, type, place, stage; Bit32s price, speed, second, shi
 static const Variant kVariants[2] = {
     { 3, 112, 3, 32, 162500, 960, 470, { 100, 100, 100 }, 1150, NULL },
     { 11, 108, 16, 34, 187500, 900, 450, { 100, 100, 100 }, 1300, "Ecantona" } };
-bool g_variants = false, g_variantOn[2] = { false, false };
+// (the user, 2026-12-22: "Very often I do fly as the Heretic. Can we somehow change the code so that if I fly as a
+// heretic then the Light Fighter takes the Skecis MkOO slot during purchasing at Hades? And likewise if I land in a
+// Skecis Mk II at Massanas then it takes the Heretic slot, and we swap it right in post somehow?"  The two donors'
+// rows are kDonorRows; a new ship is sold in its donor's row, or -- to a pilot who flies the plain ship of that row -- in
+// the other's; bought there, the ship owned is made the donor's row and the word says the rest.)
+static const int kDonorRows[2] = { 3, 11 };
+bool g_variants = false;
+int g_rowIs[2] = { -1, -1 };          // which new ship each of the two rows shows (-1 its own)
 Bit32u g_variantRow[2][kDealerRow / 4];
-Bit8u g_variantAvail[2];
-Bit32s g_variantBought = -2;
+Bit8u g_variantAvail[2][2];           // [row][new ship]: the row on sale at the new ship's place, as the game has it
+Bit32s g_variantBought = -2, g_variantAdded = -1;
 Bit32u g_variantText[2] = { 0, 0 };
 static int variant_owned() {
     // (which of the two the player's ship is: -1 none)
@@ -1168,19 +1175,23 @@ static int variant_owned() {
     return -1;
 }
 static void variant_sync(bool dealer) {
-    const Bit32s place = (Bit32s)r32(Dt(0x121F2C)), stage = (Bit32s)r32(Dt(kStage));
+    const Bit32s place = (Bit32s)r32(Dt(0x121F2C)), stage = (Bit32s)r32(Dt(kStage)), own = (Bit32s)r32(Dt(kOwnShip));
     const int owned = variant_owned();
+    int want[2] = { -1, -1 }, slot[2] = { -1, -1 };
     for (int k = 0; k < 2; k++) {
-        const Variant &v = kVariants[k];
-        // (sold at its place from its stage on -- but not to a pilot who flies the plain ship of that row: the
-        // row is then that ship's, with its own name and worth, and the new one waits for another ship flown in)
-        const bool sold = place == v.place && stage >= v.stage && !((Bit32s)r32(Dt(kOwnShip)) == v.donor && owned != k), want = owned == k || sold;
-        const Bit32u row = Dt(kDealer) + (Bit32u)v.donor * kDealerRow;
-        w8(Dt(kDealerAvail) + (Bit32u)v.donor * 36 + (Bit32u)v.place, stage >= v.stage ? 1 : g_variantAvail[k]);
-        if (want != g_variantOn[k]) {
-            g_variantOn[k] = want;
-            for (int i = 0; i < kDealerRow / 4; i++) w32(row + 4 * i, g_variantRow[k][i]);
-            if (want) {
+        if (owned == k) want[k] = k;
+        else if (place == kVariants[k].place && stage >= kVariants[k].stage) slot[k] = own == kVariants[k].donor ? 1 - k : k, want[slot[k]] = k;
+    }
+    const Bit32u table = r32(Dt(0x121208));
+    for (int r = 0; r < 2; r++) {
+        const Bit32u row = Dt(kDealer) + (Bit32u)kDonorRows[r] * kDealerRow;
+        for (int k = 0; k < 2; k++)
+            w8(Dt(kDealerAvail) + (Bit32u)kDonorRows[r] * 36 + (Bit32u)kVariants[k].place, slot[k] == r ? 1 : g_variantAvail[r][k]);
+        if (want[r] != g_rowIs[r]) {
+            g_rowIs[r] = want[r];
+            for (int i = 0; i < kDealerRow / 4; i++) w32(row + 4 * i, g_variantRow[r][i]);
+            if (want[r] >= 0) {
+                const Variant &v = kVariants[want[r]];
                 if (!v.name) w32(row, r16(Dt(kTypes) + (Bit32u)v.type * kTypeSize));
                 w32(row + 20, (Bit32u)v.price);
                 w32(row + 24, (Bit32u)v.speed);
@@ -1188,27 +1199,30 @@ static void variant_sync(bool dealer) {
                 for (int i = 0; i < 3; i++) w32(row + 32 + 4 * i, (Bit32u)v.shield[i]);
                 w32(row + 44, (Bit32u)v.armour);
             }
-            wclog(1, "P2 ships: the dealer's row %d is %s (place %d, stage %d, owned %d)", v.donor, want ? "the new ship's" : "its own", (int)place, (int)stage, owned);
+            wclog(1, "P2 ships: the dealer's row %d is %s (place %d, stage %d, row owned %d, new ship owned %d)", kDonorRows[r],
+                  want[r] >= 0 ? (want[r] ? "the Ecantona's" : "the Military Light's") : "its own", (int)place, (int)stage, (int)own, owned);
         }
-        if (v.name) {
-            // (its name: the row's own text's place in the texts' table -- d:0x121208, places from its start -- is
-            // our text's while the row is the new ship's: the game's name for the type, "Papogod Ecantona", is wider
-            // than the dealer's column)
-            const Bit32u table = r32(Dt(0x121208)), entry = table + 4 * g_variantRow[k][0], text = C(kDeadCode) + 0x200 + 0x20 * (Bit32u)k;
-            if (table) {
-                if (want) {
-                    for (size_t i = 0; i <= strlen(v.name); i++) w8(text + (Bit32u)i, (Bit8u)v.name[i]);
-                    if (r32(entry) != text - table) g_variantText[k] = r32(entry), w32(entry, text - table);
-                } else if (r32(entry) == text - table) w32(entry, g_variantText[k]);
-            }
+        // (a name of ours: the row's own text's place in the texts' table -- d:0x121208, places from its start -- is
+        // our text's while the row is the new ship's: the game's name for the type, "Papogod Ecantona", is wider
+        // than the dealer's column)
+        if (table) {
+            const Bit32u entry = table + 4 * g_variantRow[r][0], text = C(kDeadCode) + 0x200 + 0x20 * (Bit32u)r;
+            const char *name = want[r] >= 0 ? kVariants[want[r]].name : NULL;
+            if (name) {
+                for (size_t i = 0; i <= strlen(name); i++) w8(text + (Bit32u)i, (Bit8u)name[i]);
+                if (r32(entry) != text - table) g_variantText[r] = r32(entry), w32(entry, text - table);
+            } else if (r32(entry) == text - table) w32(entry, g_variantText[r]);
         }
-        if (dealer && sold) {
-            // (a game loaded at the place: the list on sale is the save's)
-            const Bit32u list = Dt(kSaleList);
-            const Bit32s n = (Bit32s)r32(list);
-            bool there = false;
-            for (Bit32s i = 1; i <= n && i <= 18; i++) if ((Bit32s)r32(list + 4 * i) == v.donor) there = true;
-            if (!there && n >= 0 && n < 18) w32(list + 4 * (n + 1), (Bit32u)v.donor), w32(list, (Bit32u)(n + 1));
+    }
+    if (dealer) for (int k = 0; k < 2; k++) if (slot[k] >= 0) {
+        // (a game loaded at the place, or a row the game does not sell here: the list on sale has the row)
+        const Bit32u list = Dt(kSaleList);
+        const Bit32s n = (Bit32s)r32(list);
+        bool there = false;
+        for (Bit32s i = 1; i <= n && i <= 18; i++) if ((Bit32s)r32(list + 4 * i) == kDonorRows[slot[k]]) there = true;
+        if (!there && n >= 0 && n < 18) {
+            w32(list + 4 * (n + 1), (Bit32u)kDonorRows[slot[k]]), w32(list, (Bit32u)(n + 1));
+            if (slot[k] != k) g_variantAdded = kDonorRows[slot[k]];
         }
     }
 }
@@ -1220,12 +1234,12 @@ static void variant_sync(bool dealer) {
 // row has ours written over the row's own: drawn from the game's files (p2_ship_pictures) in the nearest of the
 // screen's colours.)
 enum { kDealerPicA = 0x1CD0A, kDealerPicB = 0x1D04E, kPicW = 224, kPicH = 174, kPics = 17 };
-std::vector<Bit8u> g_variantPacked[2];
-int g_variantPicsState[2] = { 0, 0 };
+std::vector<Bit8u> g_variantPacked[2][2];   // [new ship][row]
+int g_variantPicsState[2][2] = { { 0, 0 }, { 0, 0 } };
 static void variant_pack(const std::vector<Bit32u> &pics, std::vector<Bit8u> &out);
-static void variant_picture(Bit32u buf, int k) {
+static void variant_picture(Bit32u buf, int k, int r) {
     static const char *const files[2] = { "ml1b_d1.iff", "pr2b_d1.iff" };
-    if (g_variantPicsState[k] < 0 || r32(buf) != 0x30342E31u || r32(buf + 4) != kPics) return;
+    if (g_variantPicsState[k][r] < 0 || r32(buf) != 0x30342E31u || r32(buf + 4) != kPics) return;
     // (the room: the row's own pictures' length and the unpacker's margin)
     Bit32u end = 0;
     for (int fr = 0; fr < kPics; fr++) {
@@ -1244,21 +1258,21 @@ static void variant_picture(Bit32u buf, int k) {
         end = std::max(end, p - buf);
     }
     // (ours, made once: as large as the room lets them be)
-    std::vector<Bit8u> &out = g_variantPacked[k];
-    if (!g_variantPicsState[k]) {
-        g_variantPicsState[k] = -1;
+    std::vector<Bit8u> &out = g_variantPacked[k][r];
+    if (!g_variantPicsState[k][r]) {
+        g_variantPicsState[k][r] = -1;
         static const float sizes[] = { 98, 90, 82, 75, 68, 60 };
-        for (size_t i = 0; i < sizeof sizes / sizeof sizes[0] && g_variantPicsState[k] < 0; i++) {
+        for (size_t i = 0; i < sizeof sizes / sizeof sizes[0] && g_variantPicsState[k][r] < 0; i++) {
             std::vector<Bit32u> pics;
             if (!p2_ship_pictures(files[k], sizes[i], pics)) break;
             variant_pack(pics, out);
-            if (out.size() <= end + 0x2000) g_variantPicsState[k] = 1;
+            if (out.size() <= end + 0x2000) g_variantPicsState[k][r] = 1;
         }
-        if (g_variantPicsState[k] < 0) { wclog(1, "P2 ships: no pictures of the new ship of row %d: the row's own stay", kVariants[k].donor); return; }
+        if (g_variantPicsState[k][r] < 0) { wclog(1, "P2 ships: no pictures of the new ship of row %d: the row's own stay", kDonorRows[r]); return; }
     }
     if (out.size() > end + 0x2000) return;
     for (size_t i = 0; i < out.size(); i++) w8(buf + (Bit32u)i, out[i]);
-    wclog(1, "P2 ships: the dealer's pictures of row %d are the new ship's (%u bytes; the row's own %u)", kVariants[k].donor, (unsigned)out.size(), (unsigned)end);
+    wclog(1, "P2 ships: the dealer's pictures of row %d are the new ship's (%u bytes; the row's own %u)", kDonorRows[r], (unsigned)out.size(), (unsigned)end);
 }
 static void variant_pack(const std::vector<Bit32u> &pics, std::vector<Bit8u> &out) {
     Bit8u dac[256][3];
@@ -1325,10 +1339,10 @@ void variants_setup() {
     if (!g_kilrathi || (mode && !strcmp(mode, "classic"))) return;
     // (the places are what we read: the row's own number in it, the purchase's store, the player's ship's maker)
     for (int k = 0; k < 2; k++) {
-        const Bit32u row = Dt(kDealer) + (Bit32u)kVariants[k].donor * kDealerRow;
-        if ((Bit32s)r32(row + 16) != kVariants[k].donor || r16(Dt(kTypes) + (Bit32u)(19 + kVariants[k].donor) * kTypeSize) != r32(row)) return;
+        const Bit32u row = Dt(kDealer) + (Bit32u)kDonorRows[k] * kDealerRow;
+        if (kVariants[k].donor != kDonorRows[k] || (Bit32s)r32(row + 16) != kDonorRows[k] || r16(Dt(kTypes) + (Bit32u)(19 + kDonorRows[k]) * kTypeSize) != r32(row)) return;
         for (int i = 0; i < kDealerRow / 4; i++) g_variantRow[k][i] = r32(row + 4 * i);
-        g_variantAvail[k] = r8(Dt(kDealerAvail) + (Bit32u)kVariants[k].donor * 36 + (Bit32u)kVariants[k].place);
+        for (int j = 0; j < 2; j++) g_variantAvail[k][j] = r8(Dt(kDealerAvail) + (Bit32u)kDonorRows[k] * 36 + (Bit32u)kVariants[j].place);
     }
     if (r8(C(kDealerBought) - 5) != 0xA3 || r32(C(kDealerBought) - 4) != Dt(kOwnShip) || r8(C(kOwnSpawned) - 5) != 0xE8
         || r8(C(kDealerList) + 4) != 0x89 || r32(C(kShipGiven) - 8) != Dt(kOwnShip) || r32(C(kNewGame) - 8) != Dt(kOwnShip)) {
@@ -1340,13 +1354,34 @@ void variants_setup() {
     g_variants = true;
 }
 bool variants_hook(Bit32u eip) {
+    if (eip == C(kDealerList)) g_variantAdded = -1;
     if (eip == C(kDealerList) || eip == C(kDealerOpen)) { variant_sync(eip == C(kDealerOpen)); return true; }
     if (eip == C(kDealerBought)) {
-        // (the ship bought: eax its row; the new ship if the row was shown as it)
+        // (the ship bought: eax its row; the new ship if the row was shown as it -- and if that row was the other
+        // donor's, the ship owned is the new ship's own donor's: its cockpit and mounts, the row the dealer shows)
         Bit32u word = 0;
-        for (int k = 0; k < 2; k++) if ((Bit32s)reg_eax == kVariants[k].donor && g_variantOn[k]) word = (Bit32u)kVariants[k].donor + 1;
-        if (r32(Dt(kVariantWord)) != word || (Bit32s)reg_eax != g_variantBought) wclog(1, "P2 ships: row %d bought%s", (int)reg_eax, word ? ": the new ship" : "");
-        g_variantBought = (Bit32s)reg_eax;
+        Bit32s row = (Bit32s)reg_eax;
+        for (int r = 0; r < 2; r++) if (row == kDonorRows[r] && g_rowIs[r] >= 0) {
+            const int donor = kVariants[g_rowIs[r]].donor;
+            word = (Bit32u)donor + 1;
+            if (row != donor) {
+                wclog(1, "P2 ships: the new ship bought in row %d: the ship owned is row %d", (int)row, donor);
+                row = donor;
+                w32(Dt(kOwnShip), (Bit32u)row), w32(reg_esp + 0x2C, (Bit32u)row);
+                reg_eax = (Bit32u)row;
+                // (the row we put on sale for it goes from the list)
+                const Bit32u list = Dt(kSaleList);
+                const Bit32s n = (Bit32s)r32(list);
+                for (Bit32s i = 1; i <= n && i <= 18 && g_variantAdded >= 0; i++) if ((Bit32s)r32(list + 4 * i) == g_variantAdded) {
+                    for (Bit32s j = i; j < n; j++) w32(list + 4 * j, r32(list + 4 * (j + 1)));
+                    w32(list, (Bit32u)(n - 1));
+                    g_variantAdded = -1;
+                }
+            }
+            break;
+        }
+        if (r32(Dt(kVariantWord)) != word || row != g_variantBought) wclog(1, "P2 ships: row %d bought%s", (int)row, word ? ": the new ship" : "");
+        g_variantBought = row;
         w32(Dt(kVariantWord), word);
         variant_sync(false);
         return true;
@@ -1354,7 +1389,7 @@ bool variants_hook(Bit32u eip) {
     if (eip == C(kDealerPicA) || eip == C(kDealerPicB)) {
         // (a row's pictures read: eax where they are)
         const Bit32s row = (Bit32s)r32(reg_esp + 0x2C);
-        for (int k = 0; k < 2; k++) if (row == kVariants[k].donor && g_variantOn[k] && reg_eax) variant_picture(reg_eax, k);
+        for (int r = 0; r < 2; r++) if (row == kDonorRows[r] && g_rowIs[r] >= 0 && reg_eax) variant_picture(reg_eax, g_rowIs[r], r);
         return true;
     }
     if (eip == C(kShipGiven) || eip == C(kNewGame)) { w32(Dt(kVariantWord), 0); return true; }
