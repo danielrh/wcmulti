@@ -319,7 +319,7 @@ void scope(Bit8u *pixels, int pitch, int ri, int gi, int bi, const P2CockpitArt 
 // The game's own instruments on its 640 x 480 (the user's picture of a fight, 2026-12-23): the speed's number and
 // its two bars under it; the two bars under the radar; our ship and its shields; the target's drawing and the lines
 // under it; a comm's picture and the caller's name (the lines of what to say stay where the game writes them).
-Piece g_velnum, g_velall, g_velbars, g_lowbars, g_shield, g_shield2, g_twire, g_ttext, g_comm, g_cmenu, g_creply;
+Piece g_velnum, g_velall, g_velbars, g_lowbars, g_lowA, g_lowB, g_shield, g_shield2, g_twire, g_ttext, g_comm, g_cmenu, g_creply;
 // (the game's windows down its right side -- the user, 2026-12-23: "Damage window: Press D.  Guns window: Press G.
 // Missile window: Press M.  Mines & Decoys window: Press B" -- each known by its title's bar)
 Piece g_win[4];
@@ -346,6 +346,7 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
     const P2CockpitArt &art = kP2Cockpits[g_art];
     if (!g_comm.w) {
         piece(g_velnum, 322, 8, 80, 16); piece(g_velall, 236, 4, 168, 56); piece(g_velbars, 262, 24, 116, 32); piece(g_lowbars, 254, 438, 132, 36);
+        piece(g_lowA, 270, 438, 100, 17); piece(g_lowB, 254, 455, 132, 19);     // (the two bars under the radar, each)
         // (our ship and its shields: beside the target's box, or left of the damage window when that is open)
         piece(g_shield, 142, 384, 108, 90); piece(g_shield2, 388, 384, 114, 90);
         piece(g_twire, 8, 364, 112, 80); piece(g_ttext, 8, 444, 128, 32); piece(g_comm, 12, 23, 90, 100);
@@ -354,9 +355,9 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
         // (missiles, guns, mines and decoys, damage)
         piece(g_win[0], 534, 6, 104, 122); piece(g_win[1], 534, 126, 104, 142); piece(g_win[2], 534, 266, 104, 68); piece(g_win[3], 504, 388, 134, 90);
     }
-    Piece *all[15] = { &g_velnum, &g_velall, &g_velbars, &g_lowbars, &g_shield, &g_shield2, &g_twire, &g_ttext, &g_comm, &g_cmenu, &g_creply,
+    Piece *all[17] = { &g_lowA, &g_lowB, &g_velnum, &g_velall, &g_velbars, &g_lowbars, &g_shield, &g_shield2, &g_twire, &g_ttext, &g_comm, &g_cmenu, &g_creply,
                        &g_win[0], &g_win[1], &g_win[2], &g_win[3] };
-    for (int k = 0; k < 15; k++) all[k]->take(pixels, pitch);
+    for (int k = 0; k < 17; k++) all[k]->take(pixels, pitch);
     for (int k = 0; k < 4; k++) {
         if (g_win[k].same) continue;
         const bool on = g_win[k].lit_rows(ri, gi, bi, 16) > 300;
@@ -473,8 +474,11 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
         g_velall.put(pixels, pitch, ri, gi, bi, at, 0, false, 12);
     }
     {
-        const int at[4] = { g_lowbars.x, 236, g_lowbars.w, g_lowbars.h };
-        g_lowbars.put(pixels, pitch, ri, gi, bi, at, 0, false, 12);
+        // (the two from under the radar: at the top too, one each side of the speed's -- the user, 2026-12-23:
+        // "center under the crosshairs is too distracting for play", "we can push all the bars across the very top")
+        const int left[4] = { g_velbars.x - 10 - g_lowA.w, 5, g_lowA.w, g_lowA.h }, right[4] = { g_velbars.x + g_velbars.w + 10, 4, g_lowB.w, g_lowB.h };
+        g_lowA.put(pixels, pitch, ri, gi, bi, left, 0, false, 12);
+        g_lowB.put(pixels, pitch, ri, gi, bi, right, 0, false, 12);
     }
     g_drawn = true;
     return true;
