@@ -61,13 +61,13 @@ const Seat kSeats[20] = {
     { GODDARD, 0.55f, 0.9f },    //  5 Faldari Mk II   ML3A
     { PROGENY, 0.f,   1.f  },    //  6 Freij           ML06
     { PROGENY, 0.45f, 1.f  },    //  7 Freij Mk II     ML6A
-    { FRANKLN, 0.f,   1.f  },    //  8 Straith         PL01
-    { FRANKLN, 0.30f, 1.6f },    //  9 Velacia         PL02
-    { SCHROED, 0.f,   1.f  },    // 10 Skecis          PL03
-    { SCHROED, 0.50f, 0.9f },    // 11 Skecis Mk II    PL3A
+    { SCHROED, 0.f,   1.f  },    //  8 Straith         PL01: the starter, cramped (the user: "the upgrades will feel fantastic")
+    { SCHROED, 0.50f, 0.9f },    //  9 Velacia         PL02
+    { FRANKLN, 0.f,   1.f  },    // 10 Skecis          PL03
+    { FRANKLN, 0.30f, 1.6f },    // 11 Skecis Mk II    PL3A
     { LANCELT, 0.30f, 0.8f },    // 12 Kalrechi        PL04
     { GAWAIN,  0.45f, 0.8f },    // 13 Aurora          PR01
-    { FRANKLN, 0.92f, 1.8f },    // 14                 PR02
+    { SCHROED, 0.92f, 1.0f },    // 14                 PR02 (17,000: cramped too)
     { REDEEMR, 0.88f, 1.2f },    // 15                 PR03
     { PACIFER, 0.88f, 0.9f },    // 16                 PR04
     { GAWAIN,  0.70f, 0.9f },    // 17                 PR05
@@ -205,6 +205,11 @@ struct Piece {
         same = was.size() == src.size() && !memcmp(&was[0], &src[0], src.size() * 4);
         if (!same) was = src;
     }
+    int lit_rows(int ri, int gi, int bi, int rows) const {     // (its first rows: a window's title)
+        int n = 0;
+        for (size_t i = 0; i < src.size() && i < (size_t)rows * w; i++) { const Bit8u *c = (const Bit8u *)&src[i]; if (c[ri] + c[gi] + c[bi] >= 60) n++; }
+        return n;
+    }
     int lit(int ri, int gi, int bi) const {
         int n = 0;
         for (size_t i = 0; i < src.size(); i++) { const Bit8u *c = (const Bit8u *)&src[i]; if (c[ri] + c[gi] + c[bi] >= 60) n++; }
@@ -237,7 +242,8 @@ struct Piece {
                     if (!n || (!solid && best < dim)) continue;
                     Bit8u o[4] = { 0, 0, 0, 0xFF };
                     if (solid) { o[ri] = (Bit8u)(sr / n); o[gi] = (Bit8u)(sg / n); o[bi] = (Bit8u)(sb / n); }
-                    else { o[ri] = (Bit8u)((br + sr / n) / 2); o[gi] = (Bit8u)((bg + sg / n) / 2); o[bi] = (Bit8u)((bb + sb / n) / 2); }
+                    // (the user: "some kind of wireframe max filter": the brightest point it stands for, lines whole)
+                    else { o[ri] = (Bit8u)br; o[gi] = (Bit8u)bg; o[bi] = (Bit8u)bb; }
                     Bit32u v;
                     memcpy(&v, o, 4);
                     out[(size_t)j * dw + i] = v ? v : 1;
@@ -313,7 +319,12 @@ void scope(Bit8u *pixels, int pitch, int ri, int gi, int bi, const P2CockpitArt 
 // The game's own instruments on its 640 x 480 (the user's picture of a fight, 2026-12-23): the speed's number and
 // its two bars under it; the two bars under the radar; our ship and its shields; the target's drawing and the lines
 // under it; a comm's picture and the caller's name (the lines of what to say stay where the game writes them).
-Piece g_velnum, g_velall, g_velbars, g_lowbars, g_shield, g_twire, g_ttext, g_comm;
+Piece g_velnum, g_velall, g_velbars, g_lowbars, g_shield, g_shield2, g_twire, g_ttext, g_comm, g_cmenu, g_creply;
+// (the game's windows down its right side -- the user, 2026-12-23: "Damage window: Press D.  Guns window: Press G.
+// Missile window: Press M.  Mines & Decoys window: Press B" -- each known by its title's bar)
+Piece g_win[4];
+double g_winSince[4] = { 0, 0, 0, 0 };
+bool g_winOn[4] = { false, false, false, false };
 void piece(Piece &p, int x, int y, int w, int h) { p.x = x; p.y = y; p.w = w; p.h = h; }
 
 }   // namespace
@@ -335,10 +346,26 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
     const P2CockpitArt &art = kP2Cockpits[g_art];
     if (!g_comm.w) {
         piece(g_velnum, 322, 8, 80, 16); piece(g_velall, 236, 4, 168, 56); piece(g_velbars, 262, 24, 116, 32); piece(g_lowbars, 254, 438, 132, 36);
-        piece(g_shield, 142, 384, 108, 90); piece(g_twire, 10, 378, 94, 48); piece(g_ttext, 8, 444, 128, 32); piece(g_comm, 12, 23, 90, 100);
+        // (our ship and its shields: beside the target's box, or left of the damage window when that is open)
+        piece(g_shield, 142, 384, 108, 90); piece(g_shield2, 388, 384, 114, 90);
+        piece(g_twire, 8, 364, 112, 80); piece(g_ttext, 8, 444, 128, 32); piece(g_comm, 12, 23, 90, 100);
+        // (the comms' lines with no picture -- whom to call -- and the replies under a picture)
+        piece(g_cmenu, 8, 6, 172, 120); piece(g_creply, 8, 126, 172, 52);
+        // (missiles, guns, mines and decoys, damage)
+        piece(g_win[0], 534, 6, 104, 122); piece(g_win[1], 534, 126, 104, 142); piece(g_win[2], 534, 266, 104, 68); piece(g_win[3], 504, 388, 134, 90);
     }
-    Piece *all[8] = { &g_velnum, &g_velall, &g_velbars, &g_lowbars, &g_shield, &g_twire, &g_ttext, &g_comm };
-    for (int k = 0; k < 8; k++) all[k]->take(pixels, pitch);
+    Piece *all[15] = { &g_velnum, &g_velall, &g_velbars, &g_lowbars, &g_shield, &g_shield2, &g_twire, &g_ttext, &g_comm, &g_cmenu, &g_creply,
+                       &g_win[0], &g_win[1], &g_win[2], &g_win[3] };
+    for (int k = 0; k < 15; k++) all[k]->take(pixels, pitch);
+    for (int k = 0; k < 4; k++) {
+        if (g_win[k].same) continue;
+        const bool on = g_win[k].lit_rows(ri, gi, bi, 16) > 300;
+        if (on && !g_winOn[k]) g_winSince[k] = p2_cockpit_ms();
+        g_winOn[k] = on;
+    }
+    // (the comms' window with no picture in it: its title's bar lit)
+    static bool menu = false;
+    if (!g_cmenu.same) menu = g_cmenu.lit_rows(ri, gi, bi, 16) > 300;
     // (a comm's picture is a filled square: most of its points lit)
     static bool comm = false;
     if (!g_comm.same) comm = g_comm.lit(ri, gi, bi) > g_comm.w * 90 * 6 / 10;
@@ -358,15 +385,15 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
     memmove(pixels, pixels + (size_t)kShift * pitch, (size_t)rows * pitch);
     if (g_glassRows > rows) memset(pixels + (size_t)rows * pitch, 0, (size_t)(g_glassRows - rows) * pitch);
     // (the game's radar, the bars under it, our ship's shields, the target's box: where the glass shows them)
-    static const int kGone[4][4] = { { 256, 352, 128, 88 }, { 254, 438, 132, 36 }, { 142, 384, 108, 90 }, { 8, 346, 132, 132 } };
-    for (int k = 0; k < 4; k++) {
-        for (int j = kGone[k][1] - kShift; j < kGone[k][1] + kGone[k][3] - kShift; j++) {
-            if (j >= 0 && j < g_glassRows) memset(pixels + (size_t)j * pitch + (size_t)kGone[k][0] * 4, 0, (size_t)kGone[k][2] * 4);
+    // (and the windows that are open, and the comms' -- its title, picture, name and lines -- while it is)
+    int gone[10][4] = { { 256, 352, 128, 88 }, { 254, 438, 132, 36 }, { 142, 384, 108, 90 }, { 388, 384, 114, 90 }, { 8, 346, 132, 132 } };
+    int ngone = 5;
+    for (int k = 0; k < 4; k++) if (g_winOn[k]) { gone[ngone][0] = g_win[k].x; gone[ngone][1] = g_win[k].y; gone[ngone][2] = g_win[k].w; gone[ngone][3] = g_win[k].h; ngone++; }
+    if (comm || menu) { gone[ngone][0] = 8; gone[ngone][1] = 6; gone[ngone][2] = 172; gone[ngone][3] = 172; ngone++; }
+    for (int k = 0; k < ngone; k++) {
+        for (int j = gone[k][1] - kShift; j < gone[k][1] + gone[k][3] - kShift; j++) {
+            if (j >= 0 && j < g_glassRows) memset(pixels + (size_t)j * pitch + (size_t)gone[k][0] * 4, 0, (size_t)gone[k][2] * 4);
         }
-    }
-    if (comm) {
-        // (the game's own comm box -- its title, picture and name, 8,6 to 112,126 -- gone from the glass)
-        for (int j = 0; j < 126 - kShift && j < g_glassRows; j++) memset(pixels + (size_t)j * pitch + 8 * 4, 0, 104 * 4);
     }
     // the cockpit: each row's covered stretches
     for (size_t k = 0; k < g_runs.size(); k++) {
@@ -393,17 +420,27 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
     // (the user: the speed "into the smaller windows", "the two largest displays could show the target ship", "the
     // shield display probably needs a smaller window and to be scaled", "some things can float in space too....
     // maybe things like the gun meter that already looks like it has a bevel")
-    g_shield.put(pixels, pitch, ri, gi, bi, art.shield, 1, false);
+    (g_shield2.lit(ri, gi, bi) > g_shield.lit(ri, gi, bi) ? g_shield2 : g_shield).put(pixels, pitch, ri, gi, bi, art.shield, 1, false);
     static bool target = false;
     if (!g_ttext.same) target = g_ttext.lit(ri, gi, bi) > 40;
-    if (target) {
-        // (the target: its drawing over its lines, on the left screen)
-        const int top = art.left[3] * 58 / 100;
-        const int upper[4] = { art.left[0], art.left[1], art.left[2], top }, lower[4] = { art.left[0], art.left[1] + top, art.left[2], art.left[3] - top };
-        g_twire.put(pixels, pitch, ri, gi, bi, upper, 2, false);
-        g_ttext.put(pixels, pitch, ri, gi, bi, lower, 2, false);
-    }
+    // (the windows open, the latest first: the right screen's unless a comm's picture has it, then the left's
+    // unless the target has it)
+    int order[4] = { 0, 1, 2, 3 }, nwin = 0, shown[4];
+    for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) if (g_winSince[order[j]] > g_winSince[order[i]]) std::swap(order[i], order[j]);
+    for (int i = 0; i < 4; i++) if (g_winOn[order[i]]) shown[nwin++] = order[i];
+    int next = 0;
     if (comm) g_comm.put(pixels, pitch, ri, gi, bi, art.right, 1, true);
+    else if (next < nwin) g_win[shown[next++]].put(pixels, pitch, ri, gi, bi, art.right, 1, false);
+    if (target) {
+        // (the target: its lines at their own size when the screen is wide and tall enough, its drawing over them)
+        const int room = art.left[3] >= g_ttext.h + 26 && art.left[2] >= g_ttext.w + 2 ? g_ttext.h + 2 : art.left[3] * 42 / 100;
+        const int upper[4] = { art.left[0], art.left[1], art.left[2], art.left[3] - room }, lower[4] = { art.left[0], art.left[1] + art.left[3] - room, art.left[2], room };
+        g_twire.put(pixels, pitch, ri, gi, bi, upper, 1, false);
+        g_ttext.put(pixels, pitch, ri, gi, bi, lower, 0, false);
+    } else if (next < nwin) g_win[shown[next++]].put(pixels, pitch, ri, gi, bi, art.left, 1, false);
+    // (the comms' lines float at the glass's top left, as the game writes them: whom to call, or what to answer)
+    if (comm) { const int at[4] = { g_creply.x, 6, g_creply.w, g_creply.h }; g_creply.put(pixels, pitch, ri, gi, bi, at, 0, false, 40); }
+    else if (menu) { const int at[4] = { g_cmenu.x, 6, g_cmenu.w, g_cmenu.h }; g_cmenu.put(pixels, pitch, ri, gi, bi, at, 0, false, 40); }
     // (the cockpit's own speed indicators: the dial's needle from rest to full at twice the top speed -- the
     // afterburner's --, the bar full at the top speed)
     if (art.dial[2]) {

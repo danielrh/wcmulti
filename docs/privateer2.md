@@ -389,8 +389,16 @@ cockpit.  Should we shift it down or change the viewport in this mode".
   cockpit's own speed dial and bar driven by the speed (the dial's painted needle painted out; full at twice the
   top speed), our ship-and-shields picture on the survival display, the target's drawing and lines on the left
   large screen, a comm on the right; the bevelled bars float in the glass (the speed's two at the top, the two
-  from under the radar under the gunsight).  NOT SEEN by me: the target's and the shields' pictures (the test
-  save's HUD does not show them).
+  from under the radar under the gunsight).  The game's keys (the user's list): A / Z the next and the last target,
+  W the nearest enemy, S the nearest friend, Alt+R the radar's kind, C comms, D damage, G guns, M missiles, B mines
+  and decoys.  The game's windows down its right side (missiles 534,6; guns 534,126; mines 534,266; damage
+  504,388 -- our ship's shields then at 388,384, else at 142,384), each known by its title's bar, go to the right
+  large screen, the latest opened first (a comm's picture before them), the next to the left one when no target
+  has it; the comms' lines (whom to call, what to answer) float at the glass's top left.  A piece made smaller
+  keeps the brightest point of those it stands for (the user: "some kind of wireframe max filter"), and the
+  target's lines stand at their own size where the screen has the room.  Seen natively: the target (W), each
+  window, the comms' list.  The seats changed: the Straith, the starter, has the cramped Schroedinger ("Then the
+  upgrades will feel fantastic"), the Velacia and row 14 it dyed, the Skecis and its Mk II the Franklin.
 
 ## 6f. Not yet
 
