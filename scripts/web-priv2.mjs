@@ -8,7 +8,8 @@
 //
 //   node scripts/web-priv2.mjs PAGE_URL SETUP.EXE SETUP-1.BIN [seconds] [extra key script]
 //   env: PLAYWRIGHT_DIR, CHROME, SHOT_DIR, PAGE_ENV ("KEY=value ..."), USER_DATA (a profile kept between runs),
-//        KEEP=1 (the profile's game used, no installer), SAVEFILE, CLASSIC=1
+//        KEEP=1 (the profile's game used, no installer), SAVEFILE, CLASSIC=1, STAY=1 (the save loaded, no lift-off:
+//        the extra key script does the rest, at the planet)
 import { createRequire } from "node:module";
 import path from "node:path";
 import fs from "node:fs";
@@ -18,7 +19,7 @@ const SAVEFILE = process.env.SAVEFILE || "";
 const click = (t, x, y) => `${(t - 0.3).toFixed(1)}:!mouse=${((x + 12) / 640).toFixed(4)}:${((y + 12) / 480).toFixed(4)},`
   + `${t.toFixed(1)}:!mouse=${(x / 640).toFixed(4)}:${(y / 480).toFixed(4)},${(t + 0.8).toFixed(1)}:!button=0:1,${(t + 1.1).toFixed(1)}:!button=0:0`;
 // (the load screen's first slot, LOAD, then off the planet; the ships told at 60 s)
-const route = SAVEFILE ? `${click(14, 340, 202)},${click(16, 451, 445)},26:!p2launch,60:!p2ships` : "";
+const route = SAVEFILE ? `${click(14, 340, 202)},${click(16, 451, 445)}` + (process.env.STAY ? "" : ",26:!p2launch,60:!p2ships") : "";
 const script = [route, extra || ""].filter(Boolean).join(",").split(",").sort((a, b) => parseFloat(a) - parseFloat(b)).join(",");
 const require = createRequire(path.join(process.env.PLAYWRIGHT_DIR || process.cwd(), "package.json"));
 const { chromium } = require("playwright");
