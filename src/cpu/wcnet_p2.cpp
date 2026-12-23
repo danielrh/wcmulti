@@ -1040,7 +1040,7 @@ void ships_setup() {
 // names are too.  The Krant's places are ML1B's own (type 112's row), its wings' fore and aft turned about z = 1.3;
 // the Dralthi's: three guns by the canopy (left, centre, right), the launchers at the lobes' tips, raised (the
 // user's), the flames at the fuselage's tail as scaled and set back.
-enum { kKrantType = 125, kDralthiType = 128, kKrantShape = 86, kDralthiShape = 110, kShapes = 0xB75E4, kRowFinder = 0x2FC37,
+enum { kKrantType = 125, kDralthiType = 128, kTransportType = 132, kKrantShape = 86, kDralthiShape = 110, kTransportShape = 109, kShapes = 0xB75E4, kRowFinder = 0x2FC37,
        kLoadouts = 0xB59B0, kDeadCode = 0x49800, kDeadNames = 0x49D00 };
 bool g_kilrathi = false, g_kilEverywhere = false, g_spawnLog = false;
 Bit32s g_kilRow[2] = { 0, 0 };
@@ -1093,7 +1093,23 @@ void kilrathi_setup() {
         w32(shape + 8, 0);
         w32(shape + 24, 1);
     }
-    w16(types + 79 * kTypeSize + 2, kDralthiShape - 1);
+    w16(types + 79 * kTypeSize + 2, kTransportShape - 1);
+    // (the transport: type 132, a capital ship's record no mission makes and no shape of its own, takes a cargo
+    // ship's record -- type 42: no guns -- and shape 109: the debris types 78 and 79 show the tenth piece's)
+    {
+        const Bit32u type = types + (Bit32u)kTransportType * kTypeSize, donor = types + 42u * kTypeSize, name = C(kDeadNames) + 0x60;
+        static const char file[] = "kiltr_d1.iff";
+        for (size_t i = 0; i < sizeof file; i++) w8(name + (Bit32u)i, (Bit8u)file[i]);
+        for (int i = 0; i < kTypeSize; i++) w8(type + i, r8(donor + i));
+        w16(type + 2, (Bit16u)kTransportShape);
+        for (int i = 0; i < 54; i++) w8(Dt(kLoadouts) + (Bit32u)kTransportType * 54 + i, r8(Dt(kLoadouts) + 42u * 54 + i));
+        w16(types + 78 * kTypeSize + 2, kTransportShape - 1);
+        const Bit32u shape = Dt(kShapes) + 32 * (Bit32u)kTransportShape;
+        w32(shape, name);
+        w32(shape + 4, 0);
+        w32(shape + 8, 0);
+        w32(shape + 24, 1);
+    }
     static const char geo[] = "kilgeo.iff", texn[] = "kiltex.iff";
     for (size_t i = 0; i < sizeof geo; i++) w8(Dt(0xA0EB8) + (Bit32u)i, (Bit8u)geo[i]);
     for (size_t i = 0; i < sizeof texn; i++) w8(Dt(0xA0EC5) + (Bit32u)i, (Bit8u)texn[i]);
@@ -1358,7 +1374,7 @@ void p2_check_hooks(Bit32u eip) {
     if (g_kilrathi && (eip == C(kSpawn) || eip == C(kSpawn2))) {
         // (a Kilrathi ship made by anybody -- a job's script too -- has the faceless pilot: no comm of theirs)
         const int type = (int)(Bit16s)reg_edx;
-        if (type == kKrantType || type == kDralthiType) reg_ebx = kKilPilot;
+        if (type == kKrantType || type == kDralthiType || type == kTransportType) reg_ebx = kKilPilot;
         if (!g_spawnLog) return;
     }
     if (g_kilrathi && eip == C(kRowFinder)) {

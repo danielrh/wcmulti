@@ -474,6 +474,34 @@ void make_dralthi(const Model &ml1b, const Model &ml03, Bytes &out) {
     write_model(pieces, "dralt_d1", "kiltab.tab", out);
 }
 
+// The transport (the user's "M4 ... modified so the crates are still squarish", scripts/p2ships/transport.py): MDRE at
+// 0.16 about its middle, the bow's front 35% drawn to a point (15% as wide at the tip, drawn out ahead), everything
+// off the axis swept forward but the two boxes at the port side
+struct AllFaces { bool operator()(const float *) const { return true; } };
+void make_transport(const Model &mdre, Bytes &out) {
+    Piece p = take(mdre, 'T', AllFaces());
+    const size_t n = p.pos.size() / 3;
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    for (size_t i = 0; i < n; i++) for (int k = 0; k < 3; k++) {
+        p.pos[3 * i + k] *= 0.16f;
+        lo[k] = std::min(lo[k], p.pos[3 * i + k]); hi[k] = std::max(hi[k], p.pos[3 * i + k]);
+    }
+    for (size_t i = 0; i < n; i++) for (int k = 0; k < 3; k++) p.pos[3 * i + k] -= (lo[k] + hi[k]) / 2;
+    const float z0 = lo[2] - (lo[2] + hi[2]) / 2, z1 = hi[2] - (lo[2] + hi[2]) / 2, zt = z0 + 0.35f * (z1 - z0);
+    for (size_t i = 0; i < n; i++) {
+        float *v = &p.pos[3 * i];
+        const float t = std::min(1.f, std::max(0.f, (zt - v[2]) / (zt - z0))), f = 1 - 0.85f * t;
+        v[0] *= f; v[1] *= f; v[2] -= 0.25f * (z1 - z0) * 0.35f * t * t;
+        const bool box = v[0] < -1.6f && v[2] > -9 && v[2] < 10;
+        if (!box) v[2] += -0.7f * fabsf(v[0]) - 0.3f * fabsf(v[1]);
+    }
+    std::vector<Piece> pieces(1, p);
+    write_model(pieces, "kiltr_d1", "kiltab2.tab", out);
+}
+
+static const Bit8u kKilTab2[] = {
+#include "wcnet_p2_kiltab2.inc"
+};
 static const Bit8u kKilTab[] = {
 #include "wcnet_p2_kiltab.inc"
 };
@@ -511,7 +539,7 @@ const BigFile *find(const std::vector<BigFile> &files, const char *name) {
     for (size_t i = 0; i < files.size(); i++) if (!strcasecmp(files[i].name.c_str(), name)) return &files[i];
     return NULL;
 }
-const char kStamp[] = "kil-v1.iff";     // (a file of the archive: which making this is; another name, made again)
+const char kStamp[] = "kil-v2.iff";     // (a file of the archive: which making this is; another name, made again)
 
 }   // namespace
 
@@ -537,43 +565,50 @@ bool p2_ships_files() {
     if (!read_file("C:\\SPACEGEO.IFF", geo) || !read_file("C:\\SPACETEX.IFF", tex)) return false;
     std::vector<BigFile> gf, tf;
     if (!big_index(geo, gf) || !big_index(tex, tf)) { wclog(1, "Privateer 2: SPACEGEO.IFF or SPACETEX.IFF is not the archive it should be: no Kilrathi"); return false; }
-    const BigFile *a = find(gf, "ml1b_d1.iff"), *b = find(gf, "ml03_d1.iff"), *g = find(tf, "game.iff");
-    Model ml1b, ml03;
-    if (!a || !b || !g || !load_model(&geo[a->at], a->size, ml1b) || !load_model(&geo[b->at], b->size, ml03)) {
-        wclog(1, "Privateer 2: the donors' models (ml1b_d1, ml03_d1) are not read: no Kilrathi");
+    const BigFile *a = find(gf, "ml1b_d1.iff"), *b = find(gf, "ml03_d1.iff"), *g = find(tf, "game.iff"), *c = find(gf, "mdre_d1.iff"),
+                  *g2 = find(tf, "c-b-gr-y.iff");
+    Model ml1b, ml03, mdre;
+    if (!a || !b || !c || !g || !g2 || !load_model(&geo[a->at], a->size, ml1b) || !load_model(&geo[b->at], b->size, ml03)
+        || !load_model(&geo[c->at], c->size, mdre)) {
+        wclog(1, "Privateer 2: the donors' models (ml1b_d1, ml03_d1, mdre_d1) are not read: no Kilrathi");
         return false;
     }
-    std::vector<std::pair<std::string, Bytes> > more(3);
+    std::vector<std::pair<std::string, Bytes> > more(4);
+    more[3].first = "kiltr_d1.iff"; make_transport(mdre, more[3].second);
     more[0].first = "krant_d1.iff"; make_krant(ml1b, more[0].second);
     more[1].first = "dralt_d1.iff"; make_dralthi(ml1b, ml03, more[1].second);
     more[2].first = kStamp; more[2].second.assign(4, 0);
     Bytes out;
     big_with(geo, gf, more, out);
     if (!write_file("C:\\KILGEO.IFF", out)) return false;
-    // (the shade table: the game's own table's header, our 256 x 64 values)
-    Bytes table;
-    if (!unzlib(kKilTab, sizeof kKilTab, table, 16384) || table.size() != 16384) return false;
-    Bytes pmif;
-    for (size_t c = 12; c + 8 <= g->size;) {
-        const Bit8u *p = &tex[g->at + c];
-        const Bit32u size = be32(p + 4);
-        if (!memcmp(p, "PMIF", 4) && c + 8 + size <= g->size) pmif.assign(p + 8, p + 8 + size);
-        c += 8 + size + (size & 1);
+    // (the shade tables: the donor table's own header, our 256 x 64 values -- the fighters' from the table `game`, the
+    // transport's from `c-b-gr-y`, which MDRE's textures are made for)
+    std::vector<std::pair<std::string, Bytes> > tmore(2);
+    for (int k = 0; k < 2; k++) {
+        const BigFile *src = k ? g2 : g;
+        Bytes table;
+        if (!unzlib(k ? kKilTab2 : kKilTab, k ? sizeof kKilTab2 : sizeof kKilTab, table, 16384) || table.size() != 16384) return false;
+        Bytes pmif;
+        for (size_t c = 12; c + 8 <= src->size;) {
+            const Bit8u *p = &tex[src->at + c];
+            const Bit32u size = be32(p + 4);
+            if (!memcmp(p, "PMIF", 4) && c + 8 + size <= src->size) pmif.assign(p + 8, p + 8 + size);
+            c += 8 + size + (size & 1);
+        }
+        if (pmif.empty()) return false;
+        Bytes body, form;
+        body.insert(body.end(), "BRPM", "BRPM" + 4);
+        chunk(body, "PMIF", pmif);
+        chunk(body, "PMDT", deflated(table));
+        form.insert(form.end(), "FORM", "FORM" + 4);
+        put_be32(form, (Bit32u)body.size());
+        form.insert(form.end(), body.begin(), body.end());
+        tmore[k].first = k ? "kiltab2.iff" : "kiltab.iff"; tmore[k].second = form;
     }
-    if (pmif.empty()) return false;
-    Bytes body, form;
-    body.insert(body.end(), "BRPM", "BRPM" + 4);
-    chunk(body, "PMIF", pmif);
-    chunk(body, "PMDT", deflated(table));
-    form.insert(form.end(), "FORM", "FORM" + 4);
-    put_be32(form, (Bit32u)body.size());
-    form.insert(form.end(), body.begin(), body.end());
-    std::vector<std::pair<std::string, Bytes> > tmore(1);
-    tmore[0].first = "kiltab.iff"; tmore[0].second = form;
     big_with(tex, tf, tmore, out);
     if (!write_file("C:\\KILTEX.IFF", out)) return false;
-    wclog(1, "Privateer 2: the Kilrathi ships' files made on drive C from the game's own: KILGEO.IFF (the Krant %u bytes, the Dralthi %u), KILTEX.IFF",
-          (unsigned)more[0].second.size(), (unsigned)more[1].second.size());
+    wclog(1, "Privateer 2: the Kilrathi ships' files made on drive C from the game's own: KILGEO.IFF (the Krant %u bytes, the Dralthi %u, the transport %u), KILTEX.IFF",
+          (unsigned)more[0].second.size(), (unsigned)more[1].second.size(), (unsigned)more[3].second.size());
     return true;
 }
 
