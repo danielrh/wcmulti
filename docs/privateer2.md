@@ -132,6 +132,54 @@ Measured natively (a minute's joust, two pirates kept after our ship, ours aimed
 contact among the ships, a ship within 40 units of ours for 564 frames, the nearest 8; with the break-off no contact,
 58 frames, the nearest 34, the pirates still at fighting distance and firing.
 
+## 5a. The pilots' brains (the default with the break-off; `WCP2RAM=classic` the game's own)
+
+The user (2026-12-23): "in the original priv 2 the enemies weren't fun to dogfight.  But wc1 and privateer 1 were both
+excellent fun.  Can we see if we can make the brains mod like wc1 or priv 1.  We also don't want to make them too
+easy.  The flinch to avoid collision might do that", "So we may need to make up in other maneuvers"; "Worried the run
+will cause it to be undefeatable but still block jump.  Maybe the run timer is 1 minute and it can't run for 5"; "I
+think the evading may be too strong.  Maybe we can do a rule that they only evade sometimes".
+
+* **The game's pilots, read**: they run scripts, the 174 `FORM MAN_` chunks of SPACE.IFF (file 0x17F74C; loaded by
+  0x3A09D, pointers at S + 0xE5C): an instruction is four words (opcode, a, b, c); an object's +0x48 is its script,
+  +0x4A the next instruction, +0x4C its stack's depth (three stacks of ten at +0x4E loop counts, +0x62 scripts,
+  +0x76 instructions), +0x8A its flag, +0x36 a wait.  The loop 0x3EC40 fetches at 0x3ECAB (handlers 0x3F380 ops
+  0-6, 0x3F920 ops 7-24, 0x402AC ops 25-76).  Ops read: 0 yield, 1/2 loop, 3 goto, 4/5 gosub/return, 6 branch (a: 0
+  always, 1 flag, 2 not), 8 has a target, 12 one chance in a, 13 nearer than c, 27 pitch/yaw/roll in hundredths, 29
+  throttle in hundredths of the type's top, 32 fire the guns, 34 steer at the target (lead by its speed, gain 4),
+  55 pick a target, 68 throttle toward the target, 72 a missile, 74/75 a random canned manoeuvre (156-158,
+  162-166).  A fighter's types run 46 or 48: with a target, script 96 (half the time 154): throttle up, steer in,
+  from 300 + 1.1 radii the firing pass (instructions 13-20: steer, throttle, gosub 106 = missile then guns) until
+  50 + 1.1 radii -- THROUGH the target --, then a canned break (pitch and roll 40 frames), a weave, a dive, a
+  straight run, by dice, looking at nothing.  The guns (op 32, 0x40D8A): no look at the aim at all: one frame in
+  23 - 2 x L0 unless +0x106 bit 2 is set; L0..L4 are the row of the player's standing (d:0x121F38, 0..15) at
+  d:0xA7C34 (L0 2 for a beginner, 10 from the sixth on).  Nothing reads its own shields or armour, who is on its
+  tail, or who struck it (the turreted scripts 52-58 turn on a provoker).  A pilot's record d:0xA9E98 + 0xF0 x
+  pilot scales the turn rates.  The scripts' parser: scratch ai/man.py (not kept in the tree).
+* **The brain** (brain_move, between a ship's script and its movement, in the break-off's place): a fighter with
+  a target is kept in its script's firing pass (an instruction past it is set back to 13, 14 in script 154, the
+  stack's depth as it was in the pass: the game steers, its dice fire), and the layer has its say.  Skill 0.2..1
+  = 0.2 + 0.6 x standing / 15 + up to 0.2 by the ship.  (1) Its guns are held (+0x106 bit 2, ours to give back)
+  unless its nose is within 16 - 9 x skill degrees of the target inside 520; the standing's L0 is 3 better, 10 at
+  most (a pilot that fires only when aimed throws the dice far less often).  (2) The collision's break comes
+  later (150 - 60 x skill units, 0.75 - 0.25 x skill s; it was 230 and 1.1 s); after it a tight turn back (the
+  throttle at 0.55) or an extension of 1.2-2.2 s and then round.  (3) Wing Commander's occasional dodge (its
+  tables read in retrovega/tests/wc1/README.md: a pick only when the last manoeuvre has run out, "nothing new"
+  the commonest entry of the hit and tailed rows): struck with its nose over 40 degrees off, or tailed (the
+  target's nose within 14 degrees of it inside 450, its own over 50 off, for 0.9 - 0.6 x skill s), it throws
+  once: nothing new (hit 0.75 - 0.35 x skill, tailed 0.45 - 0.25 x skill), else a quarter-turn break, 1.5-2.5 s
+  of jinks, a half loop, or with skill over 0.4 a kick-stop; flown to its end; the next throw 2.5-4 s after.
+  (4) Behind its target (the target's nose over 100 degrees off it, its own within 30, inside 400) it matches
+  the target's speed (+0xCC) and keeps 150 off.  (5) Its armour under 0.40 - 0.25 x skill of its best, it runs:
+  a minute at most or 1,800 away, then back to the fight, and not again for five minutes; its target is kept.
+* **Measured natively** (the recorder `!p2brain=<name>`: ten lines a second a ship, a line a shot, a break, a
+  hit on our ship; scratch ai/sum.py), two pirates set on our ship for a minute, one run each: our ship parked --
+  the game with the break-off alone 11% of its bolts with the nose within 10 degrees of us (median 65), 0 damage
+  calls on us, 86 breaks; the brain 84%, 28 calls, 26 breaks.  Our ship turned at the nearest pirate, guns held
+  down -- the game as shipped 27%, 53 calls; the brain 73%, 21 calls.  The rig's aim has no lead: what it takes off
+  the pirates (113 as shipped, 0 with the brain) says little.  Rig aids: `!p2brain`, `!p2spawnrel`, `!p2hunt`,
+  `!p2aim`.
+
 ## 6. On the page (web/gamefiles.js `priv2`, tag PV2)
 
 GOG's installer's two files dropped together; the films (122 .TGV, 1,459 MB) go to the browser's own storage as they

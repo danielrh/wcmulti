@@ -562,12 +562,16 @@ void aim_frame() {
     }
 }
 
-void break_off(int i) {
+FILE *g_brainFile = NULL;      // (the rigs' recorder of a fight: brain_frame)
+void brain_event(const char *what, int slot) {
+    if (g_brainFile) fprintf(g_brainFile, "%s,%.2f,%d\n", what, PIC_FullIndex() / 1000., slot);
+}
+bool break_off(int i, float near = kBreakNear, float ahead = kBreakAhead) {
     const Bit32u o = obj(i);
     const int type = r16(o), me = (int)r32(S() + kPlayerIndex);
-    if (i == me || !is_ship_type(type) || puppet_of_slot(i) >= 0 || (r16(o + kObjFlags) & 0x20) || (Bit16s)r16(o + 0x48) == 0x90) return;
+    if (i == me || !is_ship_type(type) || puppet_of_slot(i) >= 0 || (r16(o + kObjFlags) & 0x20) || (Bit16s)r16(o + 0x48) == 0x90) return false;
     const Bit32u node = r32(o + kObjNode);
-    if (!ram(node, 0x60)) return;
+    if (!ram(node, 0x60)) return false;
     const double now = PIC_FullIndex();
     Break &b = g_break[i];
     if (now < b.until) {
@@ -576,7 +580,7 @@ void break_off(int i) {
         wf(o + 0xC0, turning ? b.pitch : 0);
         wf(o + 0xC4, 0);
         wf(o + 0xC8, turning ? b.yaw : 0);
-        return;
+        return true;
     }
     float pos[3], x[3], y[3], f[3];
     for (int k = 0; k < 3; k++) {
@@ -613,16 +617,17 @@ void break_off(int i) {
     }
     if (with < 0) {
         b.lastWith = -1;
-        return;
+        return false;
     }
     // (how fast it closes: by the last frame's distance to the same ship, 1/40 s ago or so)
     float closing = 0;
     if (b.lastWith == with && b.lastDist > best) closing = (b.lastDist - best) * 40.0f;
     b.lastWith = with;
     b.lastDist = best;
-    if (best > kBreakNear && best > closing * kBreakAhead) return;
-    if (closing <= 0 && best > kBreakNear * 0.5f) return;
+    if (best > near && best > closing * ahead) return false;
+    if (closing <= 0 && best > near * 0.5f) return false;
     b.until = now + kBreakMs;
+    brain_event("B", i);
     b.turnUntil = now + kBreakTurnMs;
     b.yaw = bx >= 0 ? 1.0f : -1.0f;         // (the other to the right: left; +0xC8 positive turns left)
     b.pitch = by >= 0 ? -1.0f : 1.0f;       // (the other above: down; +0xC0 positive pitches up)
@@ -630,6 +635,246 @@ void break_off(int i) {
     wf(o + 0xC0, b.pitch);
     wf(o + 0xC4, 0);
     wf(o + 0xC8, b.yaw);
+    return true;
+}
+
+// The pilots' brains (the user, 2026-12-23: "in the original priv 2 the enemies weren't fun to dogfight.  But wc1 and
+// privateer 1 were both excellent fun.  Can we see if we can make the brains mod like wc1 or priv 1.  We also don't
+// want to make them too easy.  The flinch to avoid collision might do that", "So we may need to make up in other
+// maneuvers").  The game's pilots run scripts (SPACE.IFF's FORM MAN_: +0x48 the script, +0x4A its instruction;
+// docs/privateer2.md, 5a): a fighter with a target flies script 96 or 154 -- straight at it, firing by dice with no
+// look at its aim, through it, then a canned break, weave or dive that looks at nothing.  With the brain a fighter
+// that has a target is kept in its script's firing pass (the game steers and its dice fire) and between the
+// script and the movement the layer has its say, as Wing Commander's pilots did:
+//   - it fires only with its nose on the target (the game's own "guns held" bit, +0x106 bit 2);
+//   - it breaks off a collision later, by its skill, and then turns tight back or extends and returns;
+//   - with the target's nose on it and its own not on the target -- or struck so -- it SOMETIMES jinks: hard
+//     turns, a new way every half second or so, at times a kick-stop that lets the pursuer pass;
+//   - behind its target it matches the target's speed and stays there;
+//   - badly hurt it runs: a minute at most (or 1,800 away), then back to the fight, and not again for five.
+// Skill (0.2..1) grows with the player's own standing (d:0x121F38, 0..15, as the game's dice do) and differs a
+// little by ship.  WCP2RAM=classic: none of it.
+enum { kBrainPass, kBrainExtend, kBrainTurn, kBrainEvade, kBrainFlee };
+struct Brain {
+    int state;
+    double until, since, segUntil, threatSince, clearSince, fleeUntil, noFleeUntil, noEvadeUntil;
+    int kind;
+    float pitch, yaw, roll, throttle, full, skill;
+    int bestArmour, lastHull, depth96, depth154;
+    bool held, was;
+    char reg[13];
+};
+Brain g_brain[kObjCount];
+unsigned g_brainRand = 12345;
+float brain_rand() { g_brainRand = g_brainRand * 1664525u + 1013904223u; return (float)((g_brainRand >> 8) & 0xFFFF) / 65536.f; }
+unsigned g_brainStates[5] = { 0, 0, 0, 0, 0 };
+void brain_hold(Bit32u o, Brain &b, bool hold) {
+    // (the guns held: ours to give back only if ours)
+    if (hold && !b.held && !(r16(o + kObjFlags) & 4)) { w16(o + kObjFlags, (Bit16u)(r16(o + kObjFlags) | 4)); b.held = true; }
+    else if (!hold && b.held) { w16(o + kObjFlags, (Bit16u)(r16(o + kObjFlags) & ~4)); b.held = false; }
+}
+void brain_steer(Bit32u o, const float *rel, const float *x, const float *y, const float *f, bool away) {
+    // (as the game steers: the way to go in the ship's own frame, yaw against its right, pitch with its up, gain 4)
+    float rx = 0, ry = 0, rz = 0, len = 0;
+    for (int k = 0; k < 3; k++) { const float d = away ? -rel[k] : rel[k]; rx += d * x[k]; ry += d * y[k]; rz += d * f[k]; len += d * d; }
+    len = sqrtf(len);
+    if (len < 1) return;
+    float yaw = -4.f * rx / len, pitch = 4.f * ry / len;
+    if (rz < 0 && fabsf(rx) < 0.2f * len && fabsf(ry) < 0.2f * len) yaw = 1;      // (dead astern: round to the left)
+    wf(o + 0xC0, std::max(-1.f, std::min(1.f, pitch)));
+    wf(o + 0xC4, 0);
+    wf(o + 0xC8, std::max(-1.f, std::min(1.f, yaw)));
+}
+// (the guns' dice: the game fires on one frame in 23 - 2 x L0, L0 the first word of the standing's row at
+// d:0xA7C34 -- 2 for a beginner, 10 from the sixth standing on.  A pilot that fires only with its nose on the target
+// fires far less often than one that fires all the time: its dice are three steps better, 10 at most.)
+Bit32s g_brainDice[16];
+bool g_brainDiced[16];
+void brain_dice() {
+    const int level = std::max(0, std::min(15, (int)r32(Dt(0x121F38))));
+    const Bit32u at = Dt(0xA7C34) + 20 * (Bit32u)level;
+    if (g_breakOff && !g_brainDiced[level]) {
+        g_brainDice[level] = (Bit32s)r32(at);
+        if (g_brainDice[level] < 0 || g_brainDice[level] > 10) return;      // (not the table we read)
+        g_brainDiced[level] = true;
+        w32(at, (Bit32u)std::min(10, g_brainDice[level] + 3));
+    } else if (!g_breakOff) {
+        for (int l = 0; l < 16; l++) if (g_brainDiced[l]) { w32(Dt(0xA7C34) + 20 * (Bit32u)l, (Bit32u)g_brainDice[l]); g_brainDiced[l] = false; }
+    }
+}
+void brain_move(int i) {
+    const Bit32u o = obj(i);
+    const int type = (Bit16s)r16(o), me = (int)r32(S() + kPlayerIndex);
+    Brain &b = g_brain[i];
+    const int script = (Bit16s)r16(o + 0x48), t = (Bit16s)r16(o + kObjTarget);
+    const bool fighter = i != me && is_ship_type(type) && puppet_of_slot(i) < 0 && !(r16(o + kObjFlags) & 0x20) && script != 0x90;
+    const bool attack = script == 96 || script == 154 || script == 106 || (script >= 156 && script <= 158) || (script >= 162 && script <= 166);
+    const Bit32u node = r32(o + kObjNode), tn = fighter && t >= kFirstShip && t < kObjCount && r16(obj(t)) ? r32(obj(t) + kObjNode) : 0;
+    if (!fighter || !attack || !ram(node, 0x60) || !ram(tn, 0x60) || memcmp(b.reg, MemBase + o + 4, 12)) {
+        // (not ours to fly: its guns given back; a new ship in the slot starts anew)
+        if (fighter) brain_hold(o, b, false);
+        const bool held = b.held;
+        if (!fighter || memcmp(b.reg, MemBase + o + 4, 12)) {
+            memset(&b, 0, sizeof b);
+            if (fighter && ram(o + 4, 12)) memcpy(b.reg, MemBase + o + 4, 12);
+            b.held = fighter && held;
+            brain_hold(o, b, false);
+        }
+        if (!fighter || !attack || !ram(node, 0x60) || !ram(tn, 0x60)) { break_off(i); return; }
+    }
+    const double now = PIC_FullIndex();
+    if (!b.was) {
+        b.was = true;
+        const float level = (float)std::max(0, std::min(15, (int)r32(Dt(0x121F38)))) / 15.f;
+        b.skill = 0.2f + 0.6f * level + 0.2f * brain_rand();
+        b.state = kBrainPass;
+    }
+    // where the target is, and how the two stand
+    float pos[3], x[3], y[3], f[3], rel[3], tf[3], d2 = 0, ahead = 0, tAhead = 0;
+    for (int k = 0; k < 3; k++) {
+        pos[k] = rf(node + kNodePos + 4 * k);
+        x[k] = rf(node + kNodeMatrix + 4 * k);
+        y[k] = rf(node + kNodeMatrix + 12 + 4 * k);
+        f[k] = -rf(node + kNodeMatrix + 24 + 4 * k);
+        tf[k] = -rf(tn + kNodeMatrix + 24 + 4 * k);
+        rel[k] = rf(tn + kNodePos + 4 * k) - pos[k];
+        d2 += rel[k] * rel[k];
+        ahead += rel[k] * f[k];
+        tAhead -= rel[k] * tf[k];
+    }
+    const float dist = std::max(1.f, sqrtf(d2));
+    const float off = acosf(std::max(-1.f, std::min(1.f, ahead / dist))) * 57.29578f;      // our nose off the target
+    const float aspect = acosf(std::max(-1.f, std::min(1.f, tAhead / dist))) * 57.29578f;  // the target's nose off us
+    const float s = b.skill;
+    b.full = std::max(b.full, rf(o + 0xB0));
+    // (the script kept in its firing pass: the canned break, weave and dive are ours now)
+    const int stage = (Bit16s)r16(o + 0x4A), depth = (Bit16s)r16(o + 0x4C);
+    if (script == 96) {
+        if (stage >= 13 && stage <= 20) b.depth96 = depth;
+        else if (stage >= 21 && b.depth96) { w16(o + 0x4A, 13); w16(o + 0x4C, (Bit16u)b.depth96); }
+    } else if (script == 154) {
+        if (stage >= 13 && stage <= 21) b.depth154 = depth;
+        else if (stage >= 22 && b.depth154) { w16(o + 0x4A, 14); w16(o + 0x4C, (Bit16u)b.depth154); }
+    }
+    // hurt: struck this frame; badly hurt: runs
+    int hull = 0, armour = 0;
+    for (int k = 0; k < 4; k++) hull += (Bit16s)r16(o + kObjHull + 2 * k), armour += (Bit16s)r16(o + kObjHull + 8 + 2 * k);
+    hull += armour;
+    const bool struck = b.lastHull && hull < b.lastHull;
+    b.lastHull = hull;
+    b.bestArmour = std::max(b.bestArmour, armour);
+    // (the user: "Worried the run will cause it to be undefeatable but still block jump.  Maybe the run timer is 1
+    // minute and it can't run for 5": it runs a minute at most, comes back to fight, and does not run again for five)
+    if (b.state != kBrainFlee && now > b.noFleeUntil && armour < (int)(b.bestArmour * (0.40f - 0.25f * s))) {
+        b.state = kBrainFlee;
+        b.fleeUntil = now + 60000;
+        g_brainStates[kBrainFlee]++;
+        brain_event("R", i);
+    }
+    // threatened: the target's nose on us, near, and ours not on it
+    const bool threat = aspect < 14 && dist < 450 && off > 50;
+    if (!threat) b.threatSince = now;
+    if (aspect < 35) b.clearSince = now;
+    // (the user, of the first cut, which evaded every time: "I think the evading may be too strong.  Maybe we can do
+    // a rule that they only evade sometimes", and "How does wing commander and privateer deal with occasional
+    // dodging": as Wing Commander's pilots -- read in its code, retrovega/tests/wc1/README.md --, who pick a
+    // manoeuvre from their class's table only when the last has run out, by the situation, and whose rows for
+    // "hit" and "tailed" say "nothing new" more often than not.  Here: struck with its nose off the target, or
+    // tailed (the target's nose on it), a pilot throws once: nothing new (hit: 0.75 to 0.4 by skill; tailed: 0.45
+    // to 0.2), else a break of a quarter turn, a string of jinks, a half loop, or (the better pilots) a
+    // kick-stop; the manoeuvre is flown to its end, and the next throw comes 2.5 s after that at the soonest)
+    if ((b.state == kBrainPass || b.state == kBrainTurn || b.state == kBrainExtend) && now > b.noEvadeUntil) {
+        const bool tailed = threat && now - b.threatSince > 900 - 600 * s, hit = struck && off > 40;
+        if (tailed || hit) {
+            const float nothing = tailed ? 0.45f - 0.25f * s : 0.75f - 0.35f * s;
+            if (brain_rand() < nothing) {
+                b.noEvadeUntil = now + 2500 + 1500 * brain_rand();
+                brain_event("e", i);
+            } else {
+                const float r = brain_rand();
+                b.kind = r < 0.35f ? 0 : r < 0.65f ? 1 : r < 0.85f || s < 0.4f ? 2 : 3;      // break, jinks, half loop, kick-stop
+                b.state = kBrainEvade;
+                b.until = now + (b.kind == 0 ? 1500 : b.kind == 1 ? 1500 + 1000 * brain_rand() : b.kind == 2 ? 1700 : 1600);
+                b.since = now;
+                b.segUntil = 0;
+                b.yaw = brain_rand() < 0.5f ? 1.f : -1.f;
+                b.roll = brain_rand() < 0.5f ? 1.f : -1.f;
+                b.noEvadeUntil = b.until + 2500 + 1500 * brain_rand();
+                g_brainStates[kBrainEvade]++;
+                brain_event("E", i);
+            }
+        }
+    }
+    // its guns: only with its nose on the target
+    brain_hold(o, b, !(off < 16 - 9 * s && dist < 520) || b.state == kBrainFlee || b.state == kBrainEvade);
+    switch (b.state) {
+    case kBrainFlee:
+        if (dist > 1800 || now > b.fleeUntil) { b.state = kBrainTurn; b.until = now + 2500; b.noFleeUntil = now + 300000; brain_event("r", i); break; }
+        brain_steer(o, rel, x, y, f, true);
+        if (b.full > 0) wf(o + 0xB0, b.full);
+        return;
+    case kBrainEvade: {
+        // (flown to its end, whatever the pursuer does)
+        if (now > b.until) { b.state = kBrainTurn; b.until = now + 2500; break; }
+        const double in = now - b.since;
+        float pitch = 0, yaw = 0, roll = 0, throttle = 1;
+        if (b.kind == 0) {                          // a break: hard over a quarter turn, then straight on
+            if (in < 900) yaw = b.yaw, roll = b.roll * 0.5f;
+        } else if (b.kind == 1) {                   // jinks: a new way every half second or so
+            if (now > b.segUntil) {
+                b.segUntil = now + 450 + 450 * brain_rand();
+                b.yaw = brain_rand() < 0.5f ? 1.f : -1.f;
+                b.pitch = (brain_rand() < 0.5f ? 1.f : -1.f) * (0.5f + 0.5f * brain_rand());
+                b.roll = brain_rand() < 0.5f ? 1.f : -1.f;
+            }
+            pitch = b.pitch; yaw = b.yaw; roll = b.roll;
+        } else if (b.kind == 2) {                   // a half loop: up and over
+            pitch = 1;
+        } else {                                    // a kick-stop: the pursuer goes by; then hard over and away
+            if (in < 900) throttle = 0.15f; else yaw = b.yaw;
+        }
+        wf(o + 0xC0, pitch);
+        wf(o + 0xC4, roll);
+        wf(o + 0xC8, yaw);
+        if (b.full > 0) wf(o + 0xB0, b.full * throttle);
+        return;
+    }
+    case kBrainExtend:
+        // (straight on and away, rolling; then round)
+        if (now > b.until) { b.state = kBrainTurn; b.until = now + 2500; break; }
+        wf(o + 0xC0, 0);
+        wf(o + 0xC4, b.roll);
+        wf(o + 0xC8, 0);
+        if (b.full > 0) wf(o + 0xB0, b.full);
+        return;
+    case kBrainTurn:
+        // (round to the target, throttled back for the tighter turn)
+        if (off < 25 || now > b.until) { b.state = kBrainPass; break; }
+        brain_steer(o, rel, x, y, f, false);
+        if (b.full > 0) wf(o + 0xB0, b.full * 0.55f);
+        return;
+    }
+    if (b.state != kBrainPass) return;
+    // the pass: the game steers and fires.  A collision broken off later the better the pilot; after it, a tight turn
+    // back or an extension
+    const bool breaking = g_break[i].until > now;
+    if (break_off(i, 150.f - 60.f * s, 0.75f - 0.25f * s)) {
+        if (!breaking) return;
+        return;
+    }
+    if (breaking) return;
+    if (g_break[i].until && g_break[i].until <= now && g_break[i].until > now - 200) {
+        g_break[i].until = 0;
+        if (brain_rand() < 0.3f + 0.5f * s) { b.state = kBrainTurn; b.until = now + 2500; }
+        else { b.state = kBrainExtend; b.until = now + 1200 + 1000 * brain_rand(); b.roll = brain_rand() < 0.5f ? 1.f : -1.f; }
+        g_brainStates[b.state]++;
+        return;
+    }
+    // behind its target: its speed matched, the place kept
+    if (s > 0.3f && aspect > 100 && off < 30 && dist < 400 && b.full > 0) {
+        const float want = rf(obj(t) + 0xCC) + (dist - 150.f) * 0.6f;
+        wf(o + 0xB0, std::max(0.2f * b.full, std::min(b.full, want)));
+    }
 }
 
 void near_frame() {
@@ -877,6 +1122,50 @@ void cockpit_frame() {
         }
         g_wallThis++;
         g_wallFrames++;
+    }
+}
+// The rigs' recorder of a fight (!p2brain=<name>: WCNET_DUMP_DIR/<name>.csv; !p2brain alone ends it): ten times a
+// second a line for every real ship but ours -- where it is from us, how its nose and ours stand, its speed, what
+// its strategy asks of it -- and a line at each shot and each break-off.  For reading how the game's pilots fight.
+float g_brainPos[kObjCount][3];
+double g_brainAt[kObjCount], g_brainNext = 0;
+void brain_frame() {
+    if (!g_brainFile) return;
+    const double now = PIC_FullIndex();
+    if (now < g_brainNext) return;
+    g_brainNext = now + 100;
+    const int me = (int)r32(S() + kPlayerIndex);
+    const Bit32u mn = r32(obj(me) + kObjNode);
+    if (!ram(mn, 0x60)) return;
+    float mp[3], mf[3];
+    for (int k = 0; k < 3; k++) mp[k] = rf(mn + kNodePos + 4 * k), mf[k] = -rf(mn + kNodeMatrix + 24 + 4 * k);
+    for (int i = kFirstShip + 1; i < kObjCount; i++) {
+        const Bit32u o = obj(i);
+        const int type = (Bit16s)r16(o);
+        if (i == me || !type || !is_ship_type(type) || puppet_of_slot(i) >= 0) continue;
+        const Bit32u n = r32(o + kObjNode);
+        if (!ram(n, 0x60)) continue;
+        float p[3], f[3], d2 = 0, toMe = 0, fromMe = 0, moved = 0;
+        for (int k = 0; k < 3; k++) {
+            p[k] = rf(n + kNodePos + 4 * k);
+            f[k] = -rf(n + kNodeMatrix + 24 + 4 * k);
+            const float d = mp[k] - p[k];
+            d2 += d * d; toMe += d * f[k]; fromMe -= d * mf[k];
+            const float m = p[k] - g_brainPos[i][k];
+            moved += m * m;
+            g_brainPos[i][k] = p[k];
+        }
+        const float dist = sqrtf(d2);
+        const double dt = now - g_brainAt[i];
+        g_brainAt[i] = now;
+        int sh = 0, ar = 0;
+        for (int k = 0; k < 4; k++) sh += (Bit16s)r16(o + kObjHull + 2 * k), ar += (Bit16s)r16(o + kObjHull + 8 + 2 * k);
+        // S: time, slot, type, clan, target, strategy, stage, distance, its nose off us (degrees), our nose off it,
+        // speed (units a second), throttle wanted, pitch, roll, yaw wanted, shields, armour
+        fprintf(g_brainFile, "S,%.2f,%d,%d,%d,%d,%d,%d,%.0f,%.0f,%.0f,%.1f,%.2f,%.3f,%.3f,%.3f,%d,%d\n", now / 1000., i, type, (int)(Bit16s)r16(o + kObjClan),
+                (int)(Bit16s)r16(o + kObjTarget), (int)(Bit16s)r16(o + 0x48), (int)(Bit16s)r16(o + 0x4A), dist,
+                dist > 1 ? acosf(std::max(-1.f, std::min(1.f, toMe / dist))) * 57.29578f : 0, dist > 1 ? acosf(std::max(-1.f, std::min(1.f, fromMe / dist))) * 57.29578f : 0,
+                dt > 1 && dt < 1000 ? sqrtf(moved) * 1000. / dt : 0., rf(o + 0xB0), rf(o + 0xC0), rf(o + 0xC4), rf(o + 0xC8), sh, ar);
     }
 }
 double p2_cockpit_ms() { return PIC_FullIndex(); }
@@ -2110,6 +2399,8 @@ void p2_check_hooks(Bit32u eip) {
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
         cockpit_frame();
+        brain_dice();
+        brain_frame();
         puppets_frame();
         near_frame();
         aim_frame();
@@ -2183,7 +2474,7 @@ void p2_check_hooks(Bit32u eip) {
     }
     if (eip == C(kMove)) {
         const int i = (int)reg_edi;
-        if (g_breakOff && i >= kFirstShip && i < kObjCount) break_off(i);
+        if (g_breakOff && i >= kFirstShip && i < kObjCount) brain_move(i);
         if (i >= kFirstShip && i < kObjCount && g_steerType && r16(obj(i)) == g_steerType && PIC_FullIndex() < g_steerUntil) {
             for (int k = 0; k < 3; k++) wf(obj(i) + 0xC0 + 4 * k, g_steer[k]);
         }
@@ -2192,6 +2483,7 @@ void p2_check_hooks(Bit32u eip) {
     if (eip == C(kFire)) {
         // (a real ship of ours fires: told; a copy's bolt is our own call)
         const int shooter = (int)reg_edx;
+        brain_event("F", shooter);
         if (shooter >= kFirstShip && shooter < kObjCount && puppet_of_slot(shooter) < 0 && g_shotsOut.size() < 256) {
             P2ShotEv ev;
             ev.reg = reg_of(shooter);
@@ -2207,6 +2499,7 @@ void p2_check_hooks(Bit32u eip) {
         // is ours to tell, as a bolt is; and a copy of a missile strikes nothing.
         if (g_inCall && g_call.fn == C(kDamage)) return;        // (a hit told to us, taken now)
         const int target = (int)reg_edx;
+        if (target == (int)r32(S() + kPlayerIndex)) brain_event("H", target);
         // (the bumps counted: the two calls of the ships' collisions, 0x392ED and 0x3933A; ours: with our own ship)
         if (r32(reg_esp) == C(kBumpRetA) || r32(reg_esp) == C(kBumpRetB)) {
             g_bumps++;
@@ -2378,6 +2671,14 @@ bool p2_script_item(const std::string &item, double t) {
     }
     if (item.compare(0, 8, "!p2weak=") == 0) {
         g_weakType = atoi(item.c_str() + 8);        // !p2weak=<type>: the real ships of that type kept at one point of shields and armour
+        return true;
+    }
+    if (item.compare(0, 8, "!p2brain") == 0) {
+        if (g_brainFile) fclose(g_brainFile), g_brainFile = NULL;
+        if (item.size() > 9) {
+            const char *dir = getenv("WCNET_DUMP_DIR");
+            g_brainFile = fopen((std::string(dir && dir[0] ? dir : ".") + "/" + item.substr(9) + ".csv").c_str(), "w");
+        }
         return true;
     }
     if (item.compare(0, 8, "!p2hunt=") == 0) {
