@@ -781,6 +781,8 @@ bool p2_local(P2Local *out) {
     return true;
 }
 
+const char *kil_word(int type);
+bool kil_named(const std::string &reg, const char *word);
 void p2_own_objects(std::vector<P2Obj> &out) {
     out.clear();
     if (!g_found || PIC_FullIndex() - g_lastFrameMs >= 1500) return;
@@ -800,6 +802,8 @@ void p2_own_objects(std::vector<P2Obj> &out) {
             bool notOurs = false;
             for (size_t k = 0; k < g_ended.size() && !notOurs; k++) notOurs = g_ended[k].reg == b.reg;
             if (notOurs) continue;
+            // (a Kilrathi ship is told by the name we give it, a frame after it is made: not by its first)
+            if (kil_word(type) && b.reg.compare(0, 8, "DERELICT") != 0 && !kil_named(b.reg, kil_word(type))) continue;
             b.dying = (r16(o + kObjFlags) & 0x20) != 0;
             if (!g_makingReg.empty() && b.reg == g_makingReg && puppet_of_slot(i) < 0 && g_inCall) continue;
             b.type = type;
@@ -1404,7 +1408,7 @@ void kil_convoy_frame() {
 // The derelict (the user: "I also like the idea of the derelict"): a dead transport lying where it was left, cargo
 // and wreckage adrift about it; nobody's enemy, no strategy, turning slowly
 static const float kDerelictPlace[3] = { 620.f, -140.f, -760.f };
-void kil_derelict(const float *place = kDerelictPlace) {
+void kil_derelict(const float *place = kDerelictPlace, bool hull = true) {
     const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
     // (a fixed place of the nav: 16 * origin + place is the same for every pilot)
     // (the origin is the nav's own place of the map, in sixteens, and whoever comes to a nav comes 70 of them off it
@@ -1417,7 +1421,9 @@ void kil_derelict(const float *place = kDerelictPlace) {
     }
     (void)node;
     g_derelict.clear();
-    kil_spawn(kTransportType, 1, g_derelictAt, 2);
+    // (the hull is the game's that makes the nav's traffic, shown to the others; the containers each game's own, as
+    // every pod is)
+    if (hull) kil_spawn(kTransportType, 1, g_derelictAt, 2);
     // (its cargo adrift about it: the game's own containers)
     static const int things[12] = { 85, 87, 89, 86, 85, 89, 88, 86, 87, 85, 89, 88 };
     for (int k = 0; k < 12 && g_calls.size() < 40; k++) {
@@ -1431,7 +1437,18 @@ void kil_derelict(const float *place = kDerelictPlace) {
     wclog(1, "Privateer 2: the Kilrathi derelict at nav %d", g_kilNav);
 }
 void kil_derelict_frame() {
-    if (g_derelict.empty()) return;
+    if (g_derelict.empty()) {
+        // (another game's derelict ours now -- the nav's traffic taken over: held where it lies)
+        for (int i = kFirstShip; i < kObjCount; i++) {
+            if ((Bit16s)r16(obj(i)) != kTransportType || puppet_of_slot(i) >= 0 || reg_of(i).compare(0, 8, "DERELICT") != 0) continue;
+            const Bit32u n = r32(obj(i) + kObjNode);
+            if (!ram(n, 0x60)) continue;
+            for (int k = 0; k < 3; k++) { g_derelictAt[k] = rf(n + kNodePos + 4 * k); g_derelictOrigin[k] = (int)r32(S() + kOrigin + 4 * k); }
+            g_derelict = reg_of(i);
+            break;
+        }
+        if (g_derelict.empty()) return;
+    }
     const int slot = slot_of_reg(g_derelict);
     if (slot < 0) { g_derelict.clear(); return; }
     const Bit32u node = r32(obj(slot) + kObjNode);
@@ -1467,9 +1484,9 @@ void kil_frame() {
     kil_derelict_frame();
     if (g_kilDone || PIC_FullIndex() - g_kilAt < 5000) return;
     g_kilDone = true;
-    if (!g_trafficOn) return;
     // (the derelict lies at nav 198; a convoy may be passing a lane's nav, far off)
-    if (nav == 198) kil_derelict();
+    if (nav == 198) kil_derelict(kDerelictPlace, g_trafficOn);
+    if (!g_trafficOn) return;
     if (rand() % 100 < kil_convoy_chance(nav)) {
         const int krant = rand() % 100 < 40 ? 1 : 0;
         kil_convoy(rand() % 100 < 30 ? 2 : 1, 2, krant, 1450.f + (float)(rand() % 300));
