@@ -402,6 +402,13 @@ cockpit.  Should we shift it down or change the viewport in this mode".
   V held (the user: "are there unused hotkeys we could have the users hold to read text or zoom in on it
   somehow"; the game has no I, K, L, P, U or V -- the keys' list at defkey.com): the target and what the right
   screen holds at the game's own size on a darkened ground at each side of the glass.  The page's keys say so.
+  The game's own screens over a flight (Alt+H the hotkeys, Alt+D the diary, Alt+O the options, Alt+N the map; the
+  user: "Let's fix d and other utility keys that make bring up displays or guides like checking the email") run
+  no flight frames: the cockpit goes off them within half a second (it stood a second and a half), and they show
+  whole (seen on the page: the hotkeys).  D is OUR ship's shields' picture (cyan, 388,384: the small screen's);
+  the red one beside the target's box (142,384) is the TARGET's and stands beside its drawing on the left screen;
+  the damage's list of lines comes only at times (not found what brings it).  The rigs' `!frame` gives a black
+  picture of those screens (it is taken before they are drawn): `!shot` or the page's own picture shows them.
   The bars: all across the very top, the two from under the radar one each side of the speed's (the user: "center
   under the crosshairs is too distracting for play", "we can push all the bars across the very top").
 

@@ -881,8 +881,10 @@ void cockpit_frame() {
 }
 double p2_cockpit_ms() { return PIC_FullIndex(); }
 bool p2_cockpit_view(P2CockpitState *st) {
-    // (a flight's frame in the last second and a half: a slow machine's long frame is still the flight)
-    if (!g_found || !g_cockpitOn || PIC_FullIndex() - g_lastFrameMs > 1500) return false;
+    // (a flight's frame in the last half second: the game's own screens over a flight -- the hotkeys, the diary, the
+    // options, the map -- run no flight frames, and the cockpit must be off them at once; a slow machine's long
+    // frame is still the flight)
+    if (!g_found || !g_cockpitOn || PIC_FullIndex() - g_lastFrameMs > 500) return false;
     const int me = (int)r32(S() + kPlayerIndex);
     if (me < kFirstShip || me >= kObjCount) return false;
     const Bit32u mn = r32(obj(me) + kObjNode), cn = r32(obj(kFirstShip) + kObjNode);

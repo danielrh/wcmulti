@@ -432,7 +432,9 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
     // (the user: the speed "into the smaller windows", "the two largest displays could show the target ship", "the
     // shield display probably needs a smaller window and to be scaled", "some things can float in space too....
     // maybe things like the gun meter that already looks like it has a bevel")
-    (g_shield2.lit(ri, gi, bi) > g_shield.lit(ri, gi, bi) ? g_shield2 : g_shield).put(pixels, pitch, ri, gi, bi, art.shield, 1, false);
+    // (our own ship and its shields -- the D key's, 388,384 -- on the small screen; the one beside the target's box,
+    // 142,384, is the target's and goes with it)
+    g_shield2.put(pixels, pitch, ri, gi, bi, art.shield, 1, false);
     static bool target = false;
     if (!g_ttext.same) target = g_ttext.lit(ri, gi, bi) > 40;
     // (the windows open, the latest first: the right screen's unless a comm's picture has it, then the left's
@@ -446,8 +448,13 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
     if (target) {
         // (the target: its lines at their own size when the screen is wide and tall enough, its drawing over them)
         const int room = art.left[3] >= g_ttext.h + 26 && art.left[2] >= g_ttext.w + 2 ? g_ttext.h + 2 : art.left[3] * 42 / 100;
-        const int upper[4] = { art.left[0], art.left[1], art.left[2], art.left[3] - room }, lower[4] = { art.left[0], art.left[1] + art.left[3] - room, art.left[2], room };
+        const int lower[4] = { art.left[0], art.left[1] + art.left[3] - room, art.left[2], room };
+        // (its drawing, and its shields' picture beside it when the game shows one)
+        const bool theirs = g_shield.lit(ri, gi, bi) > 400;
+        const int half = theirs ? art.left[2] * 55 / 100 : art.left[2];
+        const int upper[4] = { art.left[0], art.left[1], half, art.left[3] - room }, beside[4] = { art.left[0] + half, art.left[1], art.left[2] - half, art.left[3] - room };
         g_twire.put(pixels, pitch, ri, gi, bi, upper, 1, false);
+        if (theirs) g_shield.put(pixels, pitch, ri, gi, bi, beside, 1, false);
         g_ttext.put(pixels, pitch, ri, gi, bi, lower, 0, false);
     } else if (next < nwin) g_win[shown[next++]].put(pixels, pitch, ri, gi, bi, art.left, 1, false);
     if (g_read) {
