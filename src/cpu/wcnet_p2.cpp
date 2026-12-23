@@ -789,7 +789,79 @@ double g_markX = 0, g_markY = 0;
 // camera (object 29) where the player's ship is, looking its way -- the chase and the other views stay bare.
 bool g_cockpitOn = true;
 int variant_owned_ship();
-bool p2_cockpit_view(int *ship) {
+float g_speedUnit = 0.111f;    // (the dealer's speed figure in units a second: measured, a Straith's 350 is 39 a second -- VELOCITY 200 --, its afterburner 76)
+enum { kDealer = 0xA7E7C, kDealerRow = 0x54, kOwnShip = 0x121F40 };
+// (what the cockpit's moving parts show, gathered at each of the flight's frames: cockpit_frame)
+int g_stickX = 0, g_stickY = 0, g_hullBest = 0, g_hullNow = 0, g_shieldBest = 0, g_shieldNow = 0;
+double g_stickXMs = -1e9, g_stickYMs = -1e9, g_hurtMs = -1e9, g_speedMs = 0;
+float g_prevMat[9], g_prevPos[3], g_speed = 0;
+bool g_prevOk = false, g_lockOn = false;
+int g_wallFrames = 0, g_wallWorst = 0, g_wallSecs = 0, g_wallThis = 0;
+double g_wallStart = 0, g_wallSec = 0, g_wallEmu = 0;
+double p2_wall_ms();
+inline double wall_ms() { return p2_wall_ms(); }
+void cockpit_frame() {
+    const int me = (int)r32(S() + kPlayerIndex);
+    if (me < kFirstShip || me >= kObjCount) { g_prevOk = false; return; }
+    const Bit32u mn = r32(obj(me) + kObjNode);
+    if (!ram(mn, 0x60)) { g_prevOk = false; return; }
+    float mat[9], pos[3];
+    for (int k = 0; k < 9; k++) mat[k] = rf(mn + kNodeMatrix + 4 * k);
+    for (int k = 0; k < 3; k++) pos[k] = rf(mn + kNodePos + 4 * k);
+    const double now = PIC_FullIndex();
+    if (g_prevOk) {
+        // (the ship's turning since the last frame: its nose's new way along its old right and its old up)
+        float yaw = 0, pitch = 0, d = 0;
+        for (int k = 0; k < 3; k++) {
+            yaw += mat[6 + k] * g_prevMat[k];
+            pitch += mat[6 + k] * g_prevMat[3 + k];
+            const float v = pos[k] - g_prevPos[k];
+            d += v * v;
+        }
+        // (the matrix's third row is the tail's way: the nose's is its opposite)
+        yaw = -yaw; pitch = -pitch;
+        const float kTurn = 0.004f;
+        if (yaw > kTurn) g_stickX = 1, g_stickXMs = now; else if (yaw < -kTurn) g_stickX = -1, g_stickXMs = now;
+        else if (now - g_stickXMs > 120) g_stickX = 0;
+        if (pitch > kTurn) g_stickY = 1, g_stickYMs = now; else if (pitch < -kTurn) g_stickY = -1, g_stickYMs = now;
+        else if (now - g_stickYMs > 120) g_stickY = 0;
+        // (its speed, units a second, smoothed; a nav's new origin moves every place at once: left out)
+        const double dt = now - g_speedMs;
+        if (dt > 1 && dt < 500 && d < 400.f * 400.f) g_speed += (float)(sqrtf(d) * 1000. / dt - g_speed) * 0.2f;
+    }
+    g_speedMs = now;
+    memcpy(g_prevMat, mat, sizeof mat);
+    memcpy(g_prevPos, pos, sizeof pos);
+    g_prevOk = true;
+    // (the hull: hurt when it is under the best this flight has seen; new for five seconds after it falls)
+    // (kObjHull: four words of shields, four of armour)
+    int hull = 0, shield = 0;
+    for (int k = 0; k < 4; k++) shield += (Bit16s)r16(obj(me) + kObjHull + 2 * k), hull += (Bit16s)r16(obj(me) + kObjHull + 8 + 2 * k);
+    if (hull > g_hullBest || g_frames < 3) g_hullBest = hull;
+    if (shield > g_shieldBest || g_frames < 3) g_shieldBest = shield;
+    if (hull < g_hullNow) g_hurtMs = now;
+    g_hullNow = hull;
+    g_shieldNow = shield;
+    // (somebody has us for a target: a ship of the game's own, not the camera)
+    g_lockOn = false;
+    for (int i = kFirstShip + 1; i < kObjCount && !g_lockOn; i++) {
+        if (i != me && r16(obj(i)) && is_ship_type((Bit16s)r16(obj(i))) && (Bit16s)r16(obj(i) + kObjTarget) == me) g_lockOn = true;
+    }
+    // (the rigs' meter: the flight's frames in each second of the wall's clock)
+    if (g_wallStart > 0) {
+        const double w = wall_ms();
+        if (w - g_wallSec >= 1000.) {
+            if (g_wallSecs == 0 || g_wallThis < g_wallWorst) g_wallWorst = g_wallThis;
+            g_wallSecs++;
+            g_wallThis = 0;
+            g_wallSec += 1000.;
+        }
+        g_wallThis++;
+        g_wallFrames++;
+    }
+}
+double p2_cockpit_ms() { return PIC_FullIndex(); }
+bool p2_cockpit_view(P2CockpitState *st) {
     if (!g_found || !g_cockpitOn || PIC_FullIndex() - g_lastFrameMs > 400) return false;
     const int me = (int)r32(S() + kPlayerIndex);
     if (me < kFirstShip || me >= kObjCount) return false;
@@ -802,8 +874,20 @@ bool p2_cockpit_view(int *ship) {
         dot += rf(mn + kNodeMatrix + 24 + 4 * k) * rf(cn + kNodeMatrix + 24 + 4 * k);
     }
     if (d > 4.f || dot < 0.99f) return false;
-    *ship = variant_owned_ship();
-    return *ship >= 0;
+    st->ship = variant_owned_ship();
+    if (st->ship < 0) return false;
+    st->stickX = g_stickX;
+    st->stickY = g_stickY;
+    // (the throttle: the speed against the ship's top speed as the dealer has it; the afterburner past it)
+    const float top = (float)(Bit32s)r32(Dt(kDealer) + (Bit32u)(Bit32s)r32(Dt(kOwnShip)) * kDealerRow + 24) * g_speedUnit;
+    st->throttle = top > 1 ? std::min(1.f, g_speed / top) : 0;
+    st->burner = top > 1 && g_speed > top * 1.15f;
+    st->lock = g_lockOn;
+    // (the master warning: the armour hurt, or the shields under a quarter)
+    st->warn = g_hullNow < g_hullBest || g_shieldNow * 4 < g_shieldBest;
+    st->warnNew = PIC_FullIndex() - g_hurtMs < 5000;
+    st->target = (Bit16s)r16(obj(me) + kObjTarget) >= 0;
+    return true;
 }
 void p2_cockpit_flip() {
     g_cockpitOn = !g_cockpitOn;
@@ -1172,9 +1256,9 @@ void kilrathi_setup() {
 // figures); bought there, the word the save's PSHI chunk has to spare (d:0x121DA0, after the list of the ships on
 // sale) says so; at a lift-off the player's ship is made of the new ship's type (its shape, hardpoints, handling)
 // while the cockpit, the mounts and the equipment stay the row's.
-enum { kDealer = 0xA7E7C, kDealerRow = 0x54, kDealerAvail = 0xA865C, kDealerList = 0x285FE, kDealerOpen = 0x1CCB5, kDealerBought = 0x1CF46,
+enum { kDealerAvail = 0xA865C, kDealerList = 0x285FE, kDealerOpen = 0x1CCB5, kDealerBought = 0x1CF46,
        kOwnSpawned = 0x29B3E, kVariantWord = 0x121DA0, kStage = 0x122D44,
-       kOwnShip = 0x121F40, kShipGiven = 0x175C2, kNewGame = 0x489CC, kSaleList = 0x121D54 };
+       kShipGiven = 0x175C2, kNewGame = 0x489CC, kSaleList = 0x121D54 };
 struct Variant { int donor, type, place, stage; Bit32s price, speed, second, shield[3], armour; const char *name; };
 // (the military light fighter, ML1B, for the Heretic's row at Hades -- the CIS's -- from the talk with Hassan in his
 // office on; the Ecantona, PR2B, for the Skecis Mk II's row at Massanas, a captured ship on the smugglers' moon, from
@@ -1940,6 +2024,7 @@ void p2_check_hooks(Bit32u eip) {
         if (run_calls()) return;
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
+        cockpit_frame();
         puppets_frame();
         near_frame();
         aim_frame();
@@ -2350,6 +2435,32 @@ bool p2_script_item(const std::string &item, double t) {
         if (n >= 2) w32(Dt(kStage), (Bit32u)stage);
         if (g_variants) variant_sync(false);
         wclog(1, "P2 ships: row %d owned, the word %d, stage %d", (int)r32(Dt(kOwnShip)), (int)r32(Dt(kVariantWord)), (int)r32(Dt(kStage)));
+        return true;
+    }
+    if (item.compare(0, 11, "!p2wallfps") == 0 || item == "!p2wallfps") {
+        // !p2wallfps: the flight's frames by the wall's clock -- the first call starts the count, the next reports
+        // the mean and the fewest of any one second, and how much of the emulated time the wall's time was
+        const double w = wall_ms();
+        if (g_wallStart > 0 && g_wallSecs > 0) {
+            wclog(1, "key script %.1fs: P2 wall fps: %d frames in %.1f s = %.1f a second, the fewest in one second %d; emulated %.1f s (%.0f%% of the wall's)",
+                  t, g_wallFrames, (w - g_wallStart) / 1000., g_wallFrames * 1000. / (w - g_wallStart), g_wallWorst,
+                  (PIC_FullIndex() - g_wallEmu) / 1000., 100. * (PIC_FullIndex() - g_wallEmu) / (w - g_wallStart));
+        }
+        g_wallStart = g_wallSec = w; g_wallEmu = PIC_FullIndex();
+        g_wallFrames = g_wallWorst = g_wallSecs = g_wallThis = 0;
+        return true;
+    }
+    if (item == "!p2hurt") {
+        // !p2hurt: our ship's shields gone and a tenth of its armour (the cockpit's master warning tested)
+        const int me = (int)r32(S() + kPlayerIndex);
+        for (int k = 0; k < 4; k++) {
+            w16(obj(me) + kObjHull + 2 * k, 0);
+            w16(obj(me) + kObjHull + 8 + 2 * k, (Bit16u)((Bit16s)r16(obj(me) + kObjHull + 8 + 2 * k) * 9 / 10));
+        }
+        return true;
+    }
+    if (item == "!p2speed") {
+        wclog(1, "key script %.1fs: P2 speed %.1f units a second (stick %d %d, armour %d of %d, shields %d of %d, lock %d)", t, g_speed, g_stickX, g_stickY, g_hullNow, g_hullBest, g_shieldNow, g_shieldBest, (int)g_lockOn);
         return true;
     }
     if (item.compare(0, 8, "!p2dump=") == 0) {

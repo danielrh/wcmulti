@@ -16,19 +16,32 @@
  *    - the game's own instruments are lifted out first and set on the cockpit's screens: the radar on its scope, the
  *      velocity and its two bars on the left screen, the two bars under the radar on the right one;
  *    - the cockpit (wcnet_p2_cockpits.h, made by scripts/p2cockpits.py from retrovega/art/cockpits) over it, dyed
- *      for the ship flown (kSeats: eight plates for twenty ships).
+ *      for the ship flown (kSeats: eight plates for twenty ships);
+ *    - its moving parts (the user, 2026-12-23: "stick and throttle have to move.  The warning lams needs to work.
+ *      The comm video needs to turn up in one of the displays"): the pilot's hand on the stick, nine ways, by the
+ *      ship's turning; the throttle's handle by the speed; the lamps -- LOCK while somebody has us for a target,
+ *      the master warning blinking at new damage and lit while the hull is hurt, COM while a comm shows, TARGET
+ *      with a target chosen, the afterburner's past the ship's top speed; a comm's picture lifted from the game's
+ *      corner onto the right screen (the two bars then under the velocity on the left).
+ *  Made to cost little (the user: "The browser needs to be optimized both with and without the cockpit being on"):
+ *  the plate is kept in the window's own pixels with each row's covered stretches, so a picture is a few hundred
+ *  copies of rows; only the glass's rows are slid.
  *  Docs: docs/privateer2.md, 6g.
  */
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
 #include <vector>
+#include <string>
+#include <chrono>
 #include <algorithm>
 
 #include "dosbox.h"
 #include "wcnet_p2.h"
 #include "wcnet_log.h"
 #include "wcnet_p2_cockpits.h"
+
+void GFX_DumpNextFrame(const char *path);     // (src/gui/sdlmain.cpp)
 
 namespace wc {
 namespace {
@@ -61,9 +74,14 @@ const Seat kSeats[20] = {
     { PACIFER, 0.55f, 0.9f },    // 18 the Military Light (the Heretic's seat)
     { REDEEMR, 0.42f, 1.3f } };  // 19 the Ecantona (the Skecis Mk II's)
 
-std::vector<Bit8u> g_plate;        // kW * kH: 0 clear, else a colour of g_rgb
+std::vector<Bit8u> g_blob;         // the plate (kW * kH: 0 clear, else a colour of g_rgb), then the parts
 Bit8u g_rgb[256][3];
-int g_ship = -1, g_art = -1;
+Bit32u g_pix[256];                 // the colours as the window keeps them
+std::vector<Bit32u> g_plate;       // the plate in the window's pixels (4 bytes a point)
+struct Run { short y, x0, x1; };
+std::vector<Run> g_runs;           // each row's covered stretches
+int g_glassRows = kH;              // rows below this are all cockpit
+int g_ship = -1, g_art = -1, g_fmt = -1;
 bool g_was = false;
 // (where the radar stands on the scope: the mark's)
 double g_radarX = 0, g_radarY = 0, g_radarScale = 0;
@@ -111,39 +129,87 @@ void dye(const Bit8u *in, float hue, float sat, Bit8u *out) {
     }
     out[0] = (Bit8u)(r * 255.f + .5f); out[1] = (Bit8u)(g * 255.f + .5f); out[2] = (Bit8u)(b * 255.f + .5f);
 }
-bool load(int ship) {
-    if (ship == g_ship) return !g_plate.empty();
+bool load(int ship, int ri, int gi, int bi) {
+    const int fmt = ri | gi << 4 | bi << 8;
+    if (ship == g_ship && fmt == g_fmt) return !g_plate.empty();
     g_ship = ship;
+    g_fmt = fmt;
+    g_plate.clear();
     const Seat &seat = kSeats[ship];
     if (seat.art != g_art) {
         g_art = seat.art;
-        g_plate.clear();
+        g_blob.clear();
         std::vector<Bit8u> packed;
-        if (!unbase64(kP2Cockpits[g_art].packed, packed) || !p2_unzlib(&packed[0], packed.size(), g_plate, kW * kH) || g_plate.size() != kW * kH) {
-            wclog(1, "Privateer 2: the cockpit %s does not unpack", kP2Cockpits[g_art].name);
-            g_plate.clear();
+        const P2CockpitArt &art = kP2Cockpits[g_art];
+        if (!unbase64(art.packed, packed) || !p2_unzlib(&packed[0], packed.size(), g_blob, (size_t)art.size) || (int)g_blob.size() != art.size
+            || art.size < kW * kH) {
+            wclog(1, "Privateer 2: the cockpit %s does not unpack", art.name);
+            g_blob.clear();
             return false;
         }
+        for (int k = 0; k < art.nparts; k++) {
+            const P2CockpitPart &p = art.parts[k];
+            if (p.x < 0 || p.y < 0 || p.w <= 0 || p.h <= 0 || p.x + p.w > kW || p.y + p.h > kH || p.at < kW * kH || p.at + p.w * p.h > art.size) {
+                wclog(1, "Privateer 2: the cockpit %s has a part out of its bounds", art.name);
+                g_blob.clear();
+                return false;
+            }
+        }
     }
-    if (g_plate.empty()) return false;
-    for (int i = 1; i < 256; i++) dye(kP2Cockpits[g_art].palette + 3 * (i - 1), seat.hue, seat.sat, g_rgb[i]);
-    wclog(1, "Privateer 2: the cockpit of ship %d is the %s (dyed %.2f)", ship, kP2Cockpits[g_art].name, seat.hue);
+    if (g_blob.empty()) return false;
+    g_pix[0] = 0;
+    for (int i = 1; i < 256; i++) {
+        dye(kP2Cockpits[g_art].palette + 3 * (i - 1), seat.hue, seat.sat, g_rgb[i]);
+        Bit8u px[4] = { 0, 0, 0, 0xFF };
+        px[ri] = g_rgb[i][0]; px[gi] = g_rgb[i][1]; px[bi] = g_rgb[i][2];
+        memcpy(&g_pix[i], px, 4);
+    }
+    g_plate.resize((size_t)kW * kH);
+    g_runs.clear();
+    g_glassRows = 0;
+    for (int y = 0; y < kH; y++) {
+        const Bit8u *row = &g_blob[(size_t)y * kW];
+        int x = 0;
+        bool whole = true;
+        while (x < kW) {
+            while (x < kW && !row[x]) { x++; whole = false; }
+            const int x0 = x;
+            while (x < kW && row[x]) { g_plate[(size_t)y * kW + x] = g_pix[row[x]]; x++; }
+            if (x > x0) { const Run r = { (short)y, (short)x0, (short)x }; g_runs.push_back(r); }
+        }
+        if (!whole) g_glassRows = y + 1;
+    }
+    wclog(1, "Privateer 2: the cockpit of ship %d is the %s (dyed %.2f; %u stretches, glass to row %d)", ship, kP2Cockpits[g_art].name, seat.hue,
+          (unsigned)g_runs.size(), g_glassRows);
     return true;
+}
+void part(Bit8u *pixels, int pitch, const P2CockpitPart &p) {
+    const Bit8u *src = &g_blob[(size_t)p.at];
+    for (int j = 0; j < p.h; j++) {
+        Bit32u *row = (Bit32u *)(pixels + (size_t)(p.y + j) * pitch) + p.x;
+        for (int i = 0; i < p.w; i++, src++) if (*src) row[i] = g_pix[*src];
+    }
 }
 // (a piece of the game's picture, lifted before the picture is slid)
 struct Piece {
     int x, y, w, h;
     std::vector<Bit8u> rgb;
-    void take(const Bit8u *pixels, int pitch, int step, int ri, int gi, int bi) {
+    void take(const Bit8u *pixels, int pitch, int ri, int gi, int bi) {
         rgb.resize((size_t)w * h * 3);
         for (int j = 0; j < h; j++) {
-            const Bit8u *p = pixels + (size_t)(y + j) * pitch + (size_t)x * step;
+            const Bit8u *p = pixels + (size_t)(y + j) * pitch + (size_t)x * 4;
             Bit8u *o = &rgb[(size_t)j * w * 3];
-            for (int i = 0; i < w; i++, p += step, o += 3) { o[0] = p[ri]; o[1] = p[gi]; o[2] = p[bi]; }
+            for (int i = 0; i < w; i++, p += 4, o += 3) { o[0] = p[ri]; o[1] = p[gi]; o[2] = p[bi]; }
         }
     }
-    // set into a screen, as large as it fits (never enlarged), its lit points only; the place and the scale told
-    void put(Bit8u *pixels, int pitch, int step, int ri, int gi, int bi, const int *box, int pad, double *ox, double *oy, double *sc) const {
+    int lit() const {
+        int n = 0;
+        for (size_t i = 0; i + 2 < rgb.size(); i += 3) if (rgb[i] + rgb[i + 1] + rgb[i + 2] >= 60) n++;
+        return n;
+    }
+    // set into a box, as large as it fits (never enlarged): its lit points only, or (solid) all of it; the place
+    // and the scale told
+    void put(Bit8u *pixels, int pitch, int ri, int gi, int bi, const int *box, int pad, bool solid, double *ox, double *oy, double *sc) const {
         const double s = std::min(1.0, std::min((double)(box[2] - 2 * pad) / w, (double)(box[3] - 2 * pad) / h));
         const int dw = std::max(1, (int)(w * s)), dh = std::max(1, (int)(h * s));
         const int x0 = box[0] + (box[2] - dw) / 2, y0 = box[1] + (box[3] - dh) / 2;
@@ -154,7 +220,7 @@ struct Piece {
             for (int i = 0; i < dw; i++) {
                 const int sx0 = i * w / dw, sx1 = std::max(sx0 + 1, (i + 1) * w / dw);
                 if (x0 + i < 0 || x0 + i >= kW) continue;
-                // (the brightest of the points it stands for: thin lines stay lines)
+                // (the brightest of the points it stands for and their mean, half and half: thin lines stay lines)
                 int best = 0, br = 0, bg = 0, bb = 0, sr = 0, sg = 0, sb = 0, n = 0;
                 for (int yy = sy0; yy < sy1 && yy < h; yy++) {
                     for (int xx = sx0; xx < sx1 && xx < w; xx++) {
@@ -164,22 +230,25 @@ struct Piece {
                         sr += c[0]; sg += c[1]; sb += c[2]; n++;
                     }
                 }
-                if (best < 60 || !n) continue;
-                Bit8u *p = pixels + (size_t)(y0 + j) * pitch + (size_t)(x0 + i) * step;
-                p[ri] = (Bit8u)((br + sr / n) / 2); p[gi] = (Bit8u)((bg + sg / n) / 2); p[bi] = (Bit8u)((bb + sb / n) / 2);
+                if (!n || (!solid && best < 60)) continue;
+                Bit8u *p = pixels + (size_t)(y0 + j) * pitch + (size_t)(x0 + i) * 4;
+                if (solid) { p[ri] = (Bit8u)(sr / n); p[gi] = (Bit8u)(sg / n); p[bi] = (Bit8u)(sb / n); }
+                else { p[ri] = (Bit8u)((br + sr / n) / 2); p[gi] = (Bit8u)((bg + sg / n) / 2); p[bi] = (Bit8u)((bb + sb / n) / 2); }
             }
         }
     }
 };
-Piece g_velocity = { 236, 4, 168, 56 }, g_radar = { 256, 352, 128, 88 }, g_bars = { 254, 438, 132, 36 };
+// (the game's instruments on its 640 x 480; a comm: its title, its picture 90 x 90 at 12,23, the caller's name)
+Piece g_velocity = { 236, 4, 168, 56 }, g_radar = { 256, 352, 128, 88 }, g_bars = { 254, 438, 132, 36 }, g_comm = { 12, 23, 90, 100 };
 
 }   // namespace
 
 // The emulator's, on each picture it has finished: true = the cockpit is on it (the next is to be drawn whole)
 bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, int gi, int bi) {
     g_drawn = false;
-    int ship = -1;
-    if (w != kW || h != kH || step < 3 || !pixels || !p2_cockpit_view(&ship) || ship < 0 || ship >= 20 || !load(ship)) {
+    P2CockpitState st;
+    if (w != kW || h != kH || step != 4 || !pixels || ((size_t)pixels & 3) || (pitch & 3) || !p2_cockpit_view(&st) || st.ship < 0 || st.ship >= 20
+        || !load(st.ship, ri, gi, bi)) {
         g_was = false;
         return false;
     }
@@ -189,35 +258,70 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
         return true;
     }
     const P2CockpitArt &art = kP2Cockpits[g_art];
-    g_velocity.take(pixels, pitch, step, ri, gi, bi);
-    g_radar.take(pixels, pitch, step, ri, gi, bi);
-    g_bars.take(pixels, pitch, step, ri, gi, bi);
-    // the picture slid up; where its instruments were, nothing
-    memmove(pixels, pixels + (size_t)kShift * pitch, (size_t)(kH - kShift) * pitch);
-    memset(pixels + (size_t)(kH - kShift) * pitch, 0, (size_t)kShift * pitch);
+    g_velocity.take(pixels, pitch, ri, gi, bi);
+    g_radar.take(pixels, pitch, ri, gi, bi);
+    g_bars.take(pixels, pitch, ri, gi, bi);
+    g_comm.take(pixels, pitch, ri, gi, bi);
+    // (a comm's picture is a filled square: most of its points lit)
+    const bool comm = g_comm.lit() > g_comm.w * 90 * 6 / 10;
+    {
+        static bool was = false;
+        static int shots = 0;
+        if (comm != was) {
+            was = comm;
+            wclog(1, "Privateer 2: a comm's picture %s the cockpit's screen", comm ? "on" : "off");
+            // (the rigs': that picture kept, WCP2COMMSHOT=<file>)
+            const char *shot = getenv("WCP2COMMSHOT");
+            if (comm && shot && shot[0] && shots++ < 4) GFX_DumpNextFrame((std::string(shot) + (char)('0' + shots) + ".ppm").c_str());
+        }
+    }
+    // the picture slid up: the glass's rows only, the rest is the cockpit's; where its instruments were, nothing
+    const int rows = std::min(g_glassRows, kH - kShift);
+    memmove(pixels, pixels + (size_t)kShift * pitch, (size_t)rows * pitch);
+    if (g_glassRows > rows) memset(pixels + (size_t)rows * pitch, 0, (size_t)(g_glassRows - rows) * pitch);
     const Piece *gone[2] = { &g_radar, &g_bars };
     for (int k = 0; k < 2; k++) {
         for (int j = gone[k]->y - kShift; j < gone[k]->y + gone[k]->h - kShift; j++) {
-            if (j >= 0 && j < kH) memset(pixels + (size_t)j * pitch + (size_t)gone[k]->x * step, 0, (size_t)gone[k]->w * step);
+            if (j >= 0 && j < g_glassRows) memset(pixels + (size_t)j * pitch + (size_t)gone[k]->x * 4, 0, (size_t)gone[k]->w * 4);
         }
     }
-    // the cockpit
-    const Bit8u *src = &g_plate[0];
-    for (int y = 0; y < kH; y++) {
-        Bit8u *p = pixels + (size_t)y * pitch;
-        for (int x = 0; x < kW; x++, p += step) {
-            const Bit8u c = *src++;
-            if (!c) continue;
-            p[ri] = g_rgb[c][0]; p[gi] = g_rgb[c][1]; p[bi] = g_rgb[c][2];
-        }
+    if (comm) {
+        // (the game's own comm box -- its title, picture and name, 8,6 to 112,126 -- gone from the glass)
+        for (int j = 0; j < 126 - kShift && j < g_glassRows; j++) memset(pixels + (size_t)j * pitch + 8 * 4, 0, 104 * 4);
     }
+    // the cockpit: each row's covered stretches
+    for (size_t k = 0; k < g_runs.size(); k++) {
+        const Run &r = g_runs[k];
+        memcpy(pixels + (size_t)r.y * pitch + (size_t)r.x0 * 4, &g_plate[(size_t)r.y * kW + r.x0], (size_t)(r.x1 - r.x0) * 4);
+    }
+    // its moving parts: the throttle, the lamps, the hand on the stick (over them all)
+    const int pose = (st.stickY < 0 ? 0 : st.stickY > 0 ? 2 : 1) * 3 + st.stickX + 1;
+    const int level = std::max(0, std::min(7, (int)(st.throttle * 7.f + .5f)));
+    const bool blink = ((Bit64u)p2_cockpit_ms() / 250) & 1;
+    const bool lamp[5] = { st.lock, st.warn && (!st.warnNew || blink), comm, st.target, st.burner };
+    for (int k = 0; k < art.nparts; k++) {
+        const P2CockpitPart &p = art.parts[k];
+        if ((p.kind == 1 && p.arg == level) || (p.kind == 2 && p.arg < 5 && (lamp[p.arg] ? 1 : 0) == p.state)) part(pixels, pitch, p);
+    }
+    for (int k = 0; k < art.nparts; k++) if (art.parts[k].kind == 0 && art.parts[k].arg == pose) part(pixels, pitch, art.parts[k]);
     // the instruments on its screens
-    g_radar.put(pixels, pitch, step, ri, gi, bi, art.radar, 2, &g_radarX, &g_radarY, &g_radarScale);
-    g_velocity.put(pixels, pitch, step, ri, gi, bi, art.left, 3, NULL, NULL, NULL);
-    g_bars.put(pixels, pitch, step, ri, gi, bi, art.right, 3, NULL, NULL, NULL);
+    g_radar.put(pixels, pitch, ri, gi, bi, art.radar, 2, false, &g_radarX, &g_radarY, &g_radarScale);
+    if (!comm) {
+        g_velocity.put(pixels, pitch, ri, gi, bi, art.left, 3, false, NULL, NULL, NULL);
+        g_bars.put(pixels, pitch, ri, gi, bi, art.right, 3, false, NULL, NULL, NULL);
+    } else {
+        // (a comm: its picture on the right screen, the bars under the velocity on the left)
+        const int half = art.left[3] * 56 / 92;
+        const int upper[4] = { art.left[0], art.left[1], art.left[2], half }, lower[4] = { art.left[0], art.left[1] + half, art.left[2], art.left[3] - half };
+        g_velocity.put(pixels, pitch, ri, gi, bi, upper, 2, false, NULL, NULL, NULL);
+        g_bars.put(pixels, pitch, ri, gi, bi, lower, 2, false, NULL, NULL, NULL);
+        g_comm.put(pixels, pitch, ri, gi, bi, art.right, 1, true, NULL, NULL, NULL);
+    }
     g_drawn = true;
     return true;
 }
+// (the wall's clock, for the rigs' meter)
+double p2_wall_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // A point of the game's radar (shares of the picture), where it stands on the cockpit's scope; false: no cockpit
 bool p2_cockpit_radar(double *x, double *y) {
     if (!g_drawn) return false;

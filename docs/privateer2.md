@@ -332,9 +332,27 @@ cockpit.  Should we shift it down or change the viewport in this mode".
   Schroedinger, Mk II dyed; Kalrechi Lancelot dyed; Aurora Gawain dyed; rows 14..17 (the PR maker's) Franklin,
   Redeemer, Pacifier, Gawain dyed; the Military Light Pacifier dyed, the Ecantona Redeemer dyed.  All but the
   Heretic's are my choices.
-* The rigs' `!frame` in Privateer 2 is the NEXT finished picture (the overlay on it).  Seen natively: every seat;
-  the views; ` off and on; a comm's picture above the canopy.  Not done: the stick and throttle do not move, the
-  lamps and damage plates are not used, the screens show only the game's own instruments.
+* **The moving parts** (the user, 2026-12-23: "stick and throttle have to move.  The warning lams needs to work.
+  The comm video needs to turn up in one of the displays"): the packer makes each a box of the plate's colours --
+  the pilot's hand on the stick in its nine poses (art/cockpits/<ship>/stick, over the stick's socket), the throttle
+  at eight settings (its foot stays, the handle leans: rvpack.py's throttle_lean), and the other state of the LOCK,
+  master warning, COM, TARGET and afterburner lamps (retrovega/tools/panels.py's lamp_states on data/panels.json's
+  controls).  cockpit_frame gathers their states at each of the flight's frames: the stick from the ship's turning
+  (its nose's new way along its old right and old up; the game is steered by the mouse), the throttle from the
+  speed (places a second; the dealer's speed figure x 0.111 is the top speed: a Straith's 350 = 39 a second =
+  VELOCITY 200, its afterburner 76), LOCK while a ship has us for its target, the master warning with the armour
+  under the flight's best or the shields under a quarter (blinking five seconds after the armour falls), TARGET
+  with a target chosen, the afterburner past 1.15 of the top speed.  A comm (the game's box 8,6..112,126: title,
+  picture 90 x 90 at 12,23, the caller's name) is known by its picture's lit points: lifted onto the right screen,
+  solid, the bars then under the velocity on the left, the COM lamp lit, the game's own box blanked.
+* **Its cost**: the plate is kept in the window's own pixels with each row's covered stretches (a picture is a few
+  hundred copies of rows), only the glass's rows are slid.
+* Rig aids: `!frame` in Privateer 2 is the NEXT finished picture (the overlay on it); `!p2speed` (speed, stick,
+  armour, shields, lock), `!p2hurt` (shields gone, a tenth of the armour), `!p2wallfps` (the flight's frames by the
+  wall's clock between two calls), `WCP2COMMSHOT=<file>` (the picture kept as a comm comes on).  Seen natively:
+  every seat; the views; ` off and on; the hand following the mouse four ways; LOCK and the master warning lit
+  (Gawain); a comm on the Pacifier's right screen.  The Progeny has no master warning lamp; the damage plates and
+  the many small displays are not used.
 
 ## 6f. Not yet
 

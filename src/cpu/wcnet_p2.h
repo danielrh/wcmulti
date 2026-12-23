@@ -93,7 +93,10 @@ bool p2_ship_pictures(const char *file, float size, std::vector<Bit32u> &out);  
 bool p2_radar_mark(double *x, double *y);
 // The cockpits (wcnet_p2_cockpit.cpp): RetroVega's, drawn by the emulator over the flight's picture.  The view: true
 // in a flight seen from the pilot's seat with the cockpits on; the ship = the dealer's row (18, 19 the new ships).
-bool p2_cockpit_view(int *ship);
+// The stick: -1, 0, 1 each way (x right, y back); the throttle 0..1; the lamps' states.
+struct P2CockpitState { int ship, stickX, stickY; float throttle; bool lock, warn, warnNew, target, burner; };
+bool p2_cockpit_view(P2CockpitState *st);
+double p2_cockpit_ms();
 void p2_cockpit_flip();         // (the ` key)
 bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, int gi, int bi);
 bool p2_cockpit_radar(double *x, double *y);
