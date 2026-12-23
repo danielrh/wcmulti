@@ -781,6 +781,15 @@ bool p2_local(P2Local *out) {
     return true;
 }
 
+bool g_markOn = false;          // (the radar's red mark: a convoy unengaged, its way from us)
+double g_markX = 0, g_markY = 0;
+// The radar's red mark (the emulator's overlay): where, in shares of the picture; false: none now (or its dark half)
+bool p2_radar_mark(double *x, double *y) {
+    if (!g_found || !g_markOn || PIC_FullIndex() - g_lastFrameMs > 500) return false;
+    if (((Bit64u)PIC_FullIndex() / 300) & 1) return false;
+    *x = g_markX; *y = g_markY;
+    return true;
+}
 const char *kil_word(int type);
 bool kil_named(const std::string &reg, const char *word);
 void p2_own_objects(std::vector<P2Obj> &out) {
@@ -1313,15 +1322,28 @@ void kil_patrol(int dralthi, int krant) {
     wclog(1, "Privateer 2: a Kilrathi patrol at nav %d: %d Dralthi, %d Krant", g_kilNav, dralthi, krant);
 }
 enum { kConvoyClan = 2, kNavTable = 0xB90E0 };
-void kil_convoy(int transports, int dralthi, int krant, float dist) {
+// (the game's radar shows a ship within some 1,050 of ours, level distance -- measured: one 1,000 and one 1,050 off
+// at its rim, one 1,100 off not shown)
+static const float kConvoyNear = 950.f, kConvoyFar = 1040.f, kConvoySpeed = 10.f;
+void kil_convoy(int transports, int dralthi, int krant, float dist, bool ahead = false) {
     const Bit32u node = r32(obj((int)r32(S() + kPlayerIndex)) + kObjNode);
-    const float a = (float)(rand() % 628) / 100.f, up = (float)(rand() % 400) - 200.f;
+    // (ahead -- the user: "with low probability (5%) the convoy can show up right in front of the player at 500 units
+    // so they have trouble not goring it": where our bow points, crossing it)
+    float a = (float)(rand() % 628) / 100.f, up = (float)(rand() % 160) - 80.f;
+    if (ahead) {
+        a = atan2f(-rf(node + kNodeMatrix + 24 + 8), -rf(node + kNodeMatrix + 24));
+        dist += 90;     // (the escort flies 90 to either side of the transports: the nearest of them is at the distance)
+        up = -dist * rf(node + kNodeMatrix + 24 + 4) - 30;
+    }
     const float base[3] = { rf(node + kNodePos) + cosf(a) * dist, rf(node + kNodePos + 4) + up, rf(node + kNodePos + 8) + sinf(a) * dist };
     g_convoy.clear();
     g_convoyEngaged = false;
-    // (its way: across our line to it, level -- it passes, it does not come)
-    g_convoyWay[0] = -sinf(a); g_convoyWay[1] = 0; g_convoyWay[2] = cosf(a);
-    if (rand() & 1) { g_convoyWay[0] = -g_convoyWay[0]; g_convoyWay[2] = -g_convoyWay[2]; }
+    // (its way: across our line to it, level, turned in a little so that it passes kConvoyNear from where we came
+    // in -- along the radar's rim, never to us)
+    const float turn = dist > kConvoyNear && !ahead ? acosf(kConvoyNear / dist) : 0, sgn = rand() & 1 ? 1.f : -1.f;
+    g_convoyWay[0] = sgn * -sinf(a) * cosf(turn) - cosf(a) * sinf(turn);
+    g_convoyWay[1] = 0;
+    g_convoyWay[2] = sgn * cosf(a) * cosf(turn) - sinf(a) * sinf(turn);
     const float side[3] = { g_convoyWay[2], 0, -g_convoyWay[0] };
     for (int k = 0; k < transports + dralthi + krant && g_calls.size() < 40; k++) {
         // (the transports in line astern, 140 apart; the escort either side of them, a little above)
@@ -1340,6 +1362,7 @@ void kil_convoy(int transports, int dralthi, int krant, float dist) {
 // them, or one of them is hurt
 void kil_convoy_frame() {
     memset(g_convoyHeld, 0, sizeof g_convoyHeld);
+    g_markOn = false;
     if (g_convoy.empty()) return;
     const double now = PIC_FullIndex();
     const float dt = g_convoyMs > 0 && now - g_convoyMs < 500 ? (float)(now - g_convoyMs) / 1000.f : 0;
@@ -1361,7 +1384,7 @@ void kil_convoy_frame() {
             g_convoyHeld[slot] = true;
             if (lead < 0) {
                 lead = slot;
-                for (int c = 0; c < 3; c++) wf(n + kNodePos + 4 * c, rf(n + kNodePos + 4 * c) + g_convoyWay[c] * 14.f * dt);
+                for (int c = 0; c < 3; c++) wf(n + kNodePos + 4 * c, rf(n + kNodePos + 4 * c) + g_convoyWay[c] * kConvoySpeed * dt);
                 for (int c = 0; c < 3; c++) g_convoy[i].off[c] = 0;
             } else {
                 // (its place from the first of them still held; a leader lost, the next leads from where it is)
@@ -1390,11 +1413,29 @@ void kil_convoy_frame() {
             if (d < 450.f * 450.f) { engage = true; who = ship; }
         }
     }
-    if (g_convoyEngaged) {
-        // (a leader lost: the offsets are from the first transport left -- set again from where they are)
+    if (g_convoyEngaged) return;
+    if (!engage) {
+        // (the user: "nonverbal lights if far.  Maybe a bright flashing red on the radar.  No text though", "Bright
+        // red mark sounds good.  Can be added in post": a red mark at the radar's rim, the convoy's way from us,
+        // drawn over the picture by the emulator while the convoy is there and left alone.  The radar of the 640 x
+        // 480 cockpit: its middle 320, 396, its rim 61 across, 41 up)
+        const Bit32u mn = r32(obj(me) + kObjNode), ln = lead >= 0 ? r32(obj(lead) + kObjNode) : 0;
+        if (ram(mn, 0x60) && ram(ln, 0x60)) {
+            float r = 0, f = 0;
+            for (int c = 0; c < 3; c++) {
+                const float d = rf(ln + kNodePos + 4 * c) - rf(mn + kNodePos + 4 * c);
+                r += d * rf(mn + kNodeMatrix + 4 * c);
+                f -= d * rf(mn + kNodeMatrix + 24 + 4 * c);
+            }
+            const float h = sqrtf(r * r + f * f);
+            if (h > 1) {
+                g_markX = (320. + 61. * r / h) / 640.;
+                g_markY = (396. - 41. * f / h) / 480.;
+                g_markOn = true;
+            }
+        }
         return;
     }
-    if (!engage) return;
     g_convoyEngaged = true;
     g_convoyFights++;
     for (size_t i = 0; i < g_convoy.size(); i++) {
@@ -1489,7 +1530,8 @@ void kil_frame() {
     if (!g_trafficOn) return;
     if (rand() % 100 < kil_convoy_chance(nav)) {
         const int krant = rand() % 100 < 40 ? 1 : 0;
-        kil_convoy(rand() % 100 < 30 ? 2 : 1, 2, krant, 1450.f + (float)(rand() % 300));
+        const bool ahead = rand() % 100 < 5;
+        kil_convoy(rand() % 100 < 30 ? 2 : 1, 2, krant, ahead ? 500.f : kConvoyFar, ahead);
     }
     const int chance = kil_chance(nav);
     if (!chance || rand() % 100 >= chance) return;
@@ -1896,8 +1938,9 @@ bool p2_script_item(const std::string &item, double t) {
         // !p2convoy=<transports>:<dralthi>:<krant>:<distance>: a Kilrathi convoy made now
         int tr = 1, dr = 2, kr = 0;
         float dist = 1500;
-        sscanf(item.c_str() + 10, "%d:%d:%d:%f", &tr, &dr, &kr, &dist);
-        if (g_kilrathi) kil_convoy(tr, dr, kr, dist);
+        int ahead = 0;
+        sscanf(item.c_str() + 10, "%d:%d:%d:%f:%d", &tr, &dr, &kr, &dist, &ahead);
+        if (g_kilrathi) kil_convoy(tr, dr, kr, dist, ahead != 0);
         return true;
     }
     if (item.compare(0, 11, "!p2derelict") == 0) {

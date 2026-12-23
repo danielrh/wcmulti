@@ -2841,6 +2841,8 @@ bool wc_net_partner_marker(int i, double *x, double *y, double *size, bool *onSc
     return true;
 }
 
+bool wc_net_radar_mark(double *x, double *y) { return wc::p2_radar_mark(x, y); }
+
 bool wc_net_steer_marker(double *x, double *y) {
     return wc::tie_controls_marker(x, y) || wc::priv_controls_marker(x, y);
 }

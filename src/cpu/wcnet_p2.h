@@ -87,6 +87,8 @@ int p2_adopt(int seat);
 bool p2_ships_files();
 // The Kilrathi jobs' mission file on drive C (KILJOBS.IFF: the booths' 101st and 102nd jobs).  True: it is there.
 bool p2_jobs_file();
+// A convoy passing, left alone: a red mark at the radar's rim, its way from us (shares of the picture); flashing.
+bool p2_radar_mark(double *x, double *y);
 bool p2_own_classic();
 void p2_set_classic(bool classic);
 void p2_session_tick();

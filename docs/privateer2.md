@@ -231,14 +231,22 @@ crates are still squarish", "M4, P1".
   record (42: no guns), shape 109 (debris types 78 and 79 show the tenth piece's).
 * **Names**: the game shows a ship's registration and the sessions know a ship by it, so every Kilrathi ship made
   here, a job's too, is named apart: DRALTHI, KRANT or TRANSPORT and three letters and figures (kil_names).
-* **A convoy** (kil_convoy): at a lane's nav by chance (20 to 40 in 100), 1,450 to 1,750 from where the pilot comes
-  in: one transport (two, 30 in 100) in line, two Dralthi and by chance a Krant beside them, of clan 2 -- the game's
+* **A convoy** (kil_convoy): at a lane's nav by chance (20 to 40 in 100), at the radar's rim (below): one transport (two, 30 in 100) in line, two Dralthi and by chance a Krant beside them, of clan 2 -- the game's
   jump rule counts every ship of a clan over 3 in the scene, however far (0x3AF06), so a convoy of the Kilrathi's own
   clan would hold the jump from the first moment.  It is flown by us (its ships' strategies passed by: a cargo
   ship's own takes it to another nav in half a minute, a fighter's brings it to the pilot): across the line to the
-  pilot, level, 14 a second, the escort in its places.  **Engaged** when a pilot's ship (ours or another's shown
+  pilot, level, the escort in its places.  **Engaged** when a pilot's ship (ours or another's shown
   here) is within 450 of one of them or one is hurt: all clan 4, the escort's strategies their own again and their
   target that pilot; the transports fly on.  A copy's clan follows its owner's, so the jump is held in every game.
+* **Where a convoy is** (the user, later: "at the very edge of the players detect range ... so the player can notice it
+  on radar"; "nonverbal lights if far.  Maybe a bright flashing red on the radar.  No text though"; "Bright red mark
+  sounds good.  Can be added in post"; "with low probability (5%) the convoy can show up right in front of the player
+  at 500 units so they have trouble not goring it"): the game's radar shows a ship within some 1,050 of ours, level
+  distance (measured: one 1,000 and one 1,050 off at its rim, one 1,100 off not shown).  A convoy is made 1,040 off
+  and passes 950 from where the pilot came in, at 10 a second: along the rim.  Five in a hundred are made dead ahead,
+  the nearest of them 500 off, crossing the bow.  While a convoy is there and left alone, a red mark flashes at the
+  radar's rim, the convoy's way from us: drawn over the picture by the emulator (sdlmain.cpp, wc_net_radar_mark;
+  the cockpit's radar: its middle 320, 396 of 640 x 480, its rim 61 across and 41 up).
 * **The derelict** (kil_derelict): at nav 198, a transport lying 620, -140, -760 from where a pilot comes in (the
   origin is the nav's own place in sixteens; arrival is 70 of them off on each axis), clan 1, no strategy, listing,
   a turn in five minutes; twelve of the game's cargo containers adrift about it.

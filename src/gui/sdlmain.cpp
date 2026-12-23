@@ -1667,6 +1667,7 @@ extern bool wc_net_steer_marker(double *x, double *y);   // (wc_net.h: TIE Fight
 extern bool wc_net_pointer_pixels(int *x0, int *y0, Bit16u rows[16]);   // (wc_net.h: Privateer's dark pointer, redrawn white)
 // (wc_net.h: Terminal Velocity's other pilots: where, in shares of the picture, a bracket's size, on screen or an
 // arrow at its edge, the label)
+extern bool wc_net_radar_mark(double *x, double *y);
 extern bool wc_net_partner_marker(int i, double *x, double *y, double *size, bool *onScreen, const char **label);
 extern bool wc_net_comms_hint();
 std::string outgoing_prefix = "[Transmit Comms] ";
@@ -1905,6 +1906,30 @@ void GFX_EndUpdate( const Bit16u *changedLines ) {
                 } else if (lastX0 > -1000) {
                     lastX0 = lastY0 = -1000;
                     render.scale.clearCache = true;
+                }
+            }
+            {
+                // Privateer 2: a red mark on the radar's rim (a convoy passing far off; wcnet_p2.cpp), flashing
+                static int lastX = -1, lastY = -1;
+                double mx = 0, my = 0;
+                if (wc_net_radar_mark(&mx, &my)) {
+                    const int x = (int)(sdl.draw.width * mx), y = (int)(sdl.draw.height * my);
+                    if (x != lastX || y != lastY) { lastX = x; lastY = y; render.scale.clearCache = true; }
+                    const Bitu step = textPitch / sdl.draw.width;
+                    const int rad = sdl.draw.width >= 640 ? 4 : 2;
+                    for (int dy = -rad - 1; dy <= rad + 1; dy++) {
+                        for (int dx = -rad - 1; dx <= rad + 1; dx++) {
+                            const int r2 = dx * dx + dy * dy, px0 = x + dx, py0 = y + dy;
+                            if (r2 > (rad + 1) * (rad + 1) || px0 < 0 || py0 < 0 || px0 >= (int)sdl.draw.width || py0 >= (int)sdl.draw.height) continue;
+                            Bit8u *px = textPixels + py0 * textPitch + px0 * step;
+                            const bool core = r2 <= rad * rad;
+                            if (step >= 3) { px[0] = core ? 0x20 : 0x00; px[1] = core ? 0x20 : 0x00; px[2] = core ? 0xFF : 0x60; }   // (BGRA: red, a dark rim)
+                            else *px = core ? 0xFF : 0x00;
+                        }
+                    }
+                } else if (lastX >= 0) {
+                    lastX = lastY = -1;
+                    render.scale.clearCache = true;     // (the mark off the picture's still parts)
                 }
             }
             {
