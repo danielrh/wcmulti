@@ -252,7 +252,36 @@ crates are still squarish", "M4, P1".
   a turn in five minutes; twelve of the game's cargo containers adrift about it.
 * Rig aids: `!p2convoy=<transports>:<dralthi>:<krant>:<distance>`, `!p2derelict[=<x>:<y>:<z>]`.
 
-## 6e. Not yet
+## 6e. Two ships more to fly
+
+The user (2026-12-22/23): "it would be nice if we could fly the papagod Ecantona and Military light fighters once we
+get far enough on the campaign ... They would only be purchasable at the respective bases"; "price it 25% more";
+"Ok to not be able to buy the donor ships at those two places if the campaign had advanced to that point"; "Maybe it
+happens as soon as you team up with cis".
+
+* **The dealer** (read): the player's ship is one of eighteen rows at d:0xA7E7C (0x54 each: +0 the name's text
+  number -- the same table as the types' names, d:0x121208 --, +4 a tag KN01.., +16 the row's number, +20 the price,
+  +24 and +28 speeds, +32 three shields, +44 the armour, then the bars' figures); the one owned d:0x121F40 (-1 none;
+  the type flown = 19 + row, made at 0x29B39).  The list on sale is built at a landing (0x285FE: a row is on it with
+  its flag 0x7E + row set and a 1 in the table d:0xA865C, 36 places a row, or if it is the one owned), kept at
+  d:0x121D54 (a count, eighteen rows) and saved (the save's PSHI chunk, 80 bytes: its last word, d:0x121DA0, is
+  nobody's).  The pictures are per row in BOOTH.IFF (FORM SHIP BUY_: SHP2..SHPJ, seventeen turned pictures each,
+  RefPack).  The purchase stores the row at 0x1CF41.  The story's stage is d:0x122D44 (the save's LAND: 1 at the
+  start, 30 at Hassan's rescue, 31 "Who is Hassan", 33 from the next mission on, 43 at Kronos).
+* **A new ship is a variant of a row** (nothing has room for a nineteenth): the Military Light (type 112, ML1B) of the
+  Heretic's row at Hades (place 3) from stage 32 -- the talk in Hassan's office done --, 162,500; the Ecantona (type
+  108, PR2B) of the Skecis Mk II's row at Massanas (place 16) from stage 34, 187,500 (the stages, Massanas and the
+  rows' figures are my choices).  There and then the row is the new ship's (name, price, figures) and on the list;
+  bought, the save's spare word holds the row + 1; at a lift-off the player's ship is made of the new type (its
+  shape, hardpoints and handling; the others are told that type), the cockpit, mounts and equipment the row's.  The
+  word is cleared by any other purchase, a new game and the story's own gift of a ship (0x175B8).  A pilot who lands
+  there in the PLAIN ship of that row sees it as it is (its own name and worth): the new ship is offered once another
+  ship is flown in.  Known: the dealer's picture and bars are the row's (the Heretic's, the Skecis Mk II's).
+* Measured natively: both bought from a Straith (credits 500,000 -> 348,700 and 323,700 with the trade), the lift-off
+  made types 112 and 108, guns fired; two machines, one in each: each saw the other's as that type; a save with the
+  word set loads into the new ship.  Rig aid `!p2variant=<row>[:<stage>]`.
+
+## 6f. Not yet
 
 * The 27 saved games whose missions start with a talk on a planet.  A pilot's own ship destroyed: the others see it
   vanish, not explode.  A destroyed ship's wreck is each game's own (a copy's end makes one more, told for a
@@ -264,6 +293,6 @@ crates are still squarish", "M4, P1".
 `WCP2MOVIES=0` (films ended at once), `WCP2_SPAWNLOG=1`, `WCP2FF=1`, `WCP2RAM=classic`, `WCP2SHIPS=classic`, `WCP2_SHAPELOG=1`, `WCP2KILALL=1`.  Key-script items: `!p2ships`
 (the objects, the counters), `!p2spawn=<type>:<clan>:<dx>:<dy>:<dz>`, `!p2make=<type>:<dx>:<dy>:<dz>` (a copy),
 `!p2aim=<type>:<s>`, `!p2hunt=<type>`, `!p2weak=<type>`, `!p2god=1`, `!p2stop=1`, `!p2steer=<type>:<c0>:<c4>:<c8>:<s>`,
-`!p2nav=<n>` (then J), `!p2mission=<n>`, `!p2launch`, `!p2follow=<1|2|3>`, `!p2zap=<clan>`, `!p2slots`, `!p2bp=<address>`, `!p2watch=<d|l>:<address>:<len>:<s>`, `!p2dump=`,
+`!p2nav=<n>` (then J), `!p2mission=<n>`, `!p2launch`, `!p2follow=<1|2|3>`, `!p2zap=<clan>`, `!p2slots`, `!p2variant=<row>[:<stage>]`, `!p2bp=<address>`, `!p2watch=<d|l>:<address>:<len>:<s>`, `!p2dump=`,
 `!p2mem=`, `!p2r=`, `!p2w=`.  Clicks: `!mouse=<fx>:<fy>` is absolute (fractions of 640 x 480), `!button=0:1` the left
 button; a hot spot wakes only on the pointer's motion.

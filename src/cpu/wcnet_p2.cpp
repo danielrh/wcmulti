@@ -1135,6 +1135,117 @@ void kilrathi_setup() {
           kKrantType, kKrantShape, g_kilRow[0], kDralthiType, kDralthiShape, g_kilRow[1]);
 }
 
+// ---- two ships more to fly (the user, 2026-12-22/23: "it would be nice if we could fly the papagod Ecantona and
+// Military light fighters once we get far enough on the campaign ... They would only be purchasable at the
+// respective bases"; "price it 25% more" (than my 130,000 and 150,000); "Ok to not be able to buy the donor ships at
+// those two places if the campaign had advanced to that point"; "Maybe it happens as soon as you team up with cis").
+// The player's ship is one of the dealer's eighteen rows (d:0xA7E7C, 0x54 each; d:0x121F40 the one owned; the type
+// flown = 19 + row) and nothing has room for a nineteenth: each new ship is a VARIANT of a row.  At its one place,
+// once the story's stage (d:0x122D44, the save's LAND) is reached, the donor's row is the new ship's (name, price,
+// figures); bought there, the word the save's PSHI chunk has to spare (d:0x121DA0, after the list of the ships on
+// sale) says so; at a lift-off the player's ship is made of the new ship's type (its shape, hardpoints, handling)
+// while the cockpit, the mounts and the equipment stay the row's.
+enum { kDealer = 0xA7E7C, kDealerRow = 0x54, kDealerAvail = 0xA865C, kDealerList = 0x285FE, kDealerOpen = 0x1CCB5, kDealerBought = 0x1CF46,
+       kOwnSpawned = 0x29B3E, kVariantWord = 0x121DA0, kStage = 0x122D44,
+       kOwnShip = 0x121F40, kShipGiven = 0x175C2, kNewGame = 0x489CC, kSaleList = 0x121D54 };
+struct Variant { int donor, type, place, stage; Bit32s price, speed, second, shield[3], armour; const char *name; };
+// (the military light fighter, ML1B, for the Heretic's row at Hades -- the CIS's -- from the talk with Hassan in his
+// office on; the Ecantona, PR2B, for the Skecis Mk II's row at Massanas, a captured ship on the smugglers' moon, from
+// the escort of Hugo Carmichael on: the stages and the figures are my choices)
+static const Variant kVariants[2] = {
+    { 3, 112, 3, 32, 162500, 960, 470, { 100, 100, 100 }, 1150, NULL },
+    { 11, 108, 16, 34, 187500, 900, 450, { 100, 100, 100 }, 1300, "Ecantona" } };
+bool g_variants = false, g_variantOn[2] = { false, false };
+Bit32u g_variantRow[2][kDealerRow / 4];
+Bit8u g_variantAvail[2];
+Bit32s g_variantBought = -2;
+Bit32u g_variantText[2] = { 0, 0 };
+static int variant_owned() {
+    // (which of the two the player's ship is: -1 none)
+    const Bit32s word = (Bit32s)r32(Dt(kVariantWord)), own = (Bit32s)r32(Dt(kOwnShip));
+    for (int k = 0; k < 2; k++) if (word == kVariants[k].donor + 1 && own == kVariants[k].donor) return k;
+    return -1;
+}
+static void variant_sync(bool dealer) {
+    const Bit32s place = (Bit32s)r32(Dt(0x121F2C)), stage = (Bit32s)r32(Dt(kStage));
+    const int owned = variant_owned();
+    for (int k = 0; k < 2; k++) {
+        const Variant &v = kVariants[k];
+        // (sold at its place from its stage on -- but not to a pilot who flies the plain ship of that row: the
+        // row is then that ship's, with its own name and worth, and the new one waits for another ship flown in)
+        const bool sold = place == v.place && stage >= v.stage && !((Bit32s)r32(Dt(kOwnShip)) == v.donor && owned != k), want = owned == k || sold;
+        const Bit32u row = Dt(kDealer) + (Bit32u)v.donor * kDealerRow;
+        w8(Dt(kDealerAvail) + (Bit32u)v.donor * 36 + (Bit32u)v.place, stage >= v.stage ? 1 : g_variantAvail[k]);
+        if (want != g_variantOn[k]) {
+            g_variantOn[k] = want;
+            for (int i = 0; i < kDealerRow / 4; i++) w32(row + 4 * i, g_variantRow[k][i]);
+            if (want) {
+                if (!v.name) w32(row, r16(Dt(kTypes) + (Bit32u)v.type * kTypeSize));
+                w32(row + 20, (Bit32u)v.price);
+                w32(row + 24, (Bit32u)v.speed);
+                w32(row + 28, (Bit32u)v.second);
+                for (int i = 0; i < 3; i++) w32(row + 32 + 4 * i, (Bit32u)v.shield[i]);
+                w32(row + 44, (Bit32u)v.armour);
+            }
+            wclog(1, "P2 ships: the dealer's row %d is %s (place %d, stage %d, owned %d)", v.donor, want ? "the new ship's" : "its own", (int)place, (int)stage, owned);
+        }
+        if (v.name) {
+            // (its name: the row's own text's place in the texts' table -- d:0x121208, places from its start -- is
+            // our text's while the row is the new ship's: the game's name for the type, "Papogod Ecantona", is wider
+            // than the dealer's column)
+            const Bit32u table = r32(Dt(0x121208)), entry = table + 4 * g_variantRow[k][0], text = C(kDeadCode) + 0x200 + 0x20 * (Bit32u)k;
+            if (table) {
+                if (want) {
+                    for (size_t i = 0; i <= strlen(v.name); i++) w8(text + (Bit32u)i, (Bit8u)v.name[i]);
+                    if (r32(entry) != text - table) g_variantText[k] = r32(entry), w32(entry, text - table);
+                } else if (r32(entry) == text - table) w32(entry, g_variantText[k]);
+            }
+        }
+        if (dealer && sold) {
+            // (a game loaded at the place: the list on sale is the save's)
+            const Bit32u list = Dt(kSaleList);
+            const Bit32s n = (Bit32s)r32(list);
+            bool there = false;
+            for (Bit32s i = 1; i <= n && i <= 18; i++) if ((Bit32s)r32(list + 4 * i) == v.donor) there = true;
+            if (!there && n >= 0 && n < 18) w32(list + 4 * (n + 1), (Bit32u)v.donor), w32(list, (Bit32u)(n + 1));
+        }
+    }
+}
+void variants_setup() {
+    const char *mode = getenv("WCP2SHIPS");
+    if (!g_kilrathi || (mode && !strcmp(mode, "classic"))) return;
+    // (the places are what we read: the row's own number in it, the purchase's store, the player's ship's maker)
+    for (int k = 0; k < 2; k++) {
+        const Bit32u row = Dt(kDealer) + (Bit32u)kVariants[k].donor * kDealerRow;
+        if ((Bit32s)r32(row + 16) != kVariants[k].donor || r16(Dt(kTypes) + (Bit32u)(19 + kVariants[k].donor) * kTypeSize) != r32(row)) return;
+        for (int i = 0; i < kDealerRow / 4; i++) g_variantRow[k][i] = r32(row + 4 * i);
+        g_variantAvail[k] = r8(Dt(kDealerAvail) + (Bit32u)kVariants[k].donor * 36 + (Bit32u)kVariants[k].place);
+    }
+    if (r8(C(kDealerBought) - 5) != 0xA3 || r32(C(kDealerBought) - 4) != Dt(kOwnShip) || r8(C(kOwnSpawned) - 5) != 0xE8
+        || r8(C(kDealerList) + 4) != 0x89 || r32(C(kShipGiven) - 8) != Dt(kOwnShip) || r32(C(kNewGame) - 8) != Dt(kOwnShip)) {
+        wclog(1, "Privateer 2: the ship dealer is not where it was: no new ships to fly");
+        return;
+    }
+    static const Bit32u places[] = { kDealerList, kDealerOpen, kDealerBought, kShipGiven, kNewGame };
+    for (size_t i = 0; i < sizeof places / sizeof places[0]; i++) g_places.push_back(C(places[i]));
+    g_variants = true;
+}
+bool variants_hook(Bit32u eip) {
+    if (eip == C(kDealerList) || eip == C(kDealerOpen)) { variant_sync(eip == C(kDealerOpen)); return true; }
+    if (eip == C(kDealerBought)) {
+        // (the ship bought: eax its row; the new ship if the row was shown as it)
+        Bit32u word = 0;
+        for (int k = 0; k < 2; k++) if ((Bit32s)reg_eax == kVariants[k].donor && g_variantOn[k]) word = (Bit32u)kVariants[k].donor + 1;
+        if (r32(Dt(kVariantWord)) != word || (Bit32s)reg_eax != g_variantBought) wclog(1, "P2 ships: row %d bought%s", (int)reg_eax, word ? ": the new ship" : "");
+        g_variantBought = (Bit32s)reg_eax;
+        w32(Dt(kVariantWord), word);
+        variant_sync(false);
+        return true;
+    }
+    if (eip == C(kShipGiven) || eip == C(kNewGame)) { w32(Dt(kVariantWord), 0); return true; }
+    return false;
+}
+
 // The Kilrathi jobs (the user, 2026-12-22: "one of the near space port missions could give you a mission to eliminate
 // kilrathi in that area as part of the random mission selection"; "lets replace 2 generic pirate jobs. Ideally we
 // increase the pool size"): the pool is increased.  A booth picks a job as a random number under 100 (0x28A5C: the
@@ -1600,6 +1711,7 @@ void p2_tick() {
     ships_setup();
     kilrathi_setup();
     jobs_setup();
+    variants_setup();
     if (g_kilrathi && !g_spawnLog) g_places.push_back(C(kSpawn)), g_places.push_back(C(kSpawn2));
     set_watch(true);
 }
@@ -1653,6 +1765,15 @@ void p2_check_hooks(Bit32u eip) {
         return;
     }
     if (g_jobs && jobs_hook(eip)) return;
+    if (g_variants && variants_hook(eip)) return;
+    if (g_variants && eip == C(kSpawn) && r32(reg_esp) == C(kOwnSpawned)) {
+        // (the player's own ship made at a lift-off: of the new ship's type)
+        const int k = variant_owned();
+        if (k >= 0) {
+            wclog(1, "P2 ships: the player's ship is made of type %d (the row's is %d)", kVariants[k].type, (int)(Bit16s)reg_edx);
+            reg_edx = (Bit32u)kVariants[k].type;
+        }
+    }
     if (g_kilrathi && (eip == C(kSpawn) || eip == C(kSpawn2))) {
         // (a Kilrathi ship made by anybody -- a job's script too -- has the faceless pilot: no comm of theirs)
         const int type = (int)(Bit16s)reg_edx;
@@ -2034,6 +2155,18 @@ bool p2_script_item(const std::string &item, double t) {
                 wclog(1, "key script %.1fs: P2 watch on %s + %u for %.1f s", t, name_of(w.lin).c_str(), w.len, secs);
             }
         }
+        return true;
+    }
+    if (item.compare(0, 11, "!p2variant=") == 0) {
+        // !p2variant=<row>[:<stage>]: the ship owned is the dealer's row, the new ship of it (-1: the plain one);
+        // the story's stage set too if given
+        int row = -1, stage = -1;
+        const int n = sscanf(item.c_str() + 11, "%d:%d", &row, &stage);
+        if (n >= 1 && row >= 0) w32(Dt(kOwnShip), (Bit32u)row), w32(Dt(kVariantWord), (Bit32u)row + 1);
+        else w32(Dt(kVariantWord), 0);
+        if (n >= 2) w32(Dt(kStage), (Bit32u)stage);
+        if (g_variants) variant_sync(false);
+        wclog(1, "P2 ships: row %d owned, the word %d, stage %d", (int)r32(Dt(kOwnShip)), (int)r32(Dt(kVariantWord)), (int)r32(Dt(kStage)));
         return true;
     }
     if (item.compare(0, 8, "!p2dump=") == 0) {
