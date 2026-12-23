@@ -92,7 +92,30 @@ check(box.shown && (process.env.KEEP === "1" || !box.checked), `the room's Class
 if (process.env.CLASSIC === "1") await page.check("#p2Classic");
 await page.click("#fly");
 const seconds = Number(secondsArg);
+// PROFILE_AT=<seconds>: Chrome's CPU profile of eight seconds from then (the page's main thread), its top by self time
+const profileAt = Number(process.env.PROFILE_AT || 0);
 for (let t = 10; t <= seconds; t += 10) {
+  if (profileAt && t - 10 <= profileAt && profileAt < t) {
+    await page.waitForTimeout(Math.max(0, (profileAt - (t - 10)) * 1000));
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Profiler.enable");
+    await cdp.send("Profiler.setSamplingInterval", { interval: 500 });
+    await cdp.send("Profiler.start");
+    await page.waitForTimeout(8000);
+    const { profile } = await cdp.send("Profiler.stop");
+    const self = new Map(), byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    let total = 0;
+    profile.samples.forEach((id, k) => {
+      const dt = (profile.timeDeltas[k] || 0) / 1000;
+      const f = byId.get(id).callFrame, name = f.functionName || `(${f.url.split("/").pop()})`;
+      self.set(name, (self.get(name) || 0) + dt);
+      total += dt;
+    });
+    const top = [...self.entries()].sort((a, b) => b[1] - a[1]);
+    console.log(`profile at ${profileAt} s: ` + top.slice(0, 22).map(([n, ms]) => `${n} ${(100 * ms / total).toFixed(1)}%`).join(", "));
+    await page.waitForTimeout(Math.max(0, 10000 - 8000 - (profileAt - (t - 10)) * 1000));
+    continue;
+  }
   await page.waitForTimeout(10000);
   await page.locator("#canvas").screenshot({ path: path.join(shotDir, `priv2-${t}.png`) }).catch(() => {});
 }

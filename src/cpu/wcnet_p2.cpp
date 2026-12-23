@@ -67,7 +67,8 @@ enum {
     kTrafficRet5 = 0x35D74, kTrafficRet6 = 0x35EC9, kTrafficRet7 = 0x3603E,
     kSpawn2 = 0x37CC6,          // another maker (eax S, edx, ebx ...)
     kDelete = 0x38273,          // take an object out: eax S, edx its index
-    kStrategyNext = 0x3EDEF,    // the strategies' loop (0x3EC40, the objects from 0x94 down, edi): an object about to be looked at
+    kStrategyNext = 0x3EE0E,    // the strategies' loop (0x3EC40, the objects from 0x94 down, edi; its top 0x3EDEF): an object, not an empty
+                                // slot (those were three quarters of the hook's trips), about to be looked at
     kMove = 0x3EDDD,            // ... an object's strategy done for the frame, its movement next (0x42B1E; edi its index):
                                 // the strategy's orders are in the object: +0xB0 the throttle wanted (0..1), +0xC0, +0xC4,
                                 // +0xC8 the turns wanted
@@ -700,10 +701,26 @@ double g_memWatchUntil = 0;
 
 void watch(Bit32u lin, bool on) { wc_net_watch32[lin & 0xFFFF] = on; }
 
+// (the places themselves for the core: only they leave it -- other code passing an address with a place's low word
+// did, 30,000 times a second in a flight: the strategies' loop of 149 objects and three more)
+void exact(Bit32u lin) {
+    if (!lin || wc_net_exact32_n >= 700) return;
+    for (Bit32u h = (lin * 2654435761u) >> 22;; h = (h + 1) & 1023) {
+        if (wc_net_exact32[h] == lin) return;
+        if (!wc_net_exact32[h]) { wc_net_exact32[h] = lin; wc_net_exact32_n++; return; }
+    }
+}
 void set_watch(bool on) {
     if (!on || g_memWatch.empty()) memset(wc_net_watch32, 0, sizeof wc_net_watch32);
+    memset(wc_net_exact32, 0, sizeof wc_net_exact32);
+    wc_net_exact32_n = 0;
     for (size_t i = 0; i < g_places.size(); i++) watch(g_places[i], on);
     for (std::map<Bit32u, int>::iterator it = g_breaks.begin(); it != g_breaks.end(); ++it) watch(it->first, on);
+    // (every instruction is looked at while a memory watch lasts: no set then)
+    if (on && g_memWatch.empty()) {
+        for (size_t i = 0; i < g_places.size(); i++) exact(g_places[i]);
+        for (std::map<Bit32u, int>::iterator it = g_breaks.begin(); it != g_breaks.end(); ++it) exact(it->first);
+    }
 }
 
 void forget(const char *why) {
@@ -1983,8 +2000,11 @@ void p2_tick() {
     set_watch(true);
 }
 
+std::map<Bit32u, Bit32u> g_hookHits;     // (the rigs': WCP2HOOKSTAT=1, each place's hits, told by !p2wallfps)
+bool g_hookStat = false;
 void p2_check_hooks(Bit32u eip) {
     if (!g_found) return;
+    if (g_hookStat) g_hookHits[eip]++;
     if (!g_memWatch.empty()) {
         static Bit32u prev = 0;
         for (size_t i = 0; i < g_memWatch.size(); i++) {
@@ -2402,6 +2422,7 @@ bool p2_script_item(const std::string &item, double t) {
         sscanf(item.c_str() + 6, "%x:%d", &a, &times);
         g_breaks[C(a)] = times;
         watch(C(a), true);
+        exact(C(a));
         return true;
     }
     if (item.compare(0, 9, "!p2watch=") == 0) {
@@ -2420,6 +2441,7 @@ bool p2_script_item(const std::string &item, double t) {
                 g_memWatch.push_back(w);
                 g_memWatchUntil = std::max(g_memWatchUntil, PIC_FullIndex() + secs * 1000);
                 memset(wc_net_watch32, 1, sizeof wc_net_watch32);
+                wc_net_exact32_n = 0;
                 wclog(1, "key script %.1fs: P2 watch on %s + %u for %.1f s", t, name_of(w.lin).c_str(), w.len, secs);
             }
         }
@@ -2446,6 +2468,16 @@ bool p2_script_item(const std::string &item, double t) {
                   t, g_wallFrames, (w - g_wallStart) / 1000., g_wallFrames * 1000. / (w - g_wallStart), g_wallWorst,
                   (PIC_FullIndex() - g_wallEmu) / 1000., 100. * (PIC_FullIndex() - g_wallEmu) / (w - g_wallStart));
         }
+        if (g_hookStat) {
+            std::vector<std::pair<Bit32u, Bit32u> > top;
+            for (std::map<Bit32u, Bit32u>::const_iterator it = g_hookHits.begin(); it != g_hookHits.end(); ++it) top.push_back(std::make_pair(it->second, it->first));
+            std::sort(top.rbegin(), top.rend());
+            std::string line;
+            for (size_t i = 0; i < top.size() && i < 12; i++) { char b[48]; snprintf(b, sizeof b, " c:%05x x%u", top[i].second - g_codeDelta, top[i].first); line += b; }
+            wclog(1, "P2 hooks' hits since the last count:%s", line.c_str());
+            g_hookHits.clear();
+        }
+        g_hookStat = getenv("WCP2HOOKSTAT") != NULL;
         g_wallStart = g_wallSec = w; g_wallEmu = PIC_FullIndex();
         g_wallFrames = g_wallWorst = g_wallSecs = g_wallThis = 0;
         return true;

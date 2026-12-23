@@ -64,6 +64,8 @@ extern std::string incoming_text;
 
 bool wc_net_watch[0x10000];   // IPs with a hook, whatever the segment (tested in line by the CPU cores)
 Bit16u wc_net_watch_cs[0x10000];   // the segment a watched IP is watched in (0: any), wc::watch_at
+Bit32u wc_net_exact32[1024];  // a 32-bit program's places themselves (wc_net.h)
+int wc_net_exact32_n = 0;
 bool wc_net_watch32[0x10000]; // ... and the low words of a 32-bit program's EIPs (TIE Fighter: wcnet_tie.cpp)
 Bit32s wc_net_countdown = 0;  // instructions until the next periodic call
 

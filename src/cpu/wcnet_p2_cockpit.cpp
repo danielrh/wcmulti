@@ -190,56 +190,71 @@ void part(Bit8u *pixels, int pitch, const P2CockpitPart &p) {
         for (int i = 0; i < p.w; i++, src++) if (*src) row[i] = g_pix[*src];
     }
 }
-// (a piece of the game's picture, lifted before the picture is slid)
+// (a piece of the game's picture, lifted before the picture is slid; what it comes to on a screen is kept while
+// the game's own points stay as they were -- the velocity and the bars change seldom)
 struct Piece {
     int x, y, w, h;
-    std::vector<Bit8u> rgb;
-    void take(const Bit8u *pixels, int pitch, int ri, int gi, int bi) {
-        rgb.resize((size_t)w * h * 3);
-        for (int j = 0; j < h; j++) {
-            const Bit8u *p = pixels + (size_t)(y + j) * pitch + (size_t)x * 4;
-            Bit8u *o = &rgb[(size_t)j * w * 3];
-            for (int i = 0; i < w; i++, p += 4, o += 3) { o[0] = p[ri]; o[1] = p[gi]; o[2] = p[bi]; }
-        }
+    std::vector<Bit32u> src, was;       // the window's own pixels
+    std::vector<Bit32u> out;            // as set in the box: 0 = not drawn
+    int ow, oh, ox, oy, key;
+    bool same;
+    void take(const Bit8u *pixels, int pitch) {
+        src.resize((size_t)w * h);
+        for (int j = 0; j < h; j++) memcpy(&src[(size_t)j * w], pixels + (size_t)(y + j) * pitch + (size_t)x * 4, (size_t)w * 4);
+        same = was.size() == src.size() && !memcmp(&was[0], &src[0], src.size() * 4);
+        if (!same) was = src;
     }
-    int lit() const {
+    int lit(int ri, int gi, int bi) const {
         int n = 0;
-        for (size_t i = 0; i + 2 < rgb.size(); i += 3) if (rgb[i] + rgb[i + 1] + rgb[i + 2] >= 60) n++;
+        for (size_t i = 0; i < src.size(); i++) { const Bit8u *c = (const Bit8u *)&src[i]; if (c[ri] + c[gi] + c[bi] >= 60) n++; }
         return n;
     }
     // set into a box, as large as it fits (never enlarged): its lit points only, or (solid) all of it; the place
     // and the scale told
-    void put(Bit8u *pixels, int pitch, int ri, int gi, int bi, const int *box, int pad, bool solid, double *ox, double *oy, double *sc) const {
+    void put(Bit8u *pixels, int pitch, int ri, int gi, int bi, const int *box, int pad, bool solid, double *px, double *py, double *sc) {
         const double s = std::min(1.0, std::min((double)(box[2] - 2 * pad) / w, (double)(box[3] - 2 * pad) / h));
         const int dw = std::max(1, (int)(w * s)), dh = std::max(1, (int)(h * s));
         const int x0 = box[0] + (box[2] - dw) / 2, y0 = box[1] + (box[3] - dh) / 2;
-        if (ox) { *ox = x0; *oy = y0; *sc = s; }
-        for (int j = 0; j < dh; j++) {
-            const int sy0 = j * h / dh, sy1 = std::max(sy0 + 1, (j + 1) * h / dh);
-            if (y0 + j < 0 || y0 + j >= kH) continue;
-            for (int i = 0; i < dw; i++) {
-                const int sx0 = i * w / dw, sx1 = std::max(sx0 + 1, (i + 1) * w / dw);
-                if (x0 + i < 0 || x0 + i >= kW) continue;
-                // (the brightest of the points it stands for and their mean, half and half: thin lines stay lines)
-                int best = 0, br = 0, bg = 0, bb = 0, sr = 0, sg = 0, sb = 0, n = 0;
-                for (int yy = sy0; yy < sy1 && yy < h; yy++) {
-                    for (int xx = sx0; xx < sx1 && xx < w; xx++) {
-                        const Bit8u *c = &rgb[((size_t)yy * w + xx) * 3];
-                        const int v = c[0] + c[1] + c[2];
-                        if (v > best) { best = v; br = c[0]; bg = c[1]; bb = c[2]; }
-                        sr += c[0]; sg += c[1]; sb += c[2]; n++;
+        if (px) { *px = x0; *py = y0; *sc = s; }
+        const int k = x0 | y0 << 10 | dw << 20 | (solid ? 1 << 30 : 0);
+        if (!same || k != key || (int)out.size() != dw * dh) {
+            key = k; ow = dw; oh = dh; ox = x0; oy = y0;
+            out.assign((size_t)dw * dh, 0);
+            for (int j = 0; j < dh; j++) {
+                const int sy0 = j * h / dh, sy1 = std::min(h, std::max(sy0 + 1, (j + 1) * h / dh));
+                for (int i = 0; i < dw; i++) {
+                    const int sx0 = i * w / dw, sx1 = std::min(w, std::max(sx0 + 1, (i + 1) * w / dw));
+                    // (the brightest of the points it stands for and their mean, half and half: thin lines stay lines)
+                    int best = 0, br = 0, bg = 0, bb = 0, sr = 0, sg = 0, sb = 0, n = 0;
+                    for (int yy = sy0; yy < sy1; yy++) {
+                        const Bit8u *c = (const Bit8u *)&src[(size_t)yy * w + sx0];
+                        for (int xx = sx0; xx < sx1; xx++, c += 4) {
+                            const int v = c[ri] + c[gi] + c[bi];
+                            if (v > best) { best = v; br = c[ri]; bg = c[gi]; bb = c[bi]; }
+                            sr += c[ri]; sg += c[gi]; sb += c[bi]; n++;
+                        }
                     }
+                    if (!n || (!solid && best < 60)) continue;
+                    Bit8u o[4] = { 0, 0, 0, 0xFF };
+                    if (solid) { o[ri] = (Bit8u)(sr / n); o[gi] = (Bit8u)(sg / n); o[bi] = (Bit8u)(sb / n); }
+                    else { o[ri] = (Bit8u)((br + sr / n) / 2); o[gi] = (Bit8u)((bg + sg / n) / 2); o[bi] = (Bit8u)((bb + sb / n) / 2); }
+                    Bit32u v;
+                    memcpy(&v, o, 4);
+                    out[(size_t)j * dw + i] = v ? v : 1;
                 }
-                if (!n || (!solid && best < 60)) continue;
-                Bit8u *p = pixels + (size_t)(y0 + j) * pitch + (size_t)(x0 + i) * 4;
-                if (solid) { p[ri] = (Bit8u)(sr / n); p[gi] = (Bit8u)(sg / n); p[bi] = (Bit8u)(sb / n); }
-                else { p[ri] = (Bit8u)((br + sr / n) / 2); p[gi] = (Bit8u)((bg + sg / n) / 2); p[bi] = (Bit8u)((bb + sb / n) / 2); }
             }
+        }
+        for (int j = 0; j < oh; j++) {
+            if (oy + j < 0 || oy + j >= kH) continue;
+            Bit32u *row = (Bit32u *)(pixels + (size_t)(oy + j) * pitch);
+            const Bit32u *o = &out[(size_t)j * ow];
+            for (int i = 0; i < ow; i++) if (o[i] && ox + i >= 0 && ox + i < kW) row[ox + i] = o[i];
         }
     }
 };
 // (the game's instruments on its 640 x 480; a comm: its title, its picture 90 x 90 at 12,23, the caller's name)
-Piece g_velocity = { 236, 4, 168, 56 }, g_radar = { 256, 352, 128, 88 }, g_bars = { 254, 438, 132, 36 }, g_comm = { 12, 23, 90, 100 };
+Piece g_velocity, g_radar, g_bars, g_comm;
+void piece(Piece &p, int x, int y, int w, int h) { p.x = x; p.y = y; p.w = w; p.h = h; }
 
 }   // namespace
 
@@ -258,17 +273,19 @@ bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, i
         return true;
     }
     const P2CockpitArt &art = kP2Cockpits[g_art];
-    g_velocity.take(pixels, pitch, ri, gi, bi);
-    g_radar.take(pixels, pitch, ri, gi, bi);
-    g_bars.take(pixels, pitch, ri, gi, bi);
-    g_comm.take(pixels, pitch, ri, gi, bi);
+    if (!g_radar.w) { piece(g_velocity, 236, 4, 168, 56); piece(g_radar, 256, 352, 128, 88); piece(g_bars, 254, 438, 132, 36); piece(g_comm, 12, 23, 90, 100); }
+    g_velocity.take(pixels, pitch);
+    g_radar.take(pixels, pitch);
+    g_bars.take(pixels, pitch);
+    g_comm.take(pixels, pitch);
     // (a comm's picture is a filled square: most of its points lit)
-    const bool comm = g_comm.lit() > g_comm.w * 90 * 6 / 10;
+    static bool comm = false;
+    if (!g_comm.same) comm = g_comm.lit(ri, gi, bi) > g_comm.w * 90 * 6 / 10;
     {
-        static bool was = false;
+        static bool wasComm = false;
         static int shots = 0;
-        if (comm != was) {
-            was = comm;
+        if (comm != wasComm) {
+            wasComm = comm;
             wclog(1, "Privateer 2: a comm's picture %s the cockpit's screen", comm ? "on" : "off");
             // (the rigs': that picture kept, WCP2COMMSHOT=<file>)
             const char *shot = getenv("WCP2COMMSHOT");

@@ -30,6 +30,20 @@ extern bool wc_net_watch32[0x10000];   // the same for a 32-bit program's EIPs, 
 // A watched IP's one code segment where the game gave it (wc::watch_at), 0 = any: other segments' code passing the
 // same offset is sent on at once (in the browser before the trip out of the core, which is the cost).
 extern Bit16u wc_net_watch_cs[0x10000];
+// A 32-bit program's places themselves, when its layer gives them (wc_net_exact32_n > 0: a set of 1024, the hash
+// below, empty slots 0): an address that only shares a place's low word is passed over here, in the core.  Privateer
+// 2's flight ran 30,000 such addresses a second, each a trip out of the core in the browser (wcnet_p2.cpp).
+extern Bit32u wc_net_exact32[1024];
+extern int wc_net_exact32_n;
+static inline bool wc_net_watch32_hit(Bit32u ip) {
+    if (!wc_net_watch32[ip & 0xffff]) return false;
+    if (!wc_net_exact32_n) return true;
+    for (Bit32u h = (ip * 2654435761u) >> 22;; h = (h + 1) & 1023) {
+        const Bit32u v = wc_net_exact32[h];
+        if (v == ip) return true;
+        if (!v) return false;
+    }
+}
 extern Bit32s wc_net_countdown;
 void wc_net_check_cpu_hooks();
 #if defined(EMSCRIPTEN) && defined(EM_ASYNCIFY)
@@ -45,7 +59,7 @@ void wc_net_check_cpu_hooks();
 // cycle back and fills the flags first).
 Bitu wc_net_hook_exit(Bit32u ip);
 static inline Bitu wc_net_cpu_hook(Bit32u ip) {
-    if (GCC_UNLIKELY(--wc_net_countdown < 0) || (ip < 0x10000 ? GCC_UNLIKELY(wc_net_watch[ip]) : GCC_UNLIKELY(wc_net_watch32[ip & 0xffff]))) {
+    if (GCC_UNLIKELY(--wc_net_countdown < 0) || (ip < 0x10000 ? GCC_UNLIKELY(wc_net_watch[ip]) : GCC_UNLIKELY(wc_net_watch32_hit(ip)))) {
         return wc_net_hook_exit(ip);
     }
     return 0;
@@ -53,7 +67,7 @@ static inline Bitu wc_net_cpu_hook(Bit32u ip) {
 #else
 // Natively the hooks are called in place (no Asyncify to spare the core).
 static inline Bitu wc_net_cpu_hook(Bit32u ip) {
-    if (GCC_UNLIKELY(--wc_net_countdown < 0) || (ip < 0x10000 ? GCC_UNLIKELY(wc_net_watch[ip]) : GCC_UNLIKELY(wc_net_watch32[ip & 0xffff]))) {
+    if (GCC_UNLIKELY(--wc_net_countdown < 0) || (ip < 0x10000 ? GCC_UNLIKELY(wc_net_watch[ip]) : GCC_UNLIKELY(wc_net_watch32_hit(ip)))) {
         wc_net_check_cpu_hooks();
     }
     return 0;

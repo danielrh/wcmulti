@@ -345,8 +345,19 @@ cockpit.  Should we shift it down or change the viewport in this mode".
   with a target chosen, the afterburner past 1.15 of the top speed.  A comm (the game's box 8,6..112,126: title,
   picture 90 x 90 at 12,23, the caller's name) is known by its picture's lit points: lifted onto the right screen,
   solid, the bars then under the velocity on the left, the COM lamp lit, the game's own box blanked.
-* **Its cost**: the plate is kept in the window's own pixels with each row's covered stretches (a picture is a few
-  hundred copies of rows), only the glass's rows are slid.
+* **Its cost** (the user: "The browser needs to be optimized both with and without the cockpit being on"): the
+  plate is kept in the window's own pixels with each row's covered stretches (a picture is a few hundred copies of
+  rows), only the glass's rows are slid, and an instrument's copy on a screen is kept while the game's own points
+  have not changed.  Measured on the page (headless Chrome, this machine): 48 flight frames a wall second on, 49
+  off, the emulated time 100% of the wall's at the page's 35,000 cycles; at 200,000 cycles asked for (saturated: about
+  80,000 a millisecond delivered) on 39-40%, off 41%.  A profile of a flight with the cockpit on: the core 36.5%,
+  idle 26.5%, the instruments' copies 2.3%, the scaler 2.1%, the hooks' trips 1.9%.
+* **The hooks' trips, cockpit or not**: the core's table of a 32-bit program's places is by an address's low word, and
+  a flight ran other code with a place's low word 30,000 times a second (WCP2HOOKSTAT=1 with `!p2wallfps` counts
+  each place's hits: c:3cd0a 11,700 a second, c:45d74 and the strategies' loop 6,800 each) -- each a trip out of
+  the core in the browser.  Now the layer gives the core its places themselves (wc_net.h: wc_net_exact32, a hashed
+  set; none while a `!p2watch` looks at every instruction), and the strategies' hook stands after the loop's test
+  for an empty slot (0x3EE0E, not its top 0x3EDEF: 149 slots a frame, some thirty of them objects).
 * Rig aids: `!frame` in Privateer 2 is the NEXT finished picture (the overlay on it); `!p2speed` (speed, stick,
   armour, shields, lock), `!p2hurt` (shields gone, a tenth of the armour), `!p2wallfps` (the flight's frames by the
   wall's clock between two calls), `WCP2COMMSHOT=<file>` (the picture kept as a comm comes on).  Seen natively:
