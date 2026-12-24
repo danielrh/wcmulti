@@ -25,6 +25,7 @@
 #include "dos_inc.h"
 #include "vga.h"
 #include "keyboard.h"
+#include "mouse.h"
 
 namespace wc {
 
@@ -702,8 +703,9 @@ void brain_steer(Bit32u o, const float *rel, const float *x, const float *y, con
 struct Bot {
     bool on, firing;
     double until, start, nextWave;
-    int type, kills, calls, taken, damage, frames, aimed, threat, target, live;
-    float prev[3], mine[3], full, skill, lead[3];
+    int type, kills, calls, taken, damage, frames, aimed, threat, target, live, count;
+    float prev[3], mine[3], full, skill, lead[3], boltSpeed;
+    bool burning;
     double firstKill, leadAt;
     int hull[kObjCount];
     bool alive[kObjCount];
@@ -712,7 +714,9 @@ Bot g_bot;
 void bot_key(bool down) {
     if (g_bot.firing == down) return;
     g_bot.firing = down;
-    KEYBOARD_AddKey(KBD_space, down);
+    // (the left mouse button: in these rigs the space bar's key does not fire the guns -- seen with !p2bolts: no bolt
+    // of our ship's with it held, and so none in the test pilot's first fights)
+    if (down) Mouse_ButtonPressed(0); else Mouse_ButtonReleased(0);
 }
 bool bot_enemy(int i) {
     const Bit32u o = obj(i);
@@ -738,12 +742,13 @@ void bot_frame() {
     }
     if (now >= b.until) {
         bot_key(false);
+        if (b.burning) { b.burning = false; KEYBOARD_AddKey(KBD_tab, false); }
         b.on = false;
         g_huntType = 0;
         const double secs = (now - b.start) / 1000.;
-        wclog(1, "P2 bot (skill %.1f): %.0f s against type %d (%s pilots): kills %d (%.2f a minute), the first at %.0f s; taken off the pirates %d; on our ship %d damage in %d calls; "
+        wclog(1, "P2 bot (skill %.1f, its bolts %.1f a frame): %.0f s against %d at a time of type %d (%s pilots): kills %d (%.2f a minute), the first at %.0f s; taken off the pirates %d; on our ship %d damage in %d calls; "
                  "our nose on a pirate's lead %.0f%% of the frames, a pirate's nose on us %.0f%%",
-              b.skill, secs, b.type, g_breakOff ? "the new" : "the game's own", b.kills, b.kills * 60. / secs, b.firstKill ? (b.firstKill - b.start) / 1000. : -1., b.taken, b.damage, b.calls,
+              b.skill, b.boltSpeed, secs, b.count, b.type, g_breakOff ? "the new" : "the game's own", b.kills, b.kills * 60. / secs, b.firstKill ? (b.firstKill - b.start) / 1000. : -1., b.taken, b.damage, b.calls,
               100. * b.aimed / std::max(1, b.frames), 100. * b.threat / std::max(1, b.frames));
         return;
     }
@@ -751,7 +756,7 @@ void bot_frame() {
         // (two more, ahead and to each side)
         const Bit32u node = r32(obj(me) + kObjNode);
         static const float where[2][3] = { { -200, 40, 600 }, { 250, -30, 700 } };
-        for (int n = 0; n < 2 && ram(node, 0x60); n++) {
+        for (int n = 0; n < b.count && ram(node, 0x60); n++) {
             std::vector<Bit32u> pushed;
             for (int k = 2; k >= 0; k--) {
                 pushed.push_back(fbits(rf(node + kNodePos + 4 * k) + where[n][0] * rf(node + kNodeMatrix + 4 * k)
@@ -778,6 +783,17 @@ void bot_move() {
     }
     b.full = std::max(b.full, rf(o + 0xB0));
     b.frames++;
+    // (its own bolts' speed: a bolt's own velocity, +0x10 of its record, places a frame -- the lead was by the game's
+    // 8 a frame for the first gun's)
+    for (int n = 0; n < 200; n++) {
+        const Bit32u bo = S() + 0x22E08 + 0x1C * (Bit32u)n;
+        if (!r16(bo) || (Bit16s)r16(bo + 8) != me) continue;
+        float v2 = 0;
+        for (int k = 0; k < 3; k++) v2 += rf(bo + 0x10 + 4 * k) * rf(bo + 0x10 + 4 * k);
+        const float sp = sqrtf(v2);
+        if (sp > 2 && sp < 200) b.boltSpeed = b.boltSpeed > 0 ? b.boltSpeed * 0.9f + sp * 0.1f : sp;
+        break;
+    }
     // the nearest pirate; whether any has its nose on us
     int t = -1;
     float best = 1e9f;
@@ -803,16 +819,22 @@ void bot_move() {
         tp[k] = rf(tn + kNodePos + 4 * k);
         rel[k] = tp[k] - pos[k];
         // (the lead: the two ships' speeds a frame, over the frames a bolt takes -- the distance over 8)
-        float v = same ? (tp[k] - b.prev[k]) - (pos[k] - b.mine[k]) : 0;
+        // (a bolt flies at its gun's own speed along the nose -- 8.00 a frame, read off the bolts' records: it takes
+        // nothing of its ship's speed --, so the lead is by the target's own speed, not the two ships' difference
+        // as the first cut had it)
+        float v = same ? tp[k] - b.prev[k] : 0;
         if (fabsf(v) > 40) v = 0;       // (the origin moved)
         // (a lesser pilot leads short, and by what it saw a moment ago)
         if (same && PIC_FullIndex() < b.leadAt) v = b.lead[k]; else b.lead[k] = v;
-        aim[k] = rel[k] + v * b.skill * best / 8.f;
+        aim[k] = rel[k] + v * b.skill * best / (b.boltSpeed > 0 ? b.boltSpeed : 8.f);
         b.prev[k] = tp[k];
         b.mine[k] = pos[k];
     }
     if (PIC_FullIndex() >= b.leadAt) b.leadAt = PIC_FullIndex() + (1.f - b.skill) * 400.;
     b.target = t;
+    // (the user: "Can you teach the bot to lock a target and improve it a bit": the game's own target is the one
+    // it fights -- the target's box, the guns' and missiles' lock, the cockpit's screen --)
+    if ((Bit16s)r16(o + kObjTarget) != t) w16(o + kObjTarget, (Bit16u)t);
     float ax = 0, ay = 0, az = 0, al = 0;
     for (int k = 0; k < 3; k++) { ax += aim[k] * x[k]; ay += aim[k] * y[k]; az += aim[k] * f[k]; al += aim[k] * aim[k]; }
     al = std::max(1.f, sqrtf(al));
@@ -825,9 +847,21 @@ void bot_move() {
     wf(o + 0xC8, std::max(-1.f, std::min(1.f, yaw)));
     const float off = acosf(std::max(-1.f, std::min(1.f, az / al))) * 57.29578f;
     // (the throttle: full to close, eased near and in a hard turn)
-    if (b.full > 0) wf(o + 0xB0, b.full * (best > 300 && off < 60 ? 1.f : best < 120 ? 0.45f : 0.7f));
-    // (and it shoots at a wider mark)
-    const bool aimed = off < 4.5f + 6.f * (1.f - b.skill) && best < 450;
+    // (behind its target -- the target's nose well away from us -- it matches the target's speed and stays there;
+    // far off and pointed at it, the afterburner's key)
+    float tAhead = 0;
+    for (int k = 0; k < 3; k++) tAhead += rel[k] * rf(tn + kNodeMatrix + 24 + 4 * k);      // (> 0: we are behind it)
+    const bool behind = tAhead > 0.3f * best;
+    if (b.full > 0) {
+        float want = b.full * (best > 300 && off < 60 ? 1.f : best < 120 ? 0.45f : 0.7f);
+        if (behind && best < 350 && off < 40) want = std::max(0.25f * b.full, std::min(b.full, rf(obj(t) + 0xCC) + (best - 140.f) * 0.004f * b.full));
+        wf(o + 0xB0, want);
+    }
+    const bool burn = best > 700 && off < 20;
+    if (burn != b.burning) { b.burning = burn; KEYBOARD_AddKey(KBD_tab, burn); }
+    // (its mark: the target's own breadth at that distance -- some 12 units a side -- and a lesser pilot's wider)
+    const float mark = std::max(2.5f, atanf(12.f / std::max(40.f, best)) * 57.29578f) + 6.f * (1.f - b.skill);
+    const bool aimed = off < mark && best < 500;
     if (aimed) b.aimed++;
     bot_key(aimed);
 }
@@ -936,7 +970,9 @@ void brain_move(int i) {
             // own --: "Raise dodge odds a bit": nothing new was 0.75 to 0.4 struck and 0.45 to 0.2 tailed)
             // (then, the same day: "I'm worried the dodging is too much.  Maybe you can set it much closer to the previous
             // values instead": 0.72 to 0.37 struck, 0.42 to 0.17 tailed)
-            const float nothing = tailed ? 0.42f - 0.25f * s : 0.72f - 0.35f * s;
+            // (and after the middling test pilot's fights -- a tenth of what it took off the game's own pilots --:
+            // "perhaps decrease dodge percentage a bit too": 0.80 to 0.45 struck, 0.52 to 0.27 tailed)
+            const float nothing = tailed ? 0.52f - 0.25f * s : 0.80f - 0.35f * s;
             if (brain_rand() < nothing) {
                 b.noEvadeUntil = now + 2500 + 1500 * brain_rand();
                 brain_event("e", i);
@@ -2131,6 +2167,43 @@ int kil_chance(int nav) {
     }
     return g_kilEverywhere ? 100 : 0;
 }
+// (the user, 2026-12-24: "Can you add occasional Kilrathi encounters up to 15 jumps away from the current lanes but
+// with decreasing chances down to 0.25%".  A jump: the game's nav table (d:0xB90E0, 226 of 20 bytes: x, y, z) has
+// no links of its own that we have read -- two navs under 6,000 apart are taken as a jump apart (a nav's nearest
+// neighbour is 2,500 to 5,800 off, 4,300 the middle one; at 6,000 the whole map hangs together, 24 jumps deep).
+// The chance in ten thousand by the jumps from the nearest lane's nav: a fifth one jump out, each jump 0.73 of the
+// last, 25 -- 0.25% -- at fifteen.)
+int g_kilHops[226];
+bool g_kilHopsDone = false;
+int kil_hops(int nav) {
+    if (nav < 0 || nav >= 226) return 99;
+    if (!g_kilHopsDone) {
+        g_kilHopsDone = true;
+        float p[226][3];
+        for (int n = 0; n < 226; n++) {
+            g_kilHops[n] = kil_chance(n) && !g_kilEverywhere ? 0 : 99;
+            for (int k = 0; k < 3; k++) p[n][k] = (float)(Bit32s)r32(Dt(0xB90E0) + 20 * (Bit32u)n + 4 * (Bit32u)k);
+        }
+        if (g_kilEverywhere) { static const int lanes[7] = { 196, 197, 198, 221, 222, 223, 224 }; for (int k = 0; k < 7; k++) g_kilHops[lanes[k]] = 0; }
+        for (int hop = 0; hop < 30; hop++) {
+            for (int a = 0; a < 226; a++) {
+                if (g_kilHops[a] != hop) continue;
+                for (int c = 0; c < 226; c++) {
+                    if (g_kilHops[c] <= hop + 1) continue;
+                    float d2 = 0;
+                    for (int k = 0; k < 3; k++) d2 += (p[a][k] - p[c][k]) * (p[a][k] - p[c][k]);
+                    if (d2 < 6000.f * 6000.f) g_kilHops[c] = hop + 1;
+                }
+            }
+        }
+    }
+    return g_kilHops[nav];
+}
+int kil_far_chance(int nav) {
+    static const int kChance[16] = { 0, 2000, 1462, 1069, 781, 571, 417, 305, 223, 163, 119, 87, 64, 47, 34, 25 };
+    const int hops = kil_hops(nav);
+    return hops >= 1 && hops <= 15 ? kChance[hops] : 0;
+}
 // A Kilrathi ship's name: the game shows a ship's registration, and the sessions know a ship by it -- so each of ours
 // its own: DRALTHI, KRANT or TRANSPORT and three letters and figures.  (A job's script labels its ships all alike:
 // those are renamed here too, at their first frame.)
@@ -2431,7 +2504,21 @@ void kil_frame() {
         const bool ahead = rand() % 100 < 5;
         kil_convoy(rand() % 100 < 30 ? 2 : 1, 2, krant, ahead ? 500.f : kConvoyFar, ahead);
     }
-    const int chance = kil_chance(nav);
+    const int chance = kil_chance(nav), far = chance ? 0 : kil_far_chance(nav);
+    if (far) {
+        // (off the lanes: a small patrol, by the jumps' chance -- and never where a mission has its ships: a mission's
+        // nav is the mission's)
+        if (rand() % 10000 >= far) return;
+        for (int i = kFirstShip; i < kObjCount; i++) {
+            const int type = (Bit16s)r16(obj(i));
+            if (type == kKrantType || type == kDralthiType) return;
+            if (type && is_ship_type(type) && (Bit16s)r16(obj(i) + kObjNav) == nav && (Bit16s)r16(obj(i) + 0x1D0) != -1) return;
+        }
+        const int krant = rand() % 100 < 15 ? 1 : 0;
+        wclog(1, "Privateer 2: nav %d is %d jumps from the Kilrathi lanes: a patrol by a chance of %d in 10,000", nav, kil_hops(nav), far);
+        kil_patrol(krant ? 1 : 1 + rand() % 2, krant);
+        return;
+    }
     if (!chance || rand() % 100 >= chance) return;
     // (a job's Kilrathi are here already: no patrol on top of them)
     for (int i = kFirstShip; i < kObjCount; i++) {
@@ -2826,12 +2913,43 @@ bool p2_script_item(const std::string &item, double t) {
         g_weakType = atoi(item.c_str() + 8);        // !p2weak=<type>: the real ships of that type kept at one point of shields and armour
         return true;
     }
+    if (item == "!p2bolts") {
+        // !p2bolts: the live bolts counted by who shot them (+8) and by their type; ours said apart
+        std::map<int, int> by, types;
+        const int me = (int)r32(S() + kPlayerIndex);
+        int live = 0;
+        for (int n = 0; n < 200; n++) {
+            const Bit32u bo = S() + 0x22E08 + 0x1C * (Bit32u)n;
+            if (!r16(bo)) continue;
+            live++;
+            by[(Bit16s)r16(bo + 8)]++;
+            types[r16(bo)]++;
+        }
+        std::string line;
+        for (std::map<int, int>::const_iterator it = by.begin(); it != by.end(); ++it) { char b[32]; snprintf(b, sizeof b, " %d x%d", it->first, it->second); line += b; }
+        line += "; by type:";
+        for (std::map<int, int>::const_iterator it = types.begin(); it != types.end(); ++it) { char b[32]; snprintf(b, sizeof b, " %d x%d", it->first, it->second); line += b; }
+        wclog(1, "key script %.1fs: P2 bolts live %d, our ship is %d; by shooter:%s", t, live, me, line.c_str());
+        return true;
+    }
+    if (item == "!p2kilhops") {
+        // !p2kilhops: each nav's jumps from the Kilrathi lanes, counted (the far encounters' chance by them)
+        int count[32] = { 0 };
+        for (int n = 0; n < 226; n++) count[std::min(31, kil_hops(n))]++;
+        std::string line;
+        for (int h = 0; h <= 24; h++) { char b[16]; snprintf(b, sizeof b, " %d", count[h]); line += b; }
+        wclog(1, "key script %.1fs: P2 navs by their jumps from the Kilrathi lanes (0..24):%s; this nav %d: %d jumps, %d in 10,000", t, line.c_str(),
+              g_kilNav, kil_hops(g_kilNav), kil_far_chance(g_kilNav));
+        return true;
+    }
     if (item.compare(0, 7, "!p2bot=") == 0) {
         float secs = 120;
         int type = 108;
         float skill = 1;
-        sscanf(item.c_str() + 7, "%f:%d:%f", &secs, &type, &skill);
+        int count = 2;
+        sscanf(item.c_str() + 7, "%f:%d:%f:%d", &secs, &type, &skill, &count);
         memset(&g_bot, 0, sizeof g_bot);
+        g_bot.count = std::max(1, std::min(2, count));
         g_bot.skill = std::max(0.f, std::min(1.f, skill));
         g_bot.on = true;
         g_bot.type = type;

@@ -167,11 +167,26 @@ think the evading may be too strong.  Maybe we can do a rule that they only evad
   tables read in retrovega/tests/wc1/README.md: a pick only when the last manoeuvre has run out, "nothing new"
   the commonest entry of the hit and tailed rows): struck with its nose over 40 degrees off, or tailed (the
   target's nose within 14 degrees of it inside 450, its own over 50 off, for 0.9 - 0.6 x skill s), it throws
-  once: nothing new (hit 0.72 - 0.35 x skill, tailed 0.42 - 0.25 x skill: three hundredths likelier to dodge than the first cut's 0.75 and 0.45 -- the user: "Raise dodge odds a bit", then of a tenth "I'm worried the dodging is too much.  Maybe you can set it much closer to the previous values instead"), else a quarter-turn break, 1.5-2.5 s
+  once: nothing new (hit 0.80 - 0.35 x skill, tailed 0.52 - 0.25 x skill: after 0.75/0.45, 0.65/0.35 and 0.72/0.42, the last "perhaps decrease dodge percentage a bit too" -- the user: "Raise dodge odds a bit", then of a tenth "I'm worried the dodging is too much.  Maybe you can set it much closer to the previous values instead"), else a quarter-turn break, 1.5-2.5 s
   of jinks, a half loop, or with skill over 0.4 a kick-stop; flown to its end; the next throw 2.5-4 s after.
   (4) Behind its target (the target's nose over 100 degrees off it, its own within 30, inside 400) it matches
   the target's speed (+0xCC) and keeps 150 off.  (5) Its armour under 0.40 - 0.25 x skill of its best, it runs:
   a minute at most or 1,800 away, then back to the fight, and not again for five minutes; its target is kept.
+* **VOID: the first test pilot never fired** (found 2026-12-24 with `!p2bolts`, the live bolts counted by shooter): in
+  these rigs the space bar's key fires no gun; the left mouse button does.  What the fights below say was taken
+  off the pirates was the nav's other ships' doing; the damage on our ship and the noses' shares stand.  The pilot
+  since: the mouse button, its target kept and made the game's own (+0x30), the lead by the target's own speed
+  over the bolt's 8.00 a frame (a bolt takes nothing of its ship's speed), its target's speed matched from behind,
+  the afterburner past 700, `!p2bot=<seconds>:<type>:<skill>:<count>` (skill 0.5 a middling pilot; count 1 or 2 at
+  a time).  Its first true fight: skill 0.5, one Ecantona of the new pilots, killed at 59 s, 720 on our ship.
+  Our own bolts carry our ship's index (+8) as every ship's do: nothing amiss for the sessions' hits and kills.
+* **Far encounters** (the user, 2026-12-24: "Can you add occasional Kilrathi encounters up to 15 jumps away from the
+  current lanes but with decreasing chances down to 0.25%"): a jump = two navs under 6,000 apart (the nav table has
+  positions only: nearest neighbours 2,500-5,800 off, the whole map joined at 6,000 and 24 jumps deep; `!p2kilhops`
+  counts the navs by their jumps: 7 5 7 7 9 8 5 6 9 14 11 13 12 11 10 12 ...; Hermes is 8 out).  Arriving at a nav
+  1 to 15 jumps from a lane's, a chance in 10,000 of 2000, 1462, 1069, 781, 571, 417, 305, 223, 163, 119, 87, 64,
+  47, 34, 25 (0.73 a jump; the first figure is my choice) of a small patrol -- one or two Dralthi, or 15 times in
+  100 a Krant --, never where a mission's ship is, no convoy, no derelict.  (Section 6a's lanes as they were.)
 * **The test pilot** (`!p2bot=<seconds>[:<type>]`, scripts/priv2-botfights.sh; the user: "Can you write a smart bot
   that acts as players and tries to fight the new and the old ais"): our ship flown by its own turn orders at the
   lead point of the nearest pirate, its guns only when aimed.  A Straith against pairs of Ecantonas, 150 s, three
