@@ -116,7 +116,7 @@ export function defaultConfig() {
   // is what a mouse steers by; a stick moves it too, for nothing.  curve:
   // the stick's travel past the dead zone squared, half stick a quarter of
   // the full turn: more of the travel for the slow turns.)
-  const cfg = { version: 4, buttons: {}, axes: {}, deadzone: 0.04, burner: 0.9, sensitivity: 1.0, pointer: false, curve: false };
+  const cfg = { version: 4, buttons: {}, axes: {}, deadzone: 0.04, burner: 0.9, sensitivity: 1.0, pointer: false, curve: false, kinds: {} };
   for (const a of ACTIONS) cfg.buttons[a.id] = a.bind ? { ...a.bind } : null;
   for (const a of AXES) cfg.axes[a.id] = { ...a.bind };
   return cfg;
@@ -131,12 +131,44 @@ function loadConfig() {
       for (const k of saved.version === 1 ? ["deadzone", "burner"] : ["deadzone", "burner", "sensitivity"]) if (typeof saved[k] === "number") cfg[k] = saved[k];
       if ((saved.version < 3 && saved.deadzone === 0.15) || (saved.version === 3 && saved.deadzone === 0.05)) cfg.deadzone = defaultConfig().deadzone;
       for (const k of ["pointer", "curve"]) if (typeof saved[k] === "boolean") cfg[k] = saved[k];
+      if (saved.kinds && typeof saved.kinds === "object") cfg.kinds = { ...saved.kinds };
     }
   } catch (e) { /* defaults */ }
   return cfg;
 }
 function saveConfig(cfg) {
   try { localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg)); } catch (e) { /* not kept, still used */ }
+}
+
+// A gamepad's thumbstick (the user, 2026-12-24: "Gamepads are not fun in the game, so I have written a calibration
+// profile for each. it should not change keyboard or normal joystick input but if it's a gamepad it should use these
+// calibrations"; their handoff and two measured profiles, a Logitech F310 in Chrome: left-right and up-down, both
+// flown with the final values).  The games are tuned for a stick-and-rudder joystick: a thumbstick's short travel
+// slams the ship over.  The response: nothing inside the dead zone, then the travel up to `reach` as u in 0..1 and
+// (1 - expo) u + expo u^3 of the full turn -- a soft centre, the full turn still at the rim.  The two axes steer
+// together, so it is the distance from the centre that is shaped and the direction kept (the handoff: each axis
+// alone distorts the diagonals); the dead zone is the left-right profile's across and the up-down profile's along
+// the stick, an ellipse between.  max is 1, not the profiles' 0.8: these games' turn rates are part of their design
+// (the handoff's rule), so full stick stays the game's own full turn; the Stick sensitivity slider is after it as
+// before.  No ramp (ramp_s 0 in both).  Only a gamepad's flying goes through it (isGamepad below): a joystick, the
+// keyboard, the menus' pointer and the games flown by arrow keys are as they were.
+export const PAD_PROFILE = { deadX: 0.057, deadY: 0.031, reach: 0.98, expo: 0.7, max: 1 };
+export function padShape(x, y, p = PAD_PROFILE) {
+  const r = Math.hypot(x, y);
+  if (!(r > 0)) return { x: 0, y: 0 };
+  const cx = x / r, cy = y / r;
+  const d = Math.hypot(p.deadX * cx, p.deadY * cy);
+  if (r <= d) return { x: 0, y: 0 };
+  const u = Math.min(1, (r - d) / (p.reach - d));
+  const out = p.max * ((1 - p.expo) * u + p.expo * u * u * u);
+  return { x: cx * out, y: cy * out };
+}
+// Which response a controller gets, decided per controller (a gamepad and a flight stick may both be plugged in):
+// the player's choice for it if they made one, else the browser's standard layout says gamepad; anything else keeps
+// the joystick's straight line.
+export function isGamepad(pad, kinds) {
+  const k = kinds && kinds[pad.id];
+  return k === "gamepad" ? true : k === "joystick" ? false : pad.mapping === "standard";
 }
 
 const padKey = (pad) => `${pad.index}:${pad.id}`;
@@ -327,6 +359,18 @@ export function initControls(host) {
     }
     $("padPointer").checked = cfg.pointer;
     $("padCurve").checked = cfg.curve;
+    // (a gamepad's response has its own dead zone and curve: the joystick's two are not added to it)
+    const kindSel = $("padKind");
+    if (kindSel) {
+      const p = selected();
+      kindSel.disabled = !p;
+      kindSel.value = (p && cfg.kinds[p.id]) || "auto";
+      const auto = kindSel.querySelector('option[value="auto"]');
+      if (auto) auto.textContent = p ? `Auto (${p.mapping === "standard" ? "gamepad" : "joystick"})` : "Auto";
+      const gp = !!p && isGamepad(p, cfg.kinds);
+      $("padDeadzone").disabled = gp;
+      $("padCurve").disabled = gp;
+    }
   }
 
   $("padSelect").addEventListener("change", (e) => {
@@ -360,6 +404,14 @@ export function initControls(host) {
   }
   $("padPointer").addEventListener("change", (e) => { cfg.pointer = e.target.checked; saveConfig(cfg); });
   $("padCurve").addEventListener("change", (e) => { cfg.curve = e.target.checked; saveConfig(cfg); });
+  if ($("padKind")) $("padKind").addEventListener("change", (e) => {
+    const p = selected();
+    if (!p) return;
+    if (e.target.value === "auto") delete cfg.kinds[p.id]; else cfg.kinds[p.id] = e.target.value;
+    saveConfig(cfg);
+    host.log(`controller: ${p.id} flies as a ${isGamepad(p, cfg.kinds) ? "gamepad (soft centre)" : "joystick (straight line)"}`);
+    render();
+  });
   $("padReset").addEventListener("click", () => { cfg = defaultConfig(); saveConfig(cfg); capture = null; releaseAll(); render(); });
   // Scan for joysticks: offered only where the browser leaves some pads out (a
   // Mac: usbpad.js), and nothing of it runs until it is pressed.  A pad it
@@ -440,12 +492,19 @@ export function initControls(host) {
     // (a game whose flight the emulator's Wing Commander hook does not see says so: host.inFlight, Terminal Velocity's)
     const flying = host.inFlight ? !!host.inFlight(M) : M._wc_web_in_flight() !== 0;
     const port = onPort() && !!M._wc_web_joy;
-    const yaw = axisValue(pad, "yaw");
+    let yaw = axisValue(pad, "yaw");
     // Pitch: positive raises the nose.  The game turns towards its pointer,
     // so the nose comes up when the pointer is above the neutral point
     // (checked on screen against the carrier, not just in the game's vectors).
     const pitchOf = (id) => { const b = cfg.axes[id]; const v = shaped(pad.axes[b.axis] || 0); return b.invert ? v : -v; };
-    const pitch = clamp(pitchOf("pitch") + pitchOf("pitch2"), -1, 1);
+    let pitch = clamp(pitchOf("pitch") + pitchOf("pitch2"), -1, 1);
+    if (isGamepad(pad, cfg.kinds)) {
+      // (a gamepad's thumbstick: its own response, the two axes together -- padShape above; the joystick's dead
+      // zone and curve are not in it)
+      const raw = (id, sign) => { const b = cfg.axes[id]; return (pad.axes[b.axis] || 0) * (b.invert ? -sign : sign); };
+      const s = padShape(clamp(raw("yaw", 1), -1, 1), clamp(raw("pitch", -1) + raw("pitch2", -1), -1, 1));
+      yaw = s.x; pitch = s.y;
+    }
     const roll = axisValue(pad, "roll");
     // (the arrows of a game flown by them: the stick's only off the game port, the D-pad's also on it)
     const skAll = host.stickKeys ? host.stickKeys() : null;

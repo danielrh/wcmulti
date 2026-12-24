@@ -30,6 +30,11 @@ const mockPad = () => {
   navigator.getGamepads = () => [window.__pad];
 };
 const USB = process.env.PAD === "usb";
+// PADKIND=joystick: the mock pad's Stick response set to Joystick (the straight line, the dead zone and the curve box:
+// every figure as before the gamepad's response was made); without it the pad is a gamepad, as the browser says
+// (web/gamepad.js padShape: the soft centre, its own dead zone).
+const JOYSTICK = process.env.PADKIND === "joystick";
+const kind = async (page) => { if (JOYSTICK) await page.$eval("#padKind", (el) => { el.value = "joystick"; el.dispatchEvent(new Event("change")); }); };
 const mock = USB ? { path: path.join(path.dirname(fileURLToPath(import.meta.url)), "usbpad-mock.js") } : mockPad;
 const PADKEY = USB ? "4:Logitech Gamepad F310 (USB Vendor: 046d Product: c21d)" : "0:Mock Pad (STANDARD GAMEPAD)";
 const PADNAME = USB ? "5: Logitech Gamepad F310" : "1: Mock Pad";
@@ -72,6 +77,9 @@ for (const [ship, how] of COCKPITS[game]) {
   await scan(page);
   await button(0, 1); await page.waitForTimeout(300); await button(0, 0);
   check(`${ship}: ${USB ? "the scan" : "a button press"} picks the controller up`, (await page.inputValue("#padSelect")) === PADKEY, await page.inputValue("#padSelect"));
+  await kind(page);
+  check(`${ship}: the stick's response is the ${JOYSTICK ? "joystick's" : "gamepad's"}, the joystick's dead zone and curve ${JOYSTICK ? "its own" : "greyed"}`,
+        (await page.$eval("#padDeadzone", (el) => el.disabled)) === !JOYSTICK && (await page.$eval("#padCurve", (el) => el.disabled)) === !JOYSTICK, JOYSTICK);
   await page.waitForFunction(() => !document.getElementById("lobby").hidden && !document.getElementById("fly").disabled, null, { timeout: 60000 });
   await page.click("#fly");
   await page.waitForFunction(() => window.DOSBox && window.DOSBox._wc_web_in_flight && window.DOSBox._wc_web_in_flight() === 1, null, { timeout: 240000 });
@@ -91,7 +99,7 @@ for (const [ship, how] of COCKPITS[game]) {
   check(`${ship}: full stick back and forward are the fastest turn up and down`, back[1] === -8 && forward[1] === 8 && back[0] === 0 && forward[0] === 0, [back, forward]);
   check(`${ship}: full stick right and left are the fastest turn`, right[0] === 8 && left[0] === -8 && right[1] === 0 && left[1] === 0, [right, left]);
   const half = await held(0, 0.5), little = await held(1, 0.25);
-  check(`${ship}: less stick is less turn`, half[0] >= 2 && half[0] <= 5 && little[1] <= -1 && little[1] >= -2, [half, little]);
+  check(`${ship}: less stick is less turn`, half[0] >= (JOYSTICK ? 2 : 1) && half[0] <= (JOYSTICK ? 5 : 2) && little[1] <= -1 && little[1] >= -2, [half, little]);
   // (The page's dead zone is 4%; just past it is the game's first step.)
   const tiny = await held(0, 0.1);
   check(`${ship}: just past the dead zone is step 1`, tiny[0] === 1 && tiny[1] === 0, tiny);
@@ -121,6 +129,7 @@ for (const [ship, how] of COCKPITS[game]) {
   // keyboard until the next one: the game port was never put in.
   {
     await page.selectOption("#padSelect", "joy|" + PADKEY);
+  await kind(page);
     await page.waitForTimeout(300);
     const hint = await page.textContent("#padHint");
     check(`${ship}: built in after the launch waits for the next one, the port untouched`,
@@ -159,6 +168,7 @@ for (const [ship, how] of COCKPITS[game]) {
   const options = await page.$$eval("#padSelect option", (os) => os.map((o) => o.textContent));
   check(`${ship}: the pad is offered built in too`, options.some((t) => t.startsWith("Built in: " + PADNAME)), options);
   await page.selectOption("#padSelect", "joy|" + PADKEY);
+  await kind(page);
   const greyed = await page.$$eval("#padRows tr", (rows) => rows.filter((r) => r.classList.contains("off")).map((r) => r.cells[0].textContent));
   check(`${ship}: the actions on the joystick's two buttons are greyed`, greyed.includes("Fire guns") && greyed.includes("Fire missile") && !greyed.some((t) => /Joystick button/.test(t)), greyed);
   await page.waitForFunction(() => !document.getElementById("lobby").hidden && !document.getElementById("fly").disabled, null, { timeout: 60000 });
@@ -173,15 +183,15 @@ for (const [ship, how] of COCKPITS[game]) {
   check(`${ship}: at rest no turn`, t[0] === 0 && t[1] === 0, t);
   const back = await held(1, 1), right = await held(0, 1), half = await held(0, 0.5);
   check(`${ship}: stick back raises the nose, right turns right, the game's full step ${steps}`, back[1] === -steps && back[0] === 0 && right[0] === steps && right[1] === 0, [back, right]);
-  check(`${ship}: half stick is a smaller step`, half[0] >= 3 && half[0] <= 6, half);
+  check(`${ship}: half stick is a smaller step`, JOYSTICK ? half[0] >= 3 && half[0] <= 6 : half[0] >= 1 && half[0] <= 3, half);
   const deadZone = await page.evaluate((at) => [window.DOSBox._wc_web_ds_byte(at), window.DOSBox._wc_web_ds_byte(at + 2)], dead);
   const little = await held(0, 0.1);
   check(`${ship}: the game's dead zone is out, a little stick is step 1`, deadZone[0] === 0 && deadZone[1] === 0 && little[0] === 1, [deadZone, little]);
   const curve = (on) => page.$eval("#padCurve", (el, on) => { el.checked = on; el.dispatchEvent(new Event("change")); }, on);
-  await curve(true);
-  const gentle = await held(0, 0.5), gentleFull = await held(0, 1);
-  await curve(false);
-  check(`${ship}: gentler near the centre, half stick is less and full stick still the full step`, gentle[0] >= 1 && gentle[0] < half[0] && gentleFull[0] === steps, [gentle, half, gentleFull]);
+  if (JOYSTICK) await curve(true);
+  const gentle = JOYSTICK ? await held(0, 0.5) : [1], gentleFull = await held(0, 1);
+  if (JOYSTICK) await curve(false);
+  if (JOYSTICK) check(`${ship}: gentler near the centre, half stick is less and full stick still the full step`, gentle[0] >= 1 && gentle[0] < half[0] && gentleFull[0] === steps, [gentle, half, gentleFull]);
   const guns = () => page.evaluate((at) => window.DOSBox._wc_web_ds_byte(at), gunsAt);
   const g0 = await guns();
   await button(0, 1); await page.waitForTimeout(250); const g1 = await guns(); await button(0, 0);
@@ -192,6 +202,7 @@ for (const [ship, how] of COCKPITS[game]) {
   const s0 = await state(); t = await turn();
   check(`${ship}: keyboard + mouse takes the stick off the port without a turn`, s0 === 0 && t[0] === 0 && t[1] === 0, [s0, t]);
   await page.selectOption("#padSelect", "joy|" + PADKEY);
+  await kind(page);
   await page.waitForTimeout(600);
   const s1 = await state(), again = await held(0, -1);
   check(`${ship}: picked built in again it is the game's joystick again`, s1 === 2 && again[0] === -steps, [s1, again]);
