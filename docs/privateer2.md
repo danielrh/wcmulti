@@ -167,11 +167,17 @@ think the evading may be too strong.  Maybe we can do a rule that they only evad
   tables read in retrovega/tests/wc1/README.md: a pick only when the last manoeuvre has run out, "nothing new"
   the commonest entry of the hit and tailed rows): struck with its nose over 40 degrees off, or tailed (the
   target's nose within 14 degrees of it inside 450, its own over 50 off, for 0.9 - 0.6 x skill s), it throws
-  once: nothing new (hit 0.75 - 0.35 x skill, tailed 0.45 - 0.25 x skill), else a quarter-turn break, 1.5-2.5 s
+  once: nothing new (hit 0.65 - 0.35 x skill, tailed 0.35 - 0.25 x skill; a tenth more at first: the user, "Raise dodge odds a bit"), else a quarter-turn break, 1.5-2.5 s
   of jinks, a half loop, or with skill over 0.4 a kick-stop; flown to its end; the next throw 2.5-4 s after.
   (4) Behind its target (the target's nose over 100 degrees off it, its own within 30, inside 400) it matches
   the target's speed (+0xCC) and keeps 150 off.  (5) Its armour under 0.40 - 0.25 x skill of its best, it runs:
   a minute at most or 1,800 away, then back to the fight, and not again for five minutes; its target is kept.
+* **The test pilot** (`!p2bot=<seconds>[:<type>]`, scripts/priv2-botfights.sh; the user: "Can you write a smart bot
+  that acts as players and tries to fight the new and the old ais"): our ship flown by its own turn orders at the
+  lead point of the nearest pirate, its guns only when aimed.  A Straith against pairs of Ecantonas, 150 s, three
+  fights each (our ship taking no damage, the calls summed): the game's own pilots 750, 990, 1,485 on us and 0, 60,
+  484 off them, their noses on us 22-26% of the frames; the new 1,155, 765, 1,095 on us and 668, 216, 2,487 off
+  them, 9-12%; no kill either way.  As dangerous, much easier to hit: the dodge's odds raised after it.
 * **Measured natively** (the recorder `!p2brain=<name>`: ten lines a second a ship, a line a shot, a break, a
   hit on our ship; scratch ai/sum.py), two pirates set on our ship for a minute, one run each: our ship parked --
   the game with the break-off alone 11% of its bolts with the nose within 10 degrees of us (median 65), 0 damage

@@ -913,13 +913,15 @@ void brain_move(int i) {
     // dodging": as Wing Commander's pilots -- read in its code, retrovega/tests/wc1/README.md --, who pick a
     // manoeuvre from their class's table only when the last has run out, by the situation, and whose rows for
     // "hit" and "tailed" say "nothing new" more often than not.  Here: struck with its nose off the target, or
-    // tailed (the target's nose on it), a pilot throws once: nothing new (hit: 0.75 to 0.4 by skill; tailed: 0.45
-    // to 0.2), else a break of a quarter turn, a string of jinks, a half loop, or (the better pilots) a
+    // tailed (the target's nose on it), a pilot throws once: nothing new (hit: 0.65 to 0.3 by skill; tailed: 0.35
+    // to 0.1), else a break of a quarter turn, a string of jinks, a half loop, or (the better pilots) a
     // kick-stop; the manoeuvre is flown to its end, and the next throw comes 2.5 s after that at the soonest)
     if ((b.state == kBrainPass || b.state == kBrainTurn || b.state == kBrainExtend) && now > b.noEvadeUntil) {
         const bool tailed = threat && now - b.threatSince > 900 - 600 * s, hit = struck && off > 40;
         if (tailed || hit) {
-            const float nothing = tailed ? 0.45f - 0.25f * s : 0.75f - 0.35f * s;
+            // (the user, after the test pilot's fights -- it took six times as much off the new pilots as off the game's
+            // own --: "Raise dodge odds a bit": nothing new was 0.75 to 0.4 struck and 0.45 to 0.2 tailed)
+            const float nothing = tailed ? 0.35f - 0.25f * s : 0.65f - 0.35f * s;
             if (brain_rand() < nothing) {
                 b.noEvadeUntil = now + 2500 + 1500 * brain_rand();
                 brain_event("e", i);
