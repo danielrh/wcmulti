@@ -781,7 +781,7 @@ void bot_move() {
     // the nearest pirate; whether any has its nose on us
     int t = -1;
     float best = 1e9f;
-    bool threat = false;
+    bool threat = false, kept = false;
     for (int i = kFirstShip + 1; i < kObjCount; i++) {
         if (i == me || !bot_enemy(i)) continue;
         const Bit32u n = r32(obj(i) + kObjNode);
@@ -790,8 +790,8 @@ void bot_move() {
         const float d = sqrtf(d2);
         // (the one it has, kept while it lives, as a player keeps a target -- the nearest each frame let both
         // pirates' shields come back: no kill in five minutes --; else the nearest)
-        if (i == b.target) best = d, t = i;
-        else if (t != b.target && d < best) best = d, t = i;
+        if (i == b.target) best = d, t = i, kept = true;
+        else if (!kept && d < best) best = d, t = i;
         if (d < 520 && d > 1 && toUs / d > 0.985f) threat = true;
     }
     if (threat) b.threat++;

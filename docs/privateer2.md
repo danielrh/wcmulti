@@ -463,6 +463,8 @@ cockpit.  Should we shift it down or change the viewport in this mode".
   the red one beside the target's box (142,384) is the TARGET's and stands beside its drawing on the left screen;
   the damage's list of lines comes only at times (not found what brings it).  The rigs' `!frame` gives a black
   picture of those screens (it is taken before they are drawn): `!shot` or the page's own picture shows them.
+  The Schroedinger's plate "is considered looking a bit oily" (the user, who chose B of four on a sheet): what is
+  brighter than 0.42 is pressed toward it (a third of the way kept), the lit lamps left (p2cockpits.py MATTE).
   The bars: all across the very top, the two from under the radar one each side of the speed's (the user: "center
   under the crosshairs is too distracting for play", "we can push all the bars across the very top").
 

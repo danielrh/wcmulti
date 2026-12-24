@@ -224,6 +224,21 @@ def _grain(a, amount):
     return a + _NOISE[..., None] * amount * (0.4 + a.mean(-1, keepdims=True))
 
 
+# (the Schroedinger's plate "is considered looking a bit oily" -- the user, 2026-12-23, who chose B of four on a
+# sheet: what is brighter than the knee pressed down toward it, the lit lamps left as they are)
+MATTE = {'SCHROED': (0.42, 0.35)}
+
+
+def matte(rgb, name):
+    if name not in MATTE:
+        return rgb
+    knee, slope = MATTE[name]
+    e = _emissive(rgb)
+    v = rgb.max(-1, keepdims=True)
+    out = rgb * np.where(v > knee, (knee + (v - knee) * slope) / np.maximum(v, 1e-6), 1.0)
+    return out * (1 - e) + rgb * e
+
+
 def look(rgb, mode):
     """a 480 x 640 x 3 picture (0..1) of the cockpit in the look: gritty (greyer, darker, cooler, grain) or night
     (nearly dark, only what glows)"""
@@ -338,7 +353,7 @@ def main():
         a = np.asarray(im)
         plain = a[..., :3].astype(np.float64) / 255
         solid = a[..., 3] >= 128
-        styled = look(plain, mode)
+        styled = look(matte(plain, name), mode)
         # the hand's colours apart (they take no dye): 40 of the 255, the plate's the rest
         hands = [film(lay, mode) for kind, arg, state, lay in layers if kind == 0]
         nplate = 215 if hands else 255
@@ -366,7 +381,7 @@ def main():
                 m = la[..., 3] >= 128
                 comp = plain.copy()
                 comp[m] = la[..., :3][m].astype(np.float64) / 255
-                rgb = look(comp, mode)
+                rgb = look(matte(comp, name), mode)
                 lo, hi_ = 0, nplate
             if not m.any():
                 continue
