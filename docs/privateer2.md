@@ -167,7 +167,7 @@ think the evading may be too strong.  Maybe we can do a rule that they only evad
   tables read in retrovega/tests/wc1/README.md: a pick only when the last manoeuvre has run out, "nothing new"
   the commonest entry of the hit and tailed rows): struck with its nose over 40 degrees off, or tailed (the
   target's nose within 14 degrees of it inside 450, its own over 50 off, for 0.9 - 0.6 x skill s), it throws
-  once: nothing new (hit 0.65 - 0.35 x skill, tailed 0.35 - 0.25 x skill; a tenth more at first: the user, "Raise dodge odds a bit"), else a quarter-turn break, 1.5-2.5 s
+  once: nothing new (hit 0.72 - 0.35 x skill, tailed 0.42 - 0.25 x skill: three hundredths likelier to dodge than the first cut's 0.75 and 0.45 -- the user: "Raise dodge odds a bit", then of a tenth "I'm worried the dodging is too much.  Maybe you can set it much closer to the previous values instead"), else a quarter-turn break, 1.5-2.5 s
   of jinks, a half loop, or with skill over 0.4 a kick-stop; flown to its end; the next throw 2.5-4 s after.
   (4) Behind its target (the target's nose over 100 degrees off it, its own within 30, inside 400) it matches
   the target's speed (+0xCC) and keeps 150 off.  (5) Its armour under 0.40 - 0.25 x skill of its best, it runs:

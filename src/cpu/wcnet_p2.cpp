@@ -934,7 +934,9 @@ void brain_move(int i) {
         if (tailed || hit) {
             // (the user, after the test pilot's fights -- it took six times as much off the new pilots as off the game's
             // own --: "Raise dodge odds a bit": nothing new was 0.75 to 0.4 struck and 0.45 to 0.2 tailed)
-            const float nothing = tailed ? 0.35f - 0.25f * s : 0.65f - 0.35f * s;
+            // (then, the same day: "I'm worried the dodging is too much.  Maybe you can set it much closer to the previous
+            // values instead": 0.72 to 0.37 struck, 0.42 to 0.17 tailed)
+            const float nothing = tailed ? 0.42f - 0.25f * s : 0.72f - 0.35f * s;
             if (brain_rand() < nothing) {
                 b.noEvadeUntil = now + 2500 + 1500 * brain_rand();
                 brain_event("e", i);
