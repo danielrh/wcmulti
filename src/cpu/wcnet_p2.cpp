@@ -24,6 +24,7 @@
 #include "pic.h"
 #include "dos_inc.h"
 #include "vga.h"
+#include "keyboard.h"
 
 namespace wc {
 
@@ -684,6 +685,138 @@ void brain_steer(Bit32u o, const float *rel, const float *x, const float *y, con
     wf(o + 0xC0, std::max(-1.f, std::min(1.f, pitch)));
     wf(o + 0xC4, 0);
     wf(o + 0xC8, std::max(-1.f, std::min(1.f, yaw)));
+}
+// The rigs' test pilot (the user, 2026-12-23: "Can you write a smart bot that acts as players and tries to fight
+// the new and the old ais and see how wel It does", "will the smart test pilot be able to judge the relative
+// strengths of ships?").  !p2bot=<seconds>[:<type>]: for that long our own ship is flown as a careful player would
+// -- turned by its own turn orders at its own rates (not set on its target as !p2aim does), at the point its
+// bolts will meet the nearest enemy (the game's own lead: the distance over the bolt's 8 a frame, by the two ships'
+// speeds), the guns' key held only with the nose within 4.5 degrees of that point inside 450, the throttle full to
+// close and eased near --, against two pirates of the type (108 the Ecantona) kept after it, two more as both die.
+// At the end a line: its kills, what its guns took off the pirates, what was taken off it (the damage's calls on
+// our ship and their sum: flown with !p2god=1 the fight goes its length), the share of the time each side had its
+// nose on the other.
+struct Bot {
+    bool on, firing;
+    double until, start, nextWave;
+    int type, kills, calls, taken, damage, frames, aimed, threat, target, live;
+    float prev[3], mine[3], full;
+    int hull[kObjCount];
+    bool alive[kObjCount];
+};
+Bot g_bot;
+void bot_key(bool down) {
+    if (g_bot.firing == down) return;
+    g_bot.firing = down;
+    KEYBOARD_AddKey(KBD_space, down);
+}
+bool bot_enemy(int i) {
+    const Bit32u o = obj(i);
+    return (Bit16s)r16(o) == g_bot.type && (Bit16s)r16(o + kObjClan) == 8 && puppet_of_slot(i) < 0 && !(r16(o + kObjFlags) & 0x20)
+           && (Bit16s)r16(o + 0x48) != 0x90 && ram(r32(o + kObjNode), 0x60);
+}
+void bot_frame() {
+    Bot &b = g_bot;
+    if (!b.on) return;
+    const double now = PIC_FullIndex();
+    const int me = (int)r32(S() + kPlayerIndex);
+    b.live = 0;
+    for (int i = kFirstShip + 1; i < kObjCount; i++) {
+        const bool live = i != me && bot_enemy(i);
+        if (live) {
+            int hull = 0;
+            for (int k = 0; k < 8; k++) hull += (Bit16s)r16(obj(i) + kObjHull + 2 * k);
+            if (b.alive[i] && hull < b.hull[i]) b.taken += b.hull[i] - hull;
+            b.hull[i] = hull;
+            b.live++;
+        } else if (b.alive[i]) b.kills++;
+        b.alive[i] = live;
+    }
+    if (now >= b.until) {
+        bot_key(false);
+        b.on = false;
+        g_huntType = 0;
+        const double secs = (now - b.start) / 1000.;
+        wclog(1, "P2 bot: %.0f s against type %d (%s pilots): kills %d (%.2f a minute), taken off the pirates %d; on our ship %d damage in %d calls; "
+                 "our nose on a pirate's lead %.0f%% of the frames, a pirate's nose on us %.0f%%",
+              secs, b.type, g_breakOff ? "the new" : "the game's own", b.kills, b.kills * 60. / secs, b.taken, b.damage, b.calls,
+              100. * b.aimed / std::max(1, b.frames), 100. * b.threat / std::max(1, b.frames));
+        return;
+    }
+    if (!b.live && now > b.nextWave && g_calls.size() < 40) {
+        // (two more, ahead and to each side)
+        const Bit32u node = r32(obj(me) + kObjNode);
+        static const float where[2][3] = { { -200, 40, 600 }, { 250, -30, 700 } };
+        for (int n = 0; n < 2 && ram(node, 0x60); n++) {
+            std::vector<Bit32u> pushed;
+            for (int k = 2; k >= 0; k--) {
+                pushed.push_back(fbits(rf(node + kNodePos + 4 * k) + where[n][0] * rf(node + kNodeMatrix + 4 * k)
+                                       + where[n][1] * rf(node + kNodeMatrix + 12 + 4 * k) - where[n][2] * rf(node + kNodeMatrix + 24 + 4 * k)));
+            }
+            pushed.push_back(0xFFFFFFFFu);
+            queue_call(C(kSpawn), S(), (Bit32u)b.type, 0xFFFFFFFFu, 8, pushed, NULL, 0);
+        }
+        b.nextWave = now + 4000;
+        g_huntType = b.type;
+    }
+}
+void bot_move() {
+    Bot &b = g_bot;
+    const int me = (int)r32(S() + kPlayerIndex);
+    const Bit32u o = obj(me), node = r32(o + kObjNode);
+    if (!ram(node, 0x60)) return;
+    float pos[3], x[3], y[3], f[3];
+    for (int k = 0; k < 3; k++) {
+        pos[k] = rf(node + kNodePos + 4 * k);
+        x[k] = rf(node + kNodeMatrix + 4 * k);
+        y[k] = rf(node + kNodeMatrix + 12 + 4 * k);
+        f[k] = -rf(node + kNodeMatrix + 24 + 4 * k);
+    }
+    b.full = std::max(b.full, rf(o + 0xB0));
+    b.frames++;
+    // the nearest pirate; whether any has its nose on us
+    int t = -1;
+    float best = 1e9f;
+    bool threat = false;
+    for (int i = kFirstShip + 1; i < kObjCount; i++) {
+        if (i == me || !bot_enemy(i)) continue;
+        const Bit32u n = r32(obj(i) + kObjNode);
+        float d2 = 0, toUs = 0;
+        for (int k = 0; k < 3; k++) { const float d = rf(n + kNodePos + 4 * k) - pos[k]; d2 += d * d; toUs += d * rf(n + kNodeMatrix + 24 + 4 * k); }
+        const float d = sqrtf(d2);
+        if (d < best) best = d, t = i;
+        if (d < 520 && d > 1 && toUs / d > 0.985f) threat = true;
+    }
+    if (threat) b.threat++;
+    if (t < 0) { bot_key(false); wf(o + 0xC0, 0); wf(o + 0xC4, 0); wf(o + 0xC8, 0); return; }
+    const Bit32u tn = r32(obj(t) + kObjNode);
+    float tp[3], rel[3], aim[3];
+    const bool same = t == b.target;
+    for (int k = 0; k < 3; k++) {
+        tp[k] = rf(tn + kNodePos + 4 * k);
+        rel[k] = tp[k] - pos[k];
+        // (the lead: the two ships' speeds a frame, over the frames a bolt takes -- the distance over 8)
+        float v = same ? (tp[k] - b.prev[k]) - (pos[k] - b.mine[k]) : 0;
+        if (fabsf(v) > 40) v = 0;       // (the origin moved)
+        aim[k] = rel[k] + v * best / 8.f;
+        b.prev[k] = tp[k];
+        b.mine[k] = pos[k];
+    }
+    b.target = t;
+    float ax = 0, ay = 0, az = 0, al = 0;
+    for (int k = 0; k < 3; k++) { ax += aim[k] * x[k]; ay += aim[k] * y[k]; az += aim[k] * f[k]; al += aim[k] * aim[k]; }
+    al = std::max(1.f, sqrtf(al));
+    float yaw = -4.f * ax / al, pitch = 4.f * ay / al;
+    if (az < 0 && fabsf(ax) < 0.2f * al && fabsf(ay) < 0.2f * al) yaw = 1;
+    wf(o + 0xC0, std::max(-1.f, std::min(1.f, pitch)));
+    wf(o + 0xC4, 0);
+    wf(o + 0xC8, std::max(-1.f, std::min(1.f, yaw)));
+    const float off = acosf(std::max(-1.f, std::min(1.f, az / al))) * 57.29578f;
+    // (the throttle: full to close, eased near and in a hard turn)
+    if (b.full > 0) wf(o + 0xB0, b.full * (best > 300 && off < 60 ? 1.f : best < 120 ? 0.45f : 0.7f));
+    const bool aimed = off < 4.5f && best < 450;
+    if (aimed) b.aimed++;
+    bot_key(aimed);
 }
 // (the guns' dice: the game fires on one frame in 23 - 2 x L0, L0 the first word of the standing's row at
 // d:0xA7C34 -- 2 for a beginner, 10 from the sixth standing on.  A pilot that fires only with its nose on the target
@@ -2399,6 +2532,7 @@ void p2_check_hooks(Bit32u eip) {
         g_frames++;
         g_lastFrameMs = PIC_FullIndex();
         cockpit_frame();
+        bot_frame();
         brain_dice();
         brain_frame();
         puppets_frame();
@@ -2475,6 +2609,7 @@ void p2_check_hooks(Bit32u eip) {
     if (eip == C(kMove)) {
         const int i = (int)reg_edi;
         if (g_breakOff && i >= kFirstShip && i < kObjCount) brain_move(i);
+        if (g_bot.on && i == (int)r32(S() + kPlayerIndex)) bot_move();
         if (i >= kFirstShip && i < kObjCount && g_steerType && r16(obj(i)) == g_steerType && PIC_FullIndex() < g_steerUntil) {
             for (int k = 0; k < 3; k++) wf(obj(i) + 0xC0 + 4 * k, g_steer[k]);
         }
@@ -2500,6 +2635,7 @@ void p2_check_hooks(Bit32u eip) {
         if (g_inCall && g_call.fn == C(kDamage)) return;        // (a hit told to us, taken now)
         const int target = (int)reg_edx;
         if (target == (int)r32(S() + kPlayerIndex)) brain_event("H", target);
+        if (g_bot.on && target == (int)r32(S() + kPlayerIndex)) { g_bot.calls++; g_bot.damage += (int)(Bit32s)reg_ebx; }
         // (the bumps counted: the two calls of the ships' collisions, 0x392ED and 0x3933A; ours: with our own ship)
         if (r32(reg_esp) == C(kBumpRetA) || r32(reg_esp) == C(kBumpRetB)) {
             g_bumps++;
@@ -2671,6 +2807,18 @@ bool p2_script_item(const std::string &item, double t) {
     }
     if (item.compare(0, 8, "!p2weak=") == 0) {
         g_weakType = atoi(item.c_str() + 8);        // !p2weak=<type>: the real ships of that type kept at one point of shields and armour
+        return true;
+    }
+    if (item.compare(0, 7, "!p2bot=") == 0) {
+        float secs = 120;
+        int type = 108;
+        sscanf(item.c_str() + 7, "%f:%d", &secs, &type);
+        memset(&g_bot, 0, sizeof g_bot);
+        g_bot.on = true;
+        g_bot.type = type;
+        g_bot.target = -1;
+        g_bot.start = PIC_FullIndex();
+        g_bot.until = g_bot.start + secs * 1000;
         return true;
     }
     if (item.compare(0, 8, "!p2brain") == 0) {
@@ -2874,6 +3022,7 @@ bool p2_script_item(const std::string &item, double t) {
         return true;
     }
     if (item == "!p2speed") {
+        { const Bit32u po = obj((int)r32(S() + kPlayerIndex)); wclog(1, "key script %.1fs: our ship's +0xB0 %.3f, +0xCC %.3f, the type's +0x14 %08x", t, rf(po + 0xB0), rf(po + 0xCC), r32(Dt(kTypes) + (Bit32u)(Bit16s)r16(po) * kTypeSize + 0x14)); }
         wclog(1, "key script %.1fs: P2 speed %.1f units a second (stick %d %d, armour %d of %d, shields %d of %d, lock %d)", t, g_speed, g_stickX, g_stickY, g_hullNow, g_hullBest, g_shieldNow, g_shieldBest, (int)g_lockOn);
         return true;
     }
