@@ -686,6 +686,9 @@ void brain_steer(Bit32u o, const float *rel, const float *x, const float *y, con
     wf(o + 0xC4, 0);
     wf(o + 0xC8, std::max(-1.f, std::min(1.f, yaw)));
 }
+// (!p2bot=<seconds>:<type>:<skill>: skill 1 the careful pilot below, 0.5 a middling one -- its lead short and
+// 0.2 s stale, its hand slower, its mark wider; the user: "I want to make sure it's still killable by a mediocre
+// pilot")
 // The rigs' test pilot (the user, 2026-12-23: "Can you write a smart bot that acts as players and tries to fight
 // the new and the old ais and see how wel It does", "will the smart test pilot be able to judge the relative
 // strengths of ships?").  !p2bot=<seconds>[:<type>]: for that long our own ship is flown as a careful player would
@@ -700,7 +703,8 @@ struct Bot {
     bool on, firing;
     double until, start, nextWave;
     int type, kills, calls, taken, damage, frames, aimed, threat, target, live;
-    float prev[3], mine[3], full;
+    float prev[3], mine[3], full, skill, lead[3];
+    double firstKill, leadAt;
     int hull[kObjCount];
     bool alive[kObjCount];
 };
@@ -729,7 +733,7 @@ void bot_frame() {
             if (b.alive[i] && hull < b.hull[i]) b.taken += b.hull[i] - hull;
             b.hull[i] = hull;
             b.live++;
-        } else if (b.alive[i]) b.kills++;
+        } else if (b.alive[i]) { b.kills++; if (!b.firstKill) b.firstKill = now; }
         b.alive[i] = live;
     }
     if (now >= b.until) {
@@ -737,9 +741,9 @@ void bot_frame() {
         b.on = false;
         g_huntType = 0;
         const double secs = (now - b.start) / 1000.;
-        wclog(1, "P2 bot: %.0f s against type %d (%s pilots): kills %d (%.2f a minute), taken off the pirates %d; on our ship %d damage in %d calls; "
+        wclog(1, "P2 bot (skill %.1f): %.0f s against type %d (%s pilots): kills %d (%.2f a minute), the first at %.0f s; taken off the pirates %d; on our ship %d damage in %d calls; "
                  "our nose on a pirate's lead %.0f%% of the frames, a pirate's nose on us %.0f%%",
-              secs, b.type, g_breakOff ? "the new" : "the game's own", b.kills, b.kills * 60. / secs, b.taken, b.damage, b.calls,
+              b.skill, secs, b.type, g_breakOff ? "the new" : "the game's own", b.kills, b.kills * 60. / secs, b.firstKill ? (b.firstKill - b.start) / 1000. : -1., b.taken, b.damage, b.calls,
               100. * b.aimed / std::max(1, b.frames), 100. * b.threat / std::max(1, b.frames));
         return;
     }
@@ -784,7 +788,10 @@ void bot_move() {
         float d2 = 0, toUs = 0;
         for (int k = 0; k < 3; k++) { const float d = rf(n + kNodePos + 4 * k) - pos[k]; d2 += d * d; toUs += d * rf(n + kNodeMatrix + 24 + 4 * k); }
         const float d = sqrtf(d2);
-        if (d < best) best = d, t = i;
+        // (the one it has, kept while it lives, as a player keeps a target -- the nearest each frame let both
+        // pirates' shields come back: no kill in five minutes --; else the nearest)
+        if (i == b.target) best = d, t = i;
+        else if (t != b.target && d < best) best = d, t = i;
         if (d < 520 && d > 1 && toUs / d > 0.985f) threat = true;
     }
     if (threat) b.threat++;
@@ -798,15 +805,20 @@ void bot_move() {
         // (the lead: the two ships' speeds a frame, over the frames a bolt takes -- the distance over 8)
         float v = same ? (tp[k] - b.prev[k]) - (pos[k] - b.mine[k]) : 0;
         if (fabsf(v) > 40) v = 0;       // (the origin moved)
-        aim[k] = rel[k] + v * best / 8.f;
+        // (a lesser pilot leads short, and by what it saw a moment ago)
+        if (same && PIC_FullIndex() < b.leadAt) v = b.lead[k]; else b.lead[k] = v;
+        aim[k] = rel[k] + v * b.skill * best / 8.f;
         b.prev[k] = tp[k];
         b.mine[k] = pos[k];
     }
+    if (PIC_FullIndex() >= b.leadAt) b.leadAt = PIC_FullIndex() + (1.f - b.skill) * 400.;
     b.target = t;
     float ax = 0, ay = 0, az = 0, al = 0;
     for (int k = 0; k < 3; k++) { ax += aim[k] * x[k]; ay += aim[k] * y[k]; az += aim[k] * f[k]; al += aim[k] * aim[k]; }
     al = std::max(1.f, sqrtf(al));
-    float yaw = -4.f * ax / al, pitch = 4.f * ay / al;
+    // (a lesser pilot's hand is slower on the stick)
+    const float gain = 4.f * (0.4f + 0.6f * b.skill);
+    float yaw = -gain * ax / al, pitch = gain * ay / al;
     if (az < 0 && fabsf(ax) < 0.2f * al && fabsf(ay) < 0.2f * al) yaw = 1;
     wf(o + 0xC0, std::max(-1.f, std::min(1.f, pitch)));
     wf(o + 0xC4, 0);
@@ -814,7 +826,8 @@ void bot_move() {
     const float off = acosf(std::max(-1.f, std::min(1.f, az / al))) * 57.29578f;
     // (the throttle: full to close, eased near and in a hard turn)
     if (b.full > 0) wf(o + 0xB0, b.full * (best > 300 && off < 60 ? 1.f : best < 120 ? 0.45f : 0.7f));
-    const bool aimed = off < 4.5f && best < 450;
+    // (and it shoots at a wider mark)
+    const bool aimed = off < 4.5f + 6.f * (1.f - b.skill) && best < 450;
     if (aimed) b.aimed++;
     bot_key(aimed);
 }
@@ -2814,8 +2827,10 @@ bool p2_script_item(const std::string &item, double t) {
     if (item.compare(0, 7, "!p2bot=") == 0) {
         float secs = 120;
         int type = 108;
-        sscanf(item.c_str() + 7, "%f:%d", &secs, &type);
+        float skill = 1;
+        sscanf(item.c_str() + 7, "%f:%d:%f", &secs, &type, &skill);
         memset(&g_bot, 0, sizeof g_bot);
+        g_bot.skill = std::max(0.f, std::min(1.f, skill));
         g_bot.on = true;
         g_bot.type = type;
         g_bot.target = -1;

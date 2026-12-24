@@ -4,6 +4,7 @@
 #
 #   scripts/priv2-botfights.sh [fights each (3)] [seconds a fight (150)] [the pirates' type (108)] [our ship's row (-1: the save's)]
 #
+#   BOT=   the pilot's skill (1 the careful one, 0.5 a middling one; default 1)
 #   OUT=   where (default /tmp/p2bot)    SAVE=  the saved game (default ../p2saves/GUN.IFF)
 #   MODES= "new classic" (default) or one of them
 N=${1:-3}; SECS=${2:-150}; TYPE=${3:-108}; ROW=${4:--1}
@@ -19,8 +20,8 @@ for mode in ${MODES:-new classic}; do
   for n in $(seq 1 $N); do
     env=""; [ $mode = classic ] && env="WCP2RAM=classic"
     ( cd $ROOT && OUT=$OUT/run COPY=1 SAVE=$SAVE ENV="WCP2MOVIES=0 WCP2COCKPIT=0 $env" \
-        scripts/priv2run.sh $((SECS * 4 + 240)) "$SPACE$SHIP,41:!p2god=1,45:!p2bot=$SECS:$TYPE" > /dev/null 2>&1 )
-    line=$(grep -a "P2 bot:" $OUT/run/run.err | tail -1 | sed 's/^wcnet: //')
+        scripts/priv2run.sh $((SECS * 4 + 240)) "$SPACE$SHIP,41:!p2god=1,45:!p2bot=$SECS:$TYPE:${BOT:-1}" > /dev/null 2>&1 )
+    line=$(grep -a "P2 bot" $OUT/run/run.err | tail -1 | sed 's/^wcnet: //')
     echo "$mode $n row $ROW: ${line:-NO RESULT}" | tee -a $OUT/fights.txt
   done
 done
