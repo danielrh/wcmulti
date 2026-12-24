@@ -103,6 +103,7 @@ struct P2Contact { float x, y; unsigned char kind, target; };
 int p2_cockpit_contacts(P2Contact *out, int max);
 bool p2_cockpit_view(P2CockpitState *st);
 double p2_cockpit_ms();
+bool p2_fly_key(int kbdKey, bool pressed);   // (the arrows, the space bar: the ship flown by the keys; true: not the game's)
 void p2_cockpit_flip();         // (the ` key)
 void p2_cockpit_read(bool held);  // (the V key held: the large screens' pictures at the game's own size, to be read)
 bool p2_cockpit_draw(Bit8u *pixels, int pitch, int w, int h, int step, int ri, int gi, int bi);

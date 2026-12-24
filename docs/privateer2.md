@@ -56,6 +56,20 @@ then the stack (the callee pops).
 The flight's keys (0x31A7F): the left mouse button fires the guns, Enter a missile, J jumps (to the nav the object is
 bound for), N the nav map, G the guns' panel, T targets.
 
+**Flown by the keys** (the user, 2026-12-24: "Can we ensure full keyboard play (arorws to steer a button like space to
+shoot) works...with the appropriate key ramp-up like WC1 how we added to priv").  The game has no keyboard's way to
+fly: its control method (data 0x121D4E, DARK.CFG's `control method`) is the mouse's (0) or a joystick's (bits 0-1),
+read in the player's script order 0x19 (0x402E1); in the mouse's way the arrows turn an outside camera (0x33D2C) and
+the space bar does nothing (seen natively: no turn, no bolt).  The layer makes the arrows the stick where the game has
+the pointer's place as one (0x4080C: S + 0x148 across, 240 the stop; S + 0x14A down, 220; 1/240 a unit the turn
+wanted): Wing Commander's ramp, a ninth of the stop more every 37 ms and the stop in a third of a second, Shift the
+stop at once; Down climbs (the options' orientation turns it over, as the mouse's); the space bar is the left button
+for that frame's guns (S + 0x14C, put back at 0x408DA); `,` and `.` roll as in the game's joystick's way (4 a side).
+From the first arrow the keys have the ship and the pointer's place is ignored, until the mouse is moved; an arrow
+pressed in a flight does not reach the game.  Keypad 8 2 4 6 too.  WCP2KEYS=0: the game as it is.  Measured natively
+(`!p2speed`'s stick): pointer off the middle 1 1; Right held 1 0, let go 0 0; Down 0 1; Up 0 -1; 22 bolts of ours in a
+second of Space; the mouse moved, the mouse's again.  The cockpit's hand follows (it reads the ship's turning).
+
 ## 4. Flown together (src/cpu/wcnet_p2_session.cpp)
 
 A room of the lobby is an open one, as Privateer's is: every pilot linked to every other, nobody's game the room's,

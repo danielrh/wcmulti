@@ -74,6 +74,11 @@ enum {
     kMove = 0x3EDDD,            // ... an object's strategy done for the frame, its movement next (0x42B1E; edi its index):
                                 // the strategy's orders are in the object: +0xB0 the throttle wanted (0..1), +0xC0, +0xC4,
                                 // +0xC8 the turns wanted
+    kKeysStick = 0x4080C,       // the player's controls (script order 0x19, 0x402E1), the mouse's way (control method 0): the
+                                // pointer's place is S + 0x148 (right +, 240 the stop) and S + 0x14A (down +, the nose up),
+                                // the dead zone taken off, about to be made the turns wanted; S + 0x14C the left button
+                                // (the guns), S + 0x14E the right (roll alone); ebp S
+    kKeysAfter = 0x408DA,       // ... those made (every method's way joins here)
     kStrategySkip = 0x3EDE6,    // ... its `dec edi`: on to the next
     kFire = 0x3D6A2,            // a gun fired: eax S, edx the ship's index, ebx the bolt's type; pushed: the gun's place z, y, x
                                 // (the callee pops): a bolt made in the bolts' table (S + 0x22E08, 200 of 0x1C)
@@ -2563,6 +2568,8 @@ void p2_tick() {
     g_places.push_back(C(kDamage));
     g_places.push_back(C(kStrategyNext));
     g_places.push_back(C(kMove));
+    g_places.push_back(C(kKeysStick));
+    g_places.push_back(C(kKeysAfter));
     g_places.push_back(C(kTraffic));
     {
         const Bit32u rets[] = { kTrafficRet0, kTrafficRet1, kTrafficRet2, kTrafficRet3, kTrafficRet4, kTrafficRet5, kTrafficRet6, kTrafficRet7 };
@@ -2593,6 +2600,93 @@ void p2_tick() {
 
 std::map<Bit32u, Bit32u> g_hookHits;     // (the rigs': WCP2HOOKSTAT=1, each place's hits, told by !p2wallfps)
 bool g_hookStat = false;
+// Flown by the keyboard (the user, 2026-12-24: "Can we ensure full keyboard play (arorws to steer a button like space
+// to shoot) works...with the appropriate key ramp-up like WC1 how we added to priv").  The game has no keyboard's way:
+// its control method (data 0x121D4E) is the mouse's (0) or a joystick's (1, 2), and in the mouse's the arrows only
+// turn an outside camera and the space bar does nothing (seen natively: a held arrow turned nothing, no bolt).  So
+// where the game has the pointer's place as a stick's (kKeysStick) the arrows are that stick: Wing Commander's ramp,
+// a ninth of the stop more every 37 ms, the stop in a third of a second, Shift the stop at once; Down climbs, as a
+// stick pulled (the options' orientation turns it over as it does the mouse); the space bar is the left button for
+// that frame's guns; `,` and `.` roll as they do in the game's joystick's way (4 a side).  From the first arrow the
+// keys have the ship, the pointer's place ignored (a mouse left off the middle would turn for ever), until the
+// mouse is moved again.  WCP2KEYS=0: the game as it is.
+struct KeyAxis { int dir; double since; };
+static bool g_flyHeld[8];              // up, down, left, right, space, shift, `,`, `.`
+static KeyAxis g_flyX, g_flyY, g_flyRoll;
+static bool g_flyKeys, g_flyTold;
+static int g_flyOn = -1, g_flyMouse[2];
+static Bit16u g_flyButton;
+static bool g_flyButtonSet;
+static double g_flyAt = -1e9;          // the flight's controls last read (kKeysStick)
+static float fly_ramp(KeyAxis &a, int dir, double now) {
+    if (dir != a.dir) { a.dir = dir; a.since = now; }
+    if (!dir) return 0;
+    int step = g_flyHeld[5] ? 9 : 1 + (int)((now - a.since) / 37.0);
+    if (step > 9) step = 9;
+    return dir * step / 9.f;
+}
+static bool fly_on() {
+    if (g_flyOn < 0) { const char *e = getenv("WCP2KEYS"); g_flyOn = !(e && e[0] == '0'); }
+    return g_flyOn != 0;
+}
+bool p2_fly_key(int kbdKey, bool pressed) {
+    int k = -1;
+    switch (kbdKey) {
+    case KBD_up: case KBD_kp8: k = 0; break;
+    case KBD_down: case KBD_kp2: k = 1; break;
+    case KBD_left: case KBD_kp4: k = 2; break;
+    case KBD_right: case KBD_kp6: k = 3; break;
+    case KBD_space: k = 4; break;
+    case KBD_leftshift: case KBD_rightshift: k = 5; break;
+    case KBD_comma: k = 6; break;
+    case KBD_period: k = 7; break;
+    default: return false;
+    }
+    g_flyHeld[k] = pressed;
+    // (an arrow in a flight is the stick's alone: the game's own use of it, the outside camera turned 5 degrees a
+    // frame (0x33D2C), would go with every turn.  Outside a flight, and every release, the game's.)
+    return pressed && k < 4 && fly_on() && PIC_FullIndex() - g_flyAt < 300;
+}
+static void fly_stick() {
+    if (!fly_on()) return;
+    const Bit32u s = reg_ebp;
+    const double now = PIC_FullIndex();
+    g_flyAt = now;
+    const int mx = (Bit16s)r16(s + 0x140), my = (Bit16s)r16(s + 0x142);
+    const int dx = (int)g_flyHeld[3] - (int)g_flyHeld[2], dy = (int)g_flyHeld[1] - (int)g_flyHeld[0];
+    const int dr = (int)g_flyHeld[7] - (int)g_flyHeld[6];
+    const bool any = g_flyHeld[0] || g_flyHeld[1] || g_flyHeld[2] || g_flyHeld[3] || dr;
+    if (any) {
+        if (!g_flyKeys && !g_flyTold) { g_flyTold = true; wclog(1, "Privateer 2: flown by the keys (the arrows the stick, ramped; the space bar the guns)"); }
+        g_flyKeys = true;
+        g_flyMouse[0] = mx; g_flyMouse[1] = my;
+    } else if (g_flyKeys && (abs(mx - g_flyMouse[0]) > 4 || abs(my - g_flyMouse[1]) > 4)) {
+        g_flyKeys = false;      // (the mouse moved: the ship is the mouse's again)
+    }
+    const float x = fly_ramp(g_flyX, dx, now), y = fly_ramp(g_flyY, dy, now);
+    fly_ramp(g_flyRoll, dr, now);
+    if (g_flyKeys) {
+        // (the stops as the pointer's at the picture's edges: 240 across, 220 down)
+        w16(s + 0x148, (Bit16u)(Bit16s)(x * 240));
+        w16(s + 0x14A, (Bit16u)(Bit16s)(y * 220));
+    }
+    if (g_flyHeld[4] && !r16(s + 0x14C)) {
+        g_flyButton = r16(s + 0x14C);
+        g_flyButtonSet = true;
+        w16(s + 0x14C, 1);
+    }
+}
+static void fly_after() {
+    const Bit32u s = reg_ebp;
+    if (g_flyButtonSet) { g_flyButtonSet = false; w16(s + 0x14C, g_flyButton); }
+    if (!fly_on() || !g_flyKeys || !g_flyRoll.dir) return;
+    const int me = (int)r32(s + kPlayerIndex);
+    if (me < 0 || me >= kObjCount) return;
+    const float r = fly_ramp(g_flyRoll, g_flyRoll.dir, PIC_FullIndex());
+    wf(obj(me) + 0xC4, 4.f * r);        // (0x4049C, 0x404F6: `.` is +4, `,` -4)
+    wf(obj(me) + 0xC8, 0);
+}
+
 void p2_check_hooks(Bit32u eip) {
     if (!g_found) return;
     if (g_hookStat) g_hookHits[eip]++;
@@ -2710,6 +2804,8 @@ void p2_check_hooks(Bit32u eip) {
                  && reg_of((int)reg_edi) == g_derelict) reg_eip = C(kStrategySkip);
         return;
     }
+    if (eip == C(kKeysStick)) { fly_stick(); return; }
+    if (eip == C(kKeysAfter)) { fly_after(); return; }
     if (eip == C(kMove)) {
         const int i = (int)reg_edi;
         if (g_breakOff && i >= kFirstShip && i < kObjCount) brain_move(i);
