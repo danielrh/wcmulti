@@ -147,17 +147,17 @@ function saveConfig(cfg) {
 // slams the ship over.  The response: nothing inside the dead zone, then the travel up to `reach` as u in 0..1 and
 // (1 - expo) u + expo u^3 of the full turn -- a soft centre, the full turn still at the rim.  The two axes steer
 // together, so it is the distance from the centre that is shaped and the direction kept (the handoff: each axis
-// alone distorts the diagonals); the dead zone is the left-right profile's across and the up-down profile's along
-// the stick, an ellipse between.  max is 1, not the profiles' 0.8: these games' turn rates are part of their design
+// alone distorts the diagonals).  The dead zone is the page's own, the Dead zone slider's 4% (the profiles measured
+// 5.7% across and 3.1% along; the user, 2026-12-24: "I do think we want our deadzone to remain at 3-4%").  max is 1, not the profiles' 0.8: these games' turn rates are part of their design
 // (the handoff's rule), so full stick stays the game's own full turn; the Stick sensitivity slider is after it as
 // before.  No ramp (ramp_s 0 in both).  Only a gamepad's flying goes through it (isGamepad below): a joystick, the
 // keyboard, the menus' pointer and the games flown by arrow keys are as they were.
-export const PAD_PROFILE = { deadX: 0.057, deadY: 0.031, reach: 0.98, expo: 0.7, max: 1 };
+export const PAD_PROFILE = { dead: 0.04, reach: 0.98, expo: 0.7, max: 1 };
 export function padShape(x, y, p = PAD_PROFILE) {
   const r = Math.hypot(x, y);
   if (!(r > 0)) return { x: 0, y: 0 };
   const cx = x / r, cy = y / r;
-  const d = Math.hypot(p.deadX * cx, p.deadY * cy);
+  const d = Math.min(p.dead, p.reach - 0.01);
   if (r <= d) return { x: 0, y: 0 };
   const u = Math.min(1, (r - d) / (p.reach - d));
   const out = p.max * ((1 - p.expo) * u + p.expo * u * u * u);
@@ -166,9 +166,14 @@ export function padShape(x, y, p = PAD_PROFILE) {
 // Which response a controller gets, decided per controller (a gamepad and a flight stick may both be plugged in):
 // the player's choice for it if they made one, else the browser's standard layout says gamepad; anything else keeps
 // the joystick's straight line.
+// (the user, 2026-12-24: "for the saitek and other normal stick and rudder controls it shouldn't be affected by the
+// gamepad curves I mesaured on the logitech gamepad": a flight stick has no standard layout in the browsers, and one
+// that names itself a stick, a HOTAS, a throttle, pedals or a wheel, or is a flight-stick maker's, is a joystick
+// whatever the layout says)
+const STICK_NAME = /saitek|thrustmaster|\bch products|virpil|vkb|winwing|turtle beach velocity|joystick|flight|hotas|throttle|rudder|pedal|wheel|yoke|\bstick\b|extreme 3d|wingman|sidewinder|t\.?16000|x5[256]|x-?5[256]|warthog/i;
 export function isGamepad(pad, kinds) {
   const k = kinds && kinds[pad.id];
-  return k === "gamepad" ? true : k === "joystick" ? false : pad.mapping === "standard";
+  return k === "gamepad" ? true : k === "joystick" ? false : pad.mapping === "standard" && !STICK_NAME.test(pad.id || "");
 }
 
 const padKey = (pad) => `${pad.index}:${pad.id}`;
@@ -359,16 +364,15 @@ export function initControls(host) {
     }
     $("padPointer").checked = cfg.pointer;
     $("padCurve").checked = cfg.curve;
-    // (a gamepad's response has its own dead zone and curve: the joystick's two are not added to it)
+    // (a gamepad's response has its own curve: the joystick's is not added to it; the dead zone is the slider's for both)
     const kindSel = $("padKind");
     if (kindSel) {
       const p = selected();
       kindSel.disabled = !p;
       kindSel.value = (p && cfg.kinds[p.id]) || "auto";
       const auto = kindSel.querySelector('option[value="auto"]');
-      if (auto) auto.textContent = p ? `Auto (${p.mapping === "standard" ? "gamepad" : "joystick"})` : "Auto";
+      if (auto) auto.textContent = p ? `Auto (${isGamepad(p, {}) ? "gamepad" : "joystick"})` : "Auto";
       const gp = !!p && isGamepad(p, cfg.kinds);
-      $("padDeadzone").disabled = gp;
       $("padCurve").disabled = gp;
     }
   }
@@ -499,10 +503,10 @@ export function initControls(host) {
     const pitchOf = (id) => { const b = cfg.axes[id]; const v = shaped(pad.axes[b.axis] || 0); return b.invert ? v : -v; };
     let pitch = clamp(pitchOf("pitch") + pitchOf("pitch2"), -1, 1);
     if (isGamepad(pad, cfg.kinds)) {
-      // (a gamepad's thumbstick: its own response, the two axes together -- padShape above; the joystick's dead
-      // zone and curve are not in it)
+      // (a gamepad's thumbstick: its own response, the two axes together -- padShape above; the dead zone the
+      // slider's, the joystick's curve not in it)
       const raw = (id, sign) => { const b = cfg.axes[id]; return (pad.axes[b.axis] || 0) * (b.invert ? -sign : sign); };
-      const s = padShape(clamp(raw("yaw", 1), -1, 1), clamp(raw("pitch", -1) + raw("pitch2", -1), -1, 1));
+      const s = padShape(clamp(raw("yaw", 1), -1, 1), clamp(raw("pitch", -1) + raw("pitch2", -1), -1, 1), { ...PAD_PROFILE, dead: cfg.deadzone });
       yaw = s.x; pitch = s.y;
     }
     const roll = axisValue(pad, "roll");

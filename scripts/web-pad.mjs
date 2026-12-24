@@ -78,8 +78,8 @@ for (const [ship, how] of COCKPITS[game]) {
   await button(0, 1); await page.waitForTimeout(300); await button(0, 0);
   check(`${ship}: ${USB ? "the scan" : "a button press"} picks the controller up`, (await page.inputValue("#padSelect")) === PADKEY, await page.inputValue("#padSelect"));
   await kind(page);
-  check(`${ship}: the stick's response is the ${JOYSTICK ? "joystick's" : "gamepad's"}, the joystick's dead zone and curve ${JOYSTICK ? "its own" : "greyed"}`,
-        (await page.$eval("#padDeadzone", (el) => el.disabled)) === !JOYSTICK && (await page.$eval("#padCurve", (el) => el.disabled)) === !JOYSTICK, JOYSTICK);
+  check(`${ship}: the stick's response is the ${JOYSTICK ? "joystick's" : "gamepad's"}, the joystick's curve ${JOYSTICK ? "its own" : "greyed"}, the dead zone the slider's`,
+        (await page.$eval("#padDeadzone", (el) => el.disabled)) === false && (await page.$eval("#padCurve", (el) => el.disabled)) === !JOYSTICK, JOYSTICK);
   await page.waitForFunction(() => !document.getElementById("lobby").hidden && !document.getElementById("fly").disabled, null, { timeout: 60000 });
   await page.click("#fly");
   await page.waitForFunction(() => window.DOSBox && window.DOSBox._wc_web_in_flight && window.DOSBox._wc_web_in_flight() === 1, null, { timeout: 240000 });
